@@ -1,0 +1,26 @@
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: project2027
+servers: 1
+agents: 2
+# K3s v1.37.4+k3s1, multi-platform index including linux/arm64.
+image: docker.io/rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a
+
+kubeAPI:
+  host: "127.0.0.1"
+  hostIP: "127.0.0.1"
+  hostPort: "6445"
+ports:
+  - port: "127.0.0.1:8080:80/tcp"
+    nodeFilters: [loadbalancer]
+  - port: "127.0.0.1:8443:443/tcp"
+    nodeFilters: [loadbalancer]
+
+options:
+  k3d:
+    wait: true
+    timeout: 5m
+  kubeconfig:
+    updateDefaultKubeconfig: false
+    switchCurrentContext: false

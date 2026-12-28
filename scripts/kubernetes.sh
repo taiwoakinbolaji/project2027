@@ -1,0 +1,147 @@
+#!/bin/bash
+
+select_config() {
+  CONFIG=${KUBECONFIG:-$HOME/.kube/$LAB.yaml}
+  [[ "$CONFIG" != *:* ]] || die "Multiple KUBECONFIG paths. Select one file outside Git for this command."
+  [[ "$CONFIG" == /* ]] || CONFIG="$PWD/$CONFIG"
+  [[ ! -L "$CONFIG" && (! -e "$CONFIG" || -f "$CONFIG") ]] ||
+    die "Use one regular kubeconfig file. Resolve links explicitly."
+  local parent
+  parent=$(dirname "$CONFIG")
+  while [[ ! -d "$parent" ]]; do parent=$(dirname "$parent"); done
+  parent=$(cd "$parent" && pwd -P)
+  [[ "$parent/" != "$ROOT/"* && "$CONFIG" != *"/../"* ]] ||
+    die "Choose a kubeconfig outside the checkout using an unambiguous path."
+}
+
+verify_config() {
+  local url
+  [[ -s "$CONFIG" ]] || {
+    warn "Missing kubeconfig. Run make kubeconfig."; return 1
+  }
+  url=$(lab_kubectl config view --minify -o json |
+    jq -er '.clusters[0].cluster | select(."insecure-skip-tls-verify" != true) | .server') ||
+    {
+      warn "Context $KUBE_CONTEXT unavailable or TLS verification disabled. Verify ownership before running make kubeconfig."; return 1
+    }
+  [[ "$url" == "$API" ]] || {
+    warn "Unexpected API URL for $KUBE_CONTEXT. Expected $API. Check ownership before repair."; return 1
+  }
+}
+
+# Compare complete credentials locally without printing them or passing them as arguments.
+# Refuse changes to unrelated entries, including users shared by multiple contexts.
+config_snapshot() {
+  CONFIG="$1" lab_kubectl config view --raw -o json >"$2"
+}
+
+register_context() {
+  local dir backup
+  [[ "$CLUSTER_STATE" == running ]] || die "No running $LAB on $DOCKER_NAME. Verify the owning engine."
+  check_binding
+  dir=$(dirname "$CONFIG")
+  mkdir -p "$dir"
+  STAGE=$(mktemp "$dir/.project2027.XXXXXXXX")
+  if [[ -f "$CONFIG" ]]; then
+    cp "$CONFIG" "$WORK/original"
+    cat "$WORK/original" >"$STAGE"
+  fi
+  config_snapshot "$STAGE" "$WORK/before"
+  jq -e --arg ctx "$KUBE_CONTEXT" '
+    (any(.contexts[]?; .name==$ctx) or
+      (all(.clusters[]?; .name!=$ctx) and all(.users[]?; .name!=("admin@"+$ctx)))) and
+    all(.contexts[]?;
+      if .name==$ctx then .context.cluster==$ctx and .context.user==("admin@"+$ctx)
+      else .context.cluster!=$ctx and .context.user!=("admin@"+$ctx) end)
+  ' "$WORK/before" >/dev/null || die "Conflicting or shared lab credentials. Choose a separate KUBECONFIG."
+
+  lab_k3d kubeconfig merge "$LAB" --output "$STAGE" --update=true --kubeconfig-switch-context=false >/dev/null
+  CONFIG="$STAGE" verify_config || die "Generated kubeconfig did not match the lab. Original preserved."
+  config_snapshot "$STAGE" "$WORK/after"
+  jq -es --arg ctx "$KUBE_CONTEXT" '
+    def others:
+      [(.contexts // [] | map(select(.name!=$ctx)) | sort_by(.name)),
+       (.clusters // [] | map(select(.name!=$ctx)) | sort_by(.name)),
+       (.users // [] | map(select(.name!=("admin@"+$ctx))) | sort_by(.name))];
+    (.[0] | others)==(.[1] | others) and
+    ((.[0]["current-context"] // "")=="" or .[0]["current-context"]==.[1]["current-context"])
+  ' "$WORK/before" "$WORK/after" >/dev/null || die "Merge would alter unrelated entries. Original preserved."
+  if [[ -f "$WORK/original" ]]; then
+    cmp -s "$WORK/original" "$CONFIG" || die "Kubeconfig changed concurrently. Retry after inspection."
+    if jq -es 'def ordered: (. // [] | sort_by(.name));
+       def sorted: .contexts |= ordered | .clusters |= ordered | .users |= ordered;
+       (.[0]|sorted)==(.[1]|sorted)' "$WORK/before" "$WORK/after" >/dev/null; then
+      log "Kubeconfig: $KUBE_CONTEXT already current in file (selection unchanged)"
+      return 0
+    fi
+    backup=$(mktemp "$dir/.project2027-backup.XXXXXXXX")
+    cat "$WORK/original" >"$backup"
+    log "Private kubeconfig backup: $backup"
+  else
+    [[ ! -e "$CONFIG" && ! -L "$CONFIG" ]] || die "Destination appeared during merge. Retry."
+  fi
+  chmod 600 "$STAGE"
+  mv "$STAGE" "$CONFIG"
+  STAGE=""
+  log "Registered $KUBE_CONTEXT in $CONFIG. Use this file with kubectl --kubeconfig and --context $KUBE_CONTEXT."
+}
+
+api_ready() {
+  local response
+  response=$(lab_kubectl get --raw=/readyz) && [[ "$response" == ok ]]
+}
+
+nodes_ready() {
+  local nodes
+  nodes=$(lab_kubectl get nodes -o json) || return 1
+  jq -er --argjson expected "$EXPECTED" '
+    .items as $nodes |
+    [$nodes[] | select(any(.status.conditions[]?; .type=="Ready" and .status=="True"))] as $ready |
+    "Nodes: \($ready|length)/\($nodes|length) Ready (expected \($expected))",
+    ($nodes[] | "  \(.metadata.name) \(if any(.status.conditions[]?; .type=="Ready" and .status=="True") then "Ready" else "NotReady" end)")
+  ' <<<"$nodes" || return 1
+  jq -e --argjson count "$EXPECTED" '
+    (.items|length)==$count and all(.items[]; any(.status.conditions[]?; .type=="Ready" and .status=="True"))
+  ' <<<"$nodes" >/dev/null
+}
+
+wait_for_health() {
+  local deadline=$((SECONDS + WAIT_SECONDS))
+  log "Waiting up to $TIMEOUT for $API, $EXPECTED Ready nodes, system pods and storage."
+  while ((SECONDS < deadline)); do
+    if check_health >"$WORK/health" 2>&1; then
+      cat "$WORK/health"
+      return 0
+    fi
+    sleep 3
+  done
+  cat "$WORK/health" >&2
+  die "Readiness timed out. Run make status and check VM capacity and node logs."
+}
+
+check_health() {
+  local pods classes failed=0
+  verify_config || return 1
+  if api_ready; then
+    log "Kubernetes API: $API ready"
+  else
+    warn "Kubernetes API not ready. Check make kubeconfig and the server logs."
+    return 1
+  fi
+  nodes_ready || failed=1
+  pods=$(lab_kubectl -n kube-system get pods -o json) || return 1
+  log "System pods:"
+  jq -r '.items[] | "  \(.metadata.name) \(.status.phase) \(if any(.status.conditions[]?; .type=="Ready" and .status=="True") then "Ready" else "" end)"' <<<"$pods"
+  if ! jq -e '(.items|length)>0 and all(.items[]; .status.phase=="Succeeded" or
+      (.status.phase=="Running" and any(.status.conditions[]?; .type=="Ready" and .status=="True")))' <<<"$pods" >/dev/null; then
+    warn "System pods still converging or unhealthy. Inspect kube-system and rerun make status."
+    failed=1
+  fi
+  classes=$(lab_kubectl get storageclasses -o json) || return 1
+  log "Storage classes: $(jq -r '[.items[].metadata.name] | join(", ")' <<<"$classes")"
+  if ! jq -e 'any(.items[]; .metadata.name=="local-path")' <<<"$classes" >/dev/null; then
+    warn "Missing local-path storage class."
+    failed=1
+  fi
+  return "$failed"
+}

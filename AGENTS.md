@@ -16,6 +16,18 @@ implementation and the roadmap. Planned work requires its own request.
   clearly when a prerequisite is missing. Remove a directory's `.gitkeep`
   when its first real tracked file is added.
 
+## Maintain a simple repository
+
+- Keep one authoritative source for each setting, piece of logic and
+  operational procedure. Reuse shared functions and link to the owning
+  runbook. Extend existing documentation before adding another file on
+  the same subject.
+- Avoid unnecessary files, dependencies and placeholder content. When
+  replacing an implementation, check references, consumers and recovery
+  needs before removing obsolete files in the same change.
+- Preserve tests, decisions, useful troubleshooting and explanations that
+  help engineers learn. Retain unclear files and flag them for review.
+
 ## Protect credentials and environments
 
 - Keep secrets, private keys, kubeconfigs, Terraform state and saved plans
@@ -37,7 +49,11 @@ implementation and the roadmap. Planned work requires its own request.
 - Verify Linux ARM64 image support on the local target. Record compatibility
   and resource requirements when adding a component.
 
-## Validate each change
+## Definition of Done
+
+Every implementation includes current documentation and validation.
+Before declaring it complete, verify the change and its recovery path
+within the authorised scope. Report any untested steps.
 
 - Inspect `git status --short --untracked-files=all`, `git diff` and
   `git diff --cached`. Read new files separately. Run `git diff --check` and
@@ -52,11 +68,24 @@ implementation and the roadmap. Planned work requires its own request.
 
 ## Keep documentation current
 
+- Update the [infrastructure setup guide](docs/runbooks/infrastructure-setup.md)
+  and relevant runbooks in the same change as the implementation. A new
+  engineer must be able to reproduce the environment from a clean checkout
+  using the repository alone, without chat history or undocumented local state.
+- Document every installation and configuration step and every infrastructure
+  provisioning command in execution order. Include versions, working directory,
+  shell settings, target, purpose and expected output. Distinguish first-time
+  setup from routine operations.
+- Include executable verification after each stage. Explain symptoms,
+  diagnostic commands, corrective actions and how to verify recovery.
+  Redact sensitive output.
+- Document rollback and recovery, including backup requirements, possible
+  data loss and how to restore previous contexts. Separate destructive actions
+  from normal setup and require explicit authorisation.
+- Check examples, links, versions and paths against the repository. Record
+  which procedures were tested live and which were checked only offline.
 - Update the README when implemented capabilities or the roadmap change.
   Distinguish tested behaviour from proposals.
 - Record significant design decisions with context, alternatives and
   consequences in `docs/decisions/`. Update architecture diagrams or
   descriptions when ownership or dependencies change.
-- Include prerequisites, target environment, commands, expected results and
-  rollback steps in runbooks. For troubleshooting, record the symptom,
-  diagnosis, fix and a way to verify recovery. Redact sensitive output.

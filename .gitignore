@@ -39,6 +39,18 @@ credentials.*
 secrets/
 secrets.*
 .kube/
+.k3d/
+.colima/
+# Dedicated lab client, temporary merges and private recovery copies
+project2027.yaml
+project2027-recovery.*/
+project2027-rebuild.*
+.project2027.*
+.project2027-backup.*
+*.before-restore.*
+*.before-project2027.*
+source.config
+colima.yaml.backup.*
 kubeconfig
 kubeconfig.*
 kubeconfig-*

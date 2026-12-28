@@ -1,0 +1,26 @@
+SHELL := /bin/bash
+.NOTPARALLEL:
+.PHONY: help doctor infra-up infra-down cluster-create cluster-start cluster-stop \
+        cluster-delete kubeconfig status validate up down
+
+help:
+	@printf '%s\n' \
+	  'help             List local lab commands (default)' \
+	  'doctor           Check prerequisites, configuration and target ownership' \
+	  'infra-up         Initialise or start the dedicated Colima VM' \
+	  'infra-down       Stop the lab cluster before stopping its VM' \
+	  'cluster-create   Create or resume the lab and wait for readiness' \
+	  'cluster-start    Resume an existing cluster and wait for readiness' \
+	  'cluster-stop     Stop only the lab cluster, retaining its data' \
+	  'cluster-delete   Permanently delete the lab after explicit confirmation' \
+	  'kubeconfig       Register or repair access without switching contexts' \
+	  'status           Check VM, Docker, K3d, API, nodes, pods and storage' \
+	  'validate         Run static checks, simulated lifecycle tests and hooks' \
+	  'up               Ensure VM, cluster, credentials and health' \
+	  'down             Stop the cluster and VM without deleting them'
+
+doctor infra-up infra-down cluster-create cluster-start cluster-stop cluster-delete kubeconfig status up down:
+	@/bin/bash scripts/infra.sh $@
+
+validate:
+	@/bin/bash scripts/validate.sh

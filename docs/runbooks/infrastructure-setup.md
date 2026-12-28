@@ -1,0 +1,149 @@
+# Set up the local infrastructure
+
+Use this guide for a fresh checkout or a retained lab. Run commands on an
+Apple Silicon Mac in one zsh terminal, one step at a time. Stop on unexpected
+output. The VM shares four CPUs and 8 GiB RAM across all nodes. Allow for
+a 100 GiB runtime disk, a separate root disk and sufficient host memory.
+
+Already installed? Start with [engine inventory](#2-identify-the-owner).
+For the rationale see [Colima](../architecture/local-infrastructure.md)
+and [K3s on K3d](../architecture/kubernetes-cluster.md).
+
+## 1. Install tools and clone
+
+Run `uname -m` and `df -h "$HOME"` to confirm `arm64` and available storage.
+`xcode-select -p` should print a developer directory. If missing, run
+`xcode-select --install`, complete the installer and check again. This
+provides Git and Make. First installation and image pulls need internet.
+
+If `brew --version` fails, review the [Homebrew installer](https://brew.sh/)
+and run these commands to install Homebrew and enable it for this session.
+Follow the installer instructions to load it in future terminals.
+
+```sh
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+eval "$(/opt/homebrew/bin/brew shellenv)"
+brew --version
+```
+
+Install only missing tools. Docker CLI uses Colima's daemon. Docker Desktop,
+AWS credentials and a separate Kubernetes distribution are unnecessary.
+
+```sh
+brew install colima docker k3d kubernetes-cli jq yamllint shellcheck shfmt
+command -v lsof
+ruby -ryaml -rjson -e 'puts RUBY_VERSION'
+python3 --version
+```
+
+Expect an lsof path, a Ruby version with working YAML and JSON parsers,
+and Python 3.11+ for the hook environment. If needed, `brew install ruby`
+and `export PATH="$(brew --prefix ruby)/bin:$PATH"` provide Ruby in this
+shell. Use `brew install python` for a missing Python. Repeat the checks.
+Optional standalone scans use `brew install gitleaks`.
+
+Skip cloning if already in the project. Otherwise, from the desired parent
+directory, fetch the project, enter it and confirm the two inputs exist.
+
+```sh
+git clone https://github.com/taiwoakinbolaji/project2027.git
+cd project2027
+ls infrastructure/local/colima.yaml infrastructure/local/k3d-config.yaml
+```
+
+Install the [pinned Git hooks](../../README.md#local-validation) once per
+clone. Then run `make help` and `make validate`. Expect a target list and
+a successful offline test suite. First hook setup may download dependencies.
+Review `git status --short` for local formatter edits.
+
+Homebrew supplies current packages. Compare `make doctor` output in step 3
+with this tested baseline before provisioning. Review flags and the
+[K3s compatibility decision](../architecture/kubernetes-cluster.md#release-selection)
+when upgrading. The cluster YAML pins the K3s image independently.
+
+| Component | Tested versions |
+| --- | --- |
+| Host utilities | GNU Make 3.81, Bash 3.2.57, Ruby 2.6.10, jq 1.7.1 |
+| Runtime and clients | Colima 0.10.3, Docker CLI 29.0.1, K3d 5.9.0, kubectl 1.38.0 |
+| Quality checks | ShellCheck 0.12.0, shfmt 3.15.0, yamllint 1.38.0, pre-commit 4.7.0 |
+
+## 2. Identify the owner
+
+Keep any custom `COLIMA_HOME` exported as the same absolute directory.
+Record the current selections before changing your shell. Run the last
+query for each known local Docker context, including Docker Desktop if
+present. Inspect names and endpoints before contacting an engine.
+
+```sh
+colima list
+docker context ls
+docker context show
+kubectl config get-contexts
+docker --context colima ps -a --filter name=k3d-project2027
+docker --context colima-project2027 ps -a --filter name=k3d-project2027
+```
+
+The first four commands identify VMs, Docker sockets and client contexts.
+Only query contexts that exist. A new Mac may have no Colima contexts.
+The final queries include stopped nodes. Docker context `colima` belongs
+to profile `default`. Docker context `default` can point to Docker Desktop.
+Only `colima-project2027` is the intended engine.
+
+| Finding | Next step |
+| --- | --- |
+| No prior lab or conflicting objects | Continue with first setup. |
+| Existing dedicated VM | Inspect [managed settings](colima.md#configuration-drift). Preserve its configuration. |
+| Existing dedicated cluster | Use the retained cluster path in step 3. |
+| Matching resources on another engine, unexplained client entry or unreachable possible owner | Pause creation. Follow [ownership recovery](k3d.md#wrong-engine-or-duplicate-cluster). |
+
+## 3. Select access and provision
+
+`make` defaults to `$HOME/.kube/project2027.yaml`. Plain kubectl and Helm
+normally use `$HOME/.kube/config`, which may reference an older cluster.
+In a new lab terminal select the dedicated file for all three. Keep it
+outside Git. A custom single file is supported. A colon-separated list
+is ambiguous for writes and is refused.
+
+```sh
+export KUBECONFIG="$HOME/.kube/project2027.yaml"
+make doctor
+```
+
+Expect tool versions, valid YAML and the intended client path. A missing
+or stopped VM limits preflight to local checks. A running VM must have
+matching settings and [verified Docker connectivity](colima.md#verify-docker-connectivity).
+Resolve drift, occupied ports or owner conflicts first.
+
+**First setup.** After authorising local provisioning, run these in order.
+
+```sh
+make infra-up
+make doctor
+make cluster-create
+```
+
+The first command initialises a missing profile from the repository YAML,
+starts it and checks Docker. The next confirms the socket, guest ports and
+empty cluster inventory. Creation downloads the pinned image, starts one
+server and two agents, registers access and waits for readiness.
+
+**Returning to a known cluster.** If running, go straight to step 4.
+If stopped, use `make infra-up` followed by `make cluster-start`. This fails
+if the retained cluster is absent. Use `make up` when creation is also
+authorised. See the [target reference](infrastructure-automation.md#target-reference)
+for state transitions. For manual setup use the [VM steps](colima.md)
+followed by the [K3d procedure](k3d.md) instead of repeating creation.
+
+## 4. Verify and recover
+
+Run `make status`. Expect the dedicated engine, API readiness, three Ready
+nodes, healthy system pods and `local-path` storage. Complete the
+[Service, ingress and network probes](k3d.md#verify-readiness-and-ingress).
+If the API points to port 6443 or authentication fails, check
+[client selection](k3d.md#missing-kubernetes-context) before provisioning.
+
+With downtime approval, `make down` stops K3d before its VM and preserves
+the cluster. Resume using step 3. Closing this terminal discards its
+client override. For failures see [automation diagnostics](infrastructure-automation.md#diagnose-a-failed-target).
+For loss of infrastructure use the [backup and rebuild procedure](k3d.md#backup-and-rebuild).
+Git restores definitions. Workload data requires separate backups.
