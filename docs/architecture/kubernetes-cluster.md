@@ -51,44 +51,148 @@ placement using the [setup guide](../runbooks/infrastructure-setup.md).
 
 ## Control plane and workers
 
-The server runs the API server, scheduler and controller manager. The API
-validates requests, the scheduler places pods, and controllers reconcile
-desired state. The [single-server K3s default](https://docs.k3s.io/architecture)
-uses embedded SQLite. Losing this server interrupts control-plane operations.
-Already running workloads on the agents may continue without reconciliation.
+On 28 December 2026 the dedicated Docker engine ran four containers for
+the lab. Three ran K3s and one ran the K3d NGINX proxy. Docker runs the
+outer containers. Each Kubernetes node has its own containerd socket and
+manages the containers for its pods. A Docker image cached by Colima is
+therefore not automatically available inside a pod.
 
-Both agents and the schedulable server run kubelet, containerd and kube-proxy.
-Kubelet manages pods, containerd runs their containers and kube-proxy implements
-Service forwarding. Docker runs the outer K3d containers. K3s uses its own
-containerd inside each node. An image in the Colima Docker cache is therefore
-not automatically available to pods.
+To understand a deployment, follow one reconciliation cycle. A client
+submits desired state to the API. The Deployment controller manages a
+ReplicaSet, whose controller creates pods. The scheduler chooses a node
+for each pending pod. That node's kubelet asks containerd to run it and
+reports status back to the API. These components coordinate through API
+objects and watches. Only the API server needs the Kubernetes datastore.
+
+| Component | Verified placement and evidence | Responsibility |
+| --- | --- | --- |
+| API server | `server-0`, port 6443. Both health endpoints passed. | Authenticates and validates requests, serves watches and persists object changes. |
+| Scheduler | K3s server startup marker and loopback listener 10259. System pods specify `default-scheduler`. | Considers requests, taints and placement constraints, then records bindings through the API. |
+| Controller manager | K3s server startup marker and loopback listener 10257. | Reconciles desired and observed state, including ReplicaSets and nodes. |
+| Datastore | Kine and SQLite startup markers plus open references to `/var/lib/rancher/k3s/server/db/state.db` on the server. | [Kine](https://github.com/k3s-io/kine) translates the etcd-compatible API to SQLite. The `etcd` checks in verbose readiness test this interface. Their names alone do not establish a running etcd cluster. |
+| Kubelet | Server and both agents, v1.37.4+k3s1, port 10250. All three node leases renewed. | Watches assigned pods, monitors containers and reports resource statistics and conditions. |
+| containerd | `2.3.8-k3s1` on every node, with a local CRI socket. | Pulls images and manages pod sandboxes and containers for kubelet. |
+| kube-proxy | All three nodes. Startup logs selected iptables and each node had a `KUBE-SERVICES` chain. | Watches Services and EndpointSlices and programs forwarding to backends. |
+| Flannel | All three nodes. VXLAN annotations, `flannel.1` and routes to the other pod subnets were present. | Provides the overlay for pod traffic between nodes. |
+
+### Why the pod list differs from kubeadm
+
+| Layer | This [K3s setup](https://docs.k3s.io/architecture) | Typical [kubeadm bootstrap](https://kubernetes.io/docs/reference/setup-tools/kubeadm/implementation-details/) |
+| --- | --- | --- |
+| Control plane | K3s manages embedded components. Inspect server startup markers, listeners and API behaviour. | The kubelet reads static pod manifests in `/etc/kubernetes/manifests`. Mirror pods normally appear in `kube-system`. |
+| State | The single server uses SQLite through Kine. | Local etcd usually runs as a static pod. External etcd is also supported. |
+| Networking | K3s runs kube-proxy and Flannel on the nodes and packages ingress and ServiceLB. | kube-proxy normally runs as a DaemonSet. The operator chooses the pod network and ingress implementation. |
+| Scheduling | The server runs worker services and has no blocking taint. | A default control-plane taint normally keeps ordinary workloads off that node. |
+
+Both expose the Kubernetes API. Missing scheduler or kube-proxy pods are
+expected here. Listeners and logs establish placement, while Ready nodes
+and converged workloads provide operational evidence. A read-only check
+cannot demonstrate scheduling a brand-new pod or recovering a failed server.
 
 ## Networking and ingress
 
-K3d creates a Docker bridge for node traffic and a separate NGINX proxy
-container, `k3d-project2027-serverlb`. It does not count as a fourth node.
-Flannel connects pod networks across nodes, while CoreDNS resolves service
-names. The K3s defaults also include network policy support and Metrics Server.
-No component disable flags or replacement add-ons are configured.
+The Docker bridge used `172.18.0.0/16`. The server and agents each had a
+local `cni0` pod subnet and VXLAN routes to the other two. The Service CIDR
+was `10.43.0.0/16`. Addresses and pod placement below are observations,
+not configuration inputs. Rediscover them after a rebuild.
 
-Colima forwards the Docker-published ports to macOS. The proxy routes API
-traffic to the server on 6443. Ingress follows a different path through
-[K3s ServiceLB and Traefik](https://docs.k3s.io/networking/networking-services).
-ServiceLB exposes the Traefik Service on node ports 80 and 443. Traefik
-routes matching requests to application Services. An unmatched request can
-return HTTP 404 before any application exists. The loopback mappings provide
-local access only. Verify host listeners after creation.
+- **API.** The K3d proxy forwards API requests only to the server.
+  Inside the cluster the `kubernetes` Service exposed port 443 with a
+  ready endpoint on 6443. A DNS lookup from the server through
+  `kube-dns` returned its ClusterIP, `10.43.0.1`.
+- **Ingress.** Colima forwards the loopback ports in the diagram. NGINX
+  sends HTTP and HTTPS to ports 80 and 443 on the three nodes.
+  [K3s ServiceLB](https://docs.k3s.io/networking/networking-services)
+  reserves those host ports through a DaemonSet. The Traefik LoadBalancer
+  Service has ready backend ports 8000 and 8443. Its external IPs are
+  local Docker node addresses. Traefik selects an application backend
+  by route. No Ingress, Gateway, HTTPRoute or IngressRoute was present.
+  Both probes returned 404, demonstrating proxy reachability only.
+- **Discovery.** All four Services had ready EndpointSlices. A Service
+  object can exist with no ready endpoints. Inspect that boundary before
+  assuming an application failure is a DNS problem.
 
-## Storage and limits
+## Packaged services and storage
 
-The default [local-path provisioner](https://docs.k3s.io/storage) creates
-node-local volumes. A bound volume depends on its node. Stopping preserves
-the containers, while deletion can destroy the SQLite database and volume
-contents. No external data mount or backup is defined. The Docker image
-import volume is separate from persistent workload storage.
+The only namespaces were `default`, `kube-system`, `kube-public` and
+`kube-node-lease`. Four Deployments had one available replica each. One
+ServiceLB DaemonSet had three Ready pods. The seven running system pods
+were distributed as follows.
 
-All nodes, the proxy, Docker and Linux share **four vCPUs, 8 GiB RAM and
-one 100 GiB runtime disk**. Per-node capacity reports can count the same
-resources multiple times. Budget requests against the VM total and leave
-room for system services. Node placement exercises are useful here, but
-one VM failure takes down all nodes and the API.
+| Component and observed image version | Placement | Communication |
+| --- | --- | --- |
+| CoreDNS 1.15.0 | agent-0 | Watches Kubernetes objects and serves DNS through `kube-dns` on TCP/UDP 53. |
+| Local Path Provisioner v0.0.38 | agent-0 | Watches claims and provisions storage on the consumer's selected node. Its own pod location does not determine every volume's location. |
+| Metrics Server v0.9.1 | agent-1 | Scrapes kubelets and serves the aggregated `metrics.k8s.io` API used by `kubectl top`. |
+| Traefik 3.8.1 | agent-1 | Watches routes, Services and endpoints and forwards matching requests. |
+| ServiceLB v0.4.18 | One pod per node | Two containers per pod implement port 80 and 443 forwarding for Traefik. |
+
+K3s reported 14 AddOns and three HelmChart objects. The Gateway API CRDs,
+Traefik CRDs and Traefik installation Jobs all completed. Helm reported
+three deployed releases and there were no HelmChartConfig overrides.
+The live Traefik image was 3.8.1 while the chart advertised app version
+3.7.19. Use the running image for the binary inventory. Chart metadata
+alone does not tell you which image is running.
+
+The default [local-path class](https://docs.k3s.io/storage) uses
+`rancher.io/local-path` with `WaitForFirstConsumer` and `Delete`.
+Provisioning waits for placement. The observed base directory was
+`/var/lib/rancher/k3s/storage` inside a node. There were no PVs or PVCs.
+A healthy provisioner does not prove a write or restore. Deleting a claim
+can remove its data, and destroying nodes can lose local storage and the
+server database. Back up workload data separately from Git and image caches.
+
+## Initial health baseline
+
+Measured on **28 December 2026, 21:48–21:51 UTC** with system workloads
+only. Use the [inspection procedure](../runbooks/k3d.md#inspect-node-resources-and-metrics)
+to compare like-for-like samples. These readings are observations, not
+alert thresholds or a load test.
+
+| Node | Role | Pod subnet | CPU across three samples | Memory working set |
+| --- | --- | --- | --- | --- |
+| `server-0` | Control plane, schedulable | `10.42.0.0/24` | 100–162m | 738–765 MiB |
+| `agent-0` | Worker | `10.42.4.0/24` | 46–62m | 155–156 MiB |
+| `agent-1` | Worker | `10.42.2.0/24` | 58–65m | 290–292 MiB |
+
+Every node was Ready, uncordoned and untainted. MemoryPressure,
+DiskPressure and PIDPressure were false. All carried Linux, ARM64, hostname
+and K3s instance-type labels. Only the server had the control-plane role
+label. An agent displayed as `<none>` in the roles column is still a worker.
+
+### Count the shared VM once
+
+Each kubelet advertised **4 CPUs, 8,112,468 KiB memory and 110 pod slots**
+as both capacity and allocatable. Ephemeral storage was about 97.9 GiB
+capacity and 93.0 GiB allocatable per node. Allocatable is the scheduler's
+budget before subtracting pod requests. It is not current free memory.
+
+Summing the three reports would suggest 12 CPUs and about 23.2 GiB RAM.
+All nodes share **one VM with four vCPUs, 8 GiB RAM and one 100 GiB runtime
+disk**. Its Linux guest saw 7,922 MiB of memory, 1,291 MiB used and 6,630
+MiB available. CPU averaged 6% busy over 30 one-second intervals. The Docker
+filesystem reported 1.6 GiB used and 92 GiB available. The VM is the failure
+domain. Losing the sole server also interrupts control-plane operations.
+
+The [Metrics API](https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/)
+reported 16–18m CPU and 184 MiB for system pods in two summed samples.
+CPU is a rate over a recent window. Memory estimates the working set.
+Docker, Linux and embedded K3s processes also use resources. Pod, node,
+Docker and guest samples overlap and use different accounting windows.
+Do not add those layers together. Only CoreDNS and Metrics Server specified
+CPU and memory requests in the running pods, totalling 200m and 140 MiB.
+Plan new workloads against VM headroom and measured demand.
+
+### Warning assessment
+
+The 13 retained warning records at first inspection were last observed
+between 20:52 and 20:55 UTC during creation and the earlier planned restart.
+They included initial disk capacity reporting, node reboots, probe failures,
+a Helm retry, temporary load balancer unavailability and a failed pod
+sandbox while Flannel's subnet file was missing. Traefik and ServiceLB
+accounted for seven historical container restarts. Counts stayed stable
+across repeat checks. All nodes had subnet files and routes, the controller
+replicas converged, DNS and ingress responded and no active pressure was
+observed. By 21:57 UTC the warning list was empty while the restart counts
+were still visible. Events expire. Use their timestamps and changes in
+restart counts to distinguish startup problems from ongoing failures.

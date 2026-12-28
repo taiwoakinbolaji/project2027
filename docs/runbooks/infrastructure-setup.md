@@ -136,8 +136,11 @@ followed by the [K3d procedure](k3d.md) instead of repeating creation.
 
 ## 4. Verify and recover
 
-Run `make status`. Expect the dedicated engine, API readiness, three Ready
-nodes, healthy system pods and `local-path` storage. Complete the
+Run `make status`. Expect the dedicated engine, a live and ready API, three
+Ready nodes without pressure, healthy controllers, pods and `local-path`.
+Compare [resource measurements](k3d.md#inspect-node-resources-and-metrics)
+with the [initial baseline](../architecture/kubernetes-cluster.md#initial-health-baseline)
+before adding workloads. Complete the
 [Service, ingress and network probes](k3d.md#verify-readiness-and-ingress).
 If the API points to port 6443 or authentication fails, check
 [client selection](k3d.md#missing-kubernetes-context) before provisioning.

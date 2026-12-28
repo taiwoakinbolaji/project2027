@@ -182,12 +182,11 @@ lab_kubectl() {
 }
 ```
 
-The liveness and readiness endpoints should each return `ok`. Liveness
-means the API process responds. Readiness means it can serve requests.
-The node listing should show
-exactly one server and two agents on `v1.37.4+k3s1`. Wait for **each named
-node** so a missing agent cannot silently pass. If a node has not registered,
-inspect the container and repeat the checks once it appears.
+Liveness asks whether the API process is healthy. Readiness asks whether
+it can serve requests. Expect `ok` from both. If readiness fails, run
+`lab_kubectl get --raw='/readyz?verbose'` and investigate the failed check
+before changing credentials. Wait for each named node after startup.
+A missing name needs an inventory check, even when other nodes are Ready.
 
 ```sh
 lab_kubectl get --raw=/livez
@@ -201,15 +200,14 @@ lab_kubectl wait --for=condition=Ready --timeout=300s \
 | --- | --- |
 | `lab_kubectl get pods -A -o wide` | Inspect scheduling across namespaces. Look for running or completed pods and investigate repeated failures. |
 | `lab_kubectl get services -A` | List Services. Expect the Kubernetes API Service, cluster DNS and Traefik. |
-| `lab_kubectl -n kube-system get pods -o wide` | Check CoreDNS, Traefik, ServiceLB, local-path provisioner and Metrics Server. Long-running pods should be ready. Completed Helm installation jobs are normal. |
 | `lab_kubectl -n kube-system get deployments,daemonsets` | Compare ready and desired replicas. Expect them to converge, including Traefik's ServiceLB daemon set. |
 | `lab_kubectl -n kube-system rollout status deployment/traefik --timeout=300s` | Confirm Traefik has finished rolling out. If still installing, wait for the deployment to appear first. |
 | `lab_kubectl -n kube-system get service traefik` | Check the LoadBalancer Service exposes ports 80 and 443. |
-| `lab_kubectl get storageclass` | Confirm `local-path` is available as the default class. |
+| `lab_kubectl get storageclass,pv` | Confirm `local-path` is available as the default class. Use `lab_kubectl get pvc -A` to pair claims with volumes. A pending claim can be waiting for its first consumer. |
 | `docker --context colima-project2027 port k3d-project2027-serverlb` | Expect 6443, 80 and 443 published on 127.0.0.1 at 6445, 8080 and 8443 respectively. |
 | `lsof -nP -iTCP:6445 -iTCP:8080 -iTCP:8443 -sTCP:LISTEN` | Verify macOS forwarding on loopback. Investigate wildcard or non-loopback listeners before using the lab. |
-| `curl -i --max-time 10 http://127.0.0.1:8080/` | Exercise the HTTP path. An unmatched route typically returns 404. |
-| `curl -ki --max-time 10 https://127.0.0.1:8443/` | Exercise the local TLS path. A 404 is also normal here. Use `-k` only for this unauthenticated probe of Traefik's default certificate. |
+| `curl --noproxy "*" -sS -o /dev/null -w "%{http_code}\n" --max-time 10 http://127.0.0.1:8080/` | Exercise the HTTP path. An unmatched route typically returns 404. |
+| `curl --noproxy "*" -ksS -o /dev/null -w "%{http_code}\n" --max-time 10 https://127.0.0.1:8443/` | Exercise the local TLS path. A 404 is also normal here. Use `-k` only for this unauthenticated probe of Traefik's default certificate. |
 
 ### Inspect Docker containers and networking
 
@@ -221,8 +219,124 @@ container names. Expect `bridge` and the running node and proxy containers.
 ```sh
 docker --context colima-project2027 ps -a --filter name=k3d-project2027 --format '{{.Names}} {{.Status}} {{.Ports}}'
 docker --context colima-project2027 network ls --filter name=k3d-project2027
-docker --context colima-project2027 network inspect k3d-project2027 --format '{{.Driver}} {{range .Containers}}{{.Name}} {{end}}'
+docker --context colima-project2027 network inspect k3d-project2027 --format '{{.Driver}} {{range .IPAM.Config}}{{.Subnet}} {{end}}{{range .Containers}}{{.Name}} {{end}}'
 ```
+
+## Investigate the control plane and network
+
+Use the [read-only helper](#verify-readiness-and-ingress) and compare
+with the [component inventory](../architecture/kubernetes-cluster.md#control-plane-and-workers).
+Run these from macOS. Keep raw logs, node annotations, Docker environment
+and datastore contents private. The following filter displays component
+names only. Missing historical log entries can mean logs rotated.
+
+```sh
+lab_docker() { docker --context colima-project2027 "$@"; }
+server=k3d-project2027-server-0
+lab_docker logs "$server" 2>&1 |
+  grep -Eio 'Running (kube-apiserver|kube-scheduler|kube-controller-manager|kubelet|kube-proxy)|Starting flannel|iptables Proxier|Kine available|sqlite3' |
+  sort -u
+lab_docker exec "$server" sh -c 'test -s /var/lib/rancher/k3s/server/db/state.db && echo "SQLite file present"'
+lab_docker exec "$server" sh -c 'ls -l /proc/[0-9]*/fd/* 2>/dev/null | grep -c "/server/db/state.db$"'
+```
+
+Look for the server components, Kine and SQLite. A nonempty file and
+positive count of open handles corroborate use of that database. A file
+alone could be stale. Never copy a running database as a recovery test.
+
+```sh
+for node in k3d-project2027-server-0 k3d-project2027-agent-{0,1}; do
+  echo "$node"
+  lab_docker top "$node" -eo pid,comm | awk '$2 ~ /^(k3s|containerd)$/ {print $2}'
+  lab_docker exec "$node" sh -c 'netstat -lnt | grep -E ":(6443|10250|10256|10257|10259) "'
+  lab_docker exec "$node" sh -c 'test -S /run/k3s/containerd/containerd.sock && echo "CRI socket present"'
+  lab_docker exec "$node" sh -c 'ip route | grep -E "cni0|flannel[.]1"; iptables -t nat -S KUBE-SERVICES | wc -l'
+done
+```
+
+Expect K3s, containerd, the runtime socket, kubelet (10250) and kube-proxy
+health (10256) on each node. Only the server should also show the API
+(6443), controller manager (10257) and scheduler (10259). Check local
+`cni0` and two remote Flannel routes and a nonempty Service rules chain.
+For sandbox failures check `lab_docker exec "$server" sh -c 'test -s /run/flannel/subnet.env'`
+on the affected node, substituting its name. Success is silent. A missing
+file and recurring sandbox failures point to network initialisation.
+
+| Read-only query | How to interpret it |
+| --- | --- |
+| `lab_kubectl -n kube-system get addons.k3s.cattle.io,helmcharts.helm.cattle.io,helmchartconfigs.helm.cattle.io -o name` and `lab_kubectl -n kube-system get jobs` | Inventory packages and overrides without printing values. Expect three completed installation Jobs. Investigate failed Jobs if a controller is absent. |
+| `lab_kubectl -n kube-system get pods -o custom-columns='NAME:.metadata.name,IMAGES:.status.containerStatuses[*].image'` | Compare running images with the inventory. Helm chart metadata can differ from the selected image. |
+| `lab_kubectl get servicecidrs` and `lab_kubectl get endpointslices -A -o custom-columns='SLICE:.metadata.name,ADDRESS:.endpoints[*].addresses,READY:.endpoints[*].conditions.ready,PORTS:.ports[*].port'` | Identify the Service range and trace each Service to ready backends. Missing endpoints suggest a selector, readiness or registration problem. |
+| `lab_kubectl get ingressclass` and `lab_kubectl get ingress,gateways.gateway.networking.k8s.io,httproutes.gateway.networking.k8s.io,ingressroutes.traefik.io -A` | Expect the Traefik class and no user routes on the empty lab. Investigate endpoints and routing rules if a configured route returns 404. |
+| `lab_kubectl -n kube-system get cm local-path-config -o jsonpath='{.data.config\.json}' \| jq '.nodePathMap[].paths'` | Print only the provisioner base paths. Check the selected node's disk and provisioner health for failed binds. |
+
+For DNS errors, [query CoreDNS directly](#dns-forwarding-warning) before
+blaming host forwarding. No application or diagnostic pod is needed.
+
+## Inspect node resources and metrics
+
+Start with [API and node health](#verify-readiness-and-ingress). These
+queries expose selected fields, avoiding a complete node dump.
+
+```sh
+lab_kubectl get nodes --show-labels
+lab_kubectl get nodes -o json | jq -c '.items[] | {
+  name:.metadata.name, taints:(.spec.taints // []), cordoned:(.spec.unschedulable // false),
+  conditions:[.status.conditions[] | [.type,.status]], capacity:.status.capacity,
+  allocatable:.status.allocatable, runtime:.status.nodeInfo.containerRuntimeVersion,
+  podCIDR:.spec.podCIDR, backend:.metadata.annotations["flannel.alpha.coreos.com/backend-type"]}'
+lab_kubectl -n kube-node-lease get leases -o custom-columns='NODE:.metadata.name,RENEWED:.spec.renewTime'
+```
+
+Check the control-plane label, architecture and taints before explaining
+placement. A cordoned node can be Ready but unavailable for ordinary new
+pods. Leases should keep renewing. If one stalls, inspect that container,
+the kubelet listener and connectivity. Compare per-node allocations with
+the [shared VM baseline](../architecture/kubernetes-cluster.md#initial-health-baseline).
+
+```sh
+date -u
+lab_kubectl get apiservice v1beta1.metrics.k8s.io
+lab_kubectl top nodes
+lab_kubectl top pods -n kube-system --sum
+lab_kubectl get --raw /apis/metrics.k8s.io/v1beta1/nodes |
+  jq -c '.items[] | [.metadata.name,.timestamp,.window,.usage]'
+lab_kubectl -n kube-system get pods -o custom-columns='POD:.metadata.name,REQUESTS:.spec.containers[*].resources.requests'
+docker --context colima-project2027 stats --no-stream --format '{{.Name}} {{.CPUPerc}} {{.MemUsage}}'
+colima ssh --profile project2027 -- sh -c 'nproc; free -m; df -h /var/lib/docker'
+colima ssh --profile project2027 -- vmstat 1 31 |
+  awk '/^[[:space:]]*[0-9]+[[:space:]]/ {if (++n>1) idle+=$15} END {if (n!=31) exit 1; print "Mean CPU busy %",100-idle/30}'
+```
+
+- Record UTC and workload state. Expect the Metrics API to be Available.
+  Repeat both `top` queries across several fresh sample windows. CPU in
+  millicores measures recent use (1000m is one core). Pod totals can differ
+  from rounded rows. Requests are scheduler inputs. If samples are stale
+  or absent, check Metrics Server readiness, endpoints and kubelet access.
+- Docker shows the outer containers, including the proxy. Check the VM
+  itself for CPU count, available memory and free disk. The final pipeline
+  skips headers and the since-boot row, averaging 30 one-second samples of
+  non-idle CPU. If the guest tools change, verify the `id` column first.
+- For memory pressure, compare available memory, pod working sets and
+  requests. For disk pressure, compare `df` with image usage from
+  `docker --context colima-project2027 system df`. Do not prune to diagnose.
+
+### Separate historical warnings from active faults
+
+```sh
+lab_kubectl get events -A --field-selector type=Warning -o json |
+  jq -r '.items[] | [.series.lastObservedTime // .lastTimestamp // .eventTime // .metadata.creationTimestamp,
+    .involvedObject.name,.reason,.series.count // .count // 1] | @tsv' | sort
+lab_kubectl -n kube-system get pods -o json |
+  jq -r '.items[] | .metadata.name as $pod | .status.containerStatuses[]? |
+    [$pod,.name,.ready,.restartCount,.lastState.terminated.finishedAt] | @tsv'
+```
+
+Compare the last occurrence and restart counts twice, several minutes
+apart. Startup probe failures or a Helm retry followed by Ready pods and
+completed Jobs can be historical. Increasing counts, pressure or missing
+endpoints warrant checking the affected component. Events expire, so an
+empty result gives no long-term guarantee.
 
 ## Stop and restart
 
@@ -301,9 +415,9 @@ docker --context colima-project2027 exec k3d-project2027-server-0 nslookup kuber
 | Socket check fails or no cluster appears | [Verify the engine](#verify-the-engine). Confirm the correct Colima home and running profile. Avoid falling back to the active engine. | The two URIs agree and the lab inventory is correct. |
 | Port allocated or cluster name taken | Repeat both listener checks and inspect stopped containers. Identify the owner and resolve the conflict separately. | Ports are free before creation, or the intended existing cluster is identified. |
 | Creation timed out or image pull failed | Check registry connectivity and run `colima ssh --profile project2027 -- df -h` to inspect guest free space. K3d may roll back failed creation. Inspect the inventory before retrying. | The pinned release starts and all three nodes register. |
-| Agent missing or API unreachable | `docker --context colima-project2027 logs --tail 60 k3d-project2027-server-0` shows recent server startup messages. Substitute the affected agent name for join errors. Keep logs private. | Repeat the API and node checks in [readiness checks](#verify-readiness-and-ingress). |
+| Agent missing or API unreachable | Check [container status](#inspect-docker-containers-and-networking) and [startup markers and listeners](#investigate-the-control-plane-and-network). Inspect join errors privately on the affected node. | Repeat the API and node checks in [readiness checks](#verify-readiness-and-ingress). |
 | TLS error after recreation | Check the server address and regenerate the isolated credentials in [temporary access](#temporary-session-access). Do not bypass API certificate checks. | The readiness endpoint returns `ok`. |
-| Pods pending or restarting | `lab_kubectl get events -A --sort-by=.metadata.creationTimestamp` lists recent scheduling, image and volume errors. `docker --context colima-project2027 stats --no-stream` shows current container usage. Address the reported pressure or dependency. | Expected replicas are ready and restarts stabilise. |
+| Pods pending or restarting | Compare [warning times and restart counts](#separate-historical-warnings-from-active-faults) with [resource pressure](#inspect-node-resources-and-metrics). Address the reported scheduling, image or volume issue. | Expected replicas are ready and restarts stabilise. |
 | Ingress refuses connections | Check the proxy mappings, Traefik rollout and ServiceLB pods. Distinguish a reachable 404 from a failed connection. | Both local probes receive HTTP responses. |
 
 ## Backup and rebuild
