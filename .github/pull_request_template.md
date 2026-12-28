@@ -8,7 +8,8 @@ What problem does this solve? Link the issue or decision if applicable.
 
 ## Testing and verification
 
-- [ ] Ran `pre-commit run --all-files` and reviewed the staged diff.
+- [ ] Ran `make validate` and reviewed the staged diff.
+- [ ] Updated the relevant documentation or explained why it is unchanged.
 - List other commands, observed results and any checks skipped with reasons.
 
 ## Security considerations

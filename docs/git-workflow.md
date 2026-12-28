@@ -26,8 +26,8 @@ from your current checkout before pulling. Avoid discarding existing work.
    with `git add -- <path>` or select hunks with `git add -p`.
 3. Run `pre-commit run`, inspect `git diff --cached` and run
    `git diff --cached --check`. Review and re-stage any automatic fixes.
-4. Commit locally with the format below. Before opening a pull request,
-   run `pre-commit run --all-files` and any change-specific tests.
+4. Run `make validate` and any change-specific tests before committing
+   locally with the format below. Review formatter edits and rerun checks.
 5. Push the topic branch when ready and open a pull request against `main`.
    Complete the [review template](../.github/pull_request_template.md).
    Include evidence and a rollback plan. Use a conventional title so a
@@ -91,4 +91,6 @@ exceptions for unbreakable values such as image digests.
 Reserve directories named `templates/` for unrendered Helm templates. Both
 YAML checks skip those directories because Go template expressions can be
 invalid YAML before rendering. Keep plain YAML elsewhere. Other checks still
-apply. Rendering, Kubernetes schema checks and live validation are future work.
+apply. The [local checks](runbooks/infrastructure-automation.md#validation-scope)
+also validate the K3d schema. Helm rendering and Kubernetes manifest
+schema checks remain future work.

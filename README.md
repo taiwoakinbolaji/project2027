@@ -1,19 +1,55 @@
 # project2027
 
-A Kubernetes home lab for learning how to build, operate and recover a platform
-using production engineering practices. The first target is a repeatable local
-cluster on an Apple M3 MacBook with 16 GB of memory. A later phase will explore
-which parts of that design transfer to Amazon EKS.
+A Kubernetes home lab for practising repeatable provisioning, troubleshooting
+and recovery on a 16 GB Apple Silicon Mac. The [Colima VM](docs/architecture/local-infrastructure.md)
+runs Docker. [K3d](docs/architecture/kubernetes-cluster.md) runs a K3s server
+and two agents on that single host. Both definitions live in
+[infrastructure/local](infrastructure/local/).
 
-## Current status
+## Quick start
 
-**Implemented** — Repository layout, Git ignore rules, [engineering standards](AGENTS.md),
-[Git workflow](docs/git-workflow.md), pull request template and local validation.
-Empty directories contain only a `.gitkeep` file so Git retains them.
+**New checkout?** Use the [setup guide](docs/runbooks/infrastructure-setup.md)
+for installation, Docker ownership checks and first provisioning.
 
-**Planned** — Cluster creation, bootstrapping, GitOps, CI, shared services,
-observability, workloads and AWS infrastructure. This repository does not yet
-provision a cluster, run checks in GitHub Actions or deploy anything.
+**Existing lab?** From the repository root, select the private client file
+in each new lab terminal and check the dedicated environment.
+
+```sh
+export KUBECONFIG="$HOME/.kube/project2027.yaml"
+make doctor
+make status
+```
+
+Expect Docker engine `colima-project2027`, context `k3d-project2027`, three
+Ready nodes, healthy system pods and local storage. Make uses the dedicated
+file by default. The export also selects it for kubectl and Helm. The API
+listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
+
+| Guide | Responsibility |
+| --- | --- |
+| [Make and Bash](docs/runbooks/infrastructure-automation.md) | Targets, safety checks, diagnostics and validation |
+| [Colima](docs/runbooks/colima.md) | VM lifecycle, configuration drift and Docker connectivity |
+| [K3d](docs/runbooks/k3d.md) | Cluster operations, access recovery, verification and rebuilding |
+| [Engineering standards](AGENTS.md) and [Git workflow](docs/git-workflow.md) | Maintenance, review and conventional commits |
+
+## Implementation status
+
+The local lab, Git checks and lifecycle automation are implemented. A live
+rebuild on the dedicated engine, repeated startup, shutdown and resume
+were verified. The previous cluster on the default engine was retired.
+See the decisions on [VM isolation](docs/decisions/0001-local-platform.md),
+[node topology](docs/decisions/0002-cluster-topology.md) and
+[automation](docs/decisions/0003-infrastructure-automation.md).
+
+## Planned work
+
+1. Run repository checks in GitHub Actions without cluster credentials.
+2. Bootstrap Argo CD once, then let it reconcile shared services and
+   workloads selected by `clusters/local/`.
+3. Add observability, measure resource usage and test restoring workload
+   data after a rebuild.
+4. Evaluate reusable components on AWS EKS with Terraform. Keep cloud
+   identity, networking and cost decisions separate from the local lab.
 
 ## What belongs in Git
 
@@ -64,30 +100,13 @@ command audits the full commit history.
 See the [check and repair guide](docs/git-workflow.md#diagnose-a-failed-check)
 for individual commands, YAML scope and common failures.
 
-## Planned architecture
-
-1. **Create the cluster.** Colima provides a Linux VM and Docker runtime on
-   macOS. k3d runs K3s nodes as Docker containers. Start small, verify that
-   images support Linux ARM64 and measure memory use before adding services.
-2. **Establish GitOps.** A minimal bootstrap step installs Argo CD and points
-   it at `clusters/local/`. That directory selects the shared components and
-   workloads for the local cluster. Once Argo CD takes ownership of a resource,
-   bootstrap should no longer manage it.
-3. **Change the platform through Git.** GitHub hosts the desired state. GitHub
-   Actions checks proposed changes before merge. Argo CD reads the approved
-   revision and reconciles the cluster. This keeps cluster credentials out of
-   routine CI checks.
-4. **Extend to AWS.** Terraform will manage AWS infrastructure, including EKS.
-   Keep cloud networking, identity and cost decisions separate from the local
-   lab. Evaluate shared components on EKS individually.
-
 ## Directory responsibilities
 
-These boundaries describe where future work belongs.
+Empty directories are reserved for planned work. Git retains them via `.gitkeep`.
 
 | Path | Responsibility |
 | --- | --- |
-| `infrastructure/local/` | Define how to create and tear down the local k3d cluster on Colima and Docker. |
+| `infrastructure/local/` | Define the Colima Docker host and local K3d cluster. |
 | `infrastructure/aws/` | Define AWS infrastructure for EKS with Terraform. |
 | `bootstrap/` | Install the minimum components needed to start GitOps on a new cluster. |
 | `clusters/local/` | Select local components, versions and environment-specific settings for Argo CD. |
@@ -95,20 +114,9 @@ These boundaries describe where future work belongs.
 | `observability/` | Define metrics, logging, dashboards and alerts. |
 | `applications/` | Describe how example workloads run on the platform. |
 | `scripts/` | Automate repeatable setup, inspection and maintenance tasks. |
-| `tests/` | Verify configuration and cluster behaviour, including recovery after a rebuild. |
+| `tests/` | Simulate lifecycle operations and failures without touching a live cluster. |
 | `docs/architecture/` | Explain system boundaries, dependencies and data flows. |
 | `docs/decisions/` | Record significant choices, alternatives and trade-offs. |
 | `docs/runbooks/` | Give operators tested steps for routine tasks and recovery. |
 | `docs/troubleshooting/` | Connect observed symptoms to diagnostic checks and fixes. |
 | `.github/workflows/` | Define GitHub Actions checks for proposed changes. |
-
-## Implementation roadmap
-
-| Phase | Completion criterion | Status |
-| --- | --- | --- |
-| 1. Foundation | The layout, Git standards and local validation checks are in place. | Implemented |
-| 2. Local cluster | Create, verify, remove and recreate a small ARM64-compatible cluster using documented steps. | Planned |
-| 3. Validation and GitOps | Check changes in CI and demonstrate Argo CD reconciling an approved Git change locally. | Planned |
-| 4. Services and workloads | Add one component at a time, measure resource use and verify a sample workload through its telemetry. | Planned |
-| 5. Recovery | Rebuild the lab from Git and test the recovery runbook. | Planned |
-| 6. AWS | Review cost and access controls, then validate an EKS environment and its teardown. | Planned |

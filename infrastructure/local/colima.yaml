@@ -1,0 +1,15 @@
+# Profile name comes from the project2027 directory and --profile flag.
+cpu: 4
+memory: 8
+disk: 100
+arch: aarch64
+vmType: vz
+mountType: virtiofs
+runtime: docker
+
+# Keep the current Docker context selected when the lab starts.
+autoActivate: false
+
+# k3d will own the Kubernetes lifecycle.
+kubernetes:
+  enabled: false
