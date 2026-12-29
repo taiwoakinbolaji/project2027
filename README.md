@@ -33,6 +33,7 @@ listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
 | [Health baseline](docs/architecture/kubernetes-cluster.md#initial-health-baseline) | Interpret node capacity, system usage and startup warnings |
 | [Workload basics](docs/runbooks/workload-basics.md) | Run the Nginx lab and practise [quota admission](docs/runbooks/workload-basics.md#namespace-governance) and [pod scheduling](docs/runbooks/workload-basics.md#scheduling-lab) |
 | [Networking and ingress](docs/runbooks/workload-basics.md#networking-and-ingress) | Trace [traffic paths](docs/architecture/kubernetes-cluster.md#trace-a-request) through pod IPs, DNS, Services and the local Traefik route |
+| [Persistent storage](docs/runbooks/storage-basics.md) | Trace a [node-local volume](docs/architecture/kubernetes-cluster.md#where-local-data-lives), replace a StatefulSet pod and verify a file restore |
 | [Engineering standards](AGENTS.md) and [Git workflow](docs/git-workflow.md) | Maintenance, review and conventional commits |
 
 ## Implementation status
@@ -44,10 +45,11 @@ See the decisions on [VM isolation](docs/decisions/0001-local-platform.md),
 [node topology](docs/decisions/0002-cluster-topology.md) and
 [automation](docs/decisions/0003-infrastructure-automation.md).
 
-The optional [workload manifests](tests/kubernetes/workload-basics/) are
-rendered by `make validate`. Deployment includes the HTTP route for
-`nginx.lab.test` on local port 8080. The temporary network client is
-separate. Both require manual deployment.
+`make validate` renders the [Nginx](tests/kubernetes/workload-basics/)
+and [storage](tests/kubernetes/storage-basics/) exercises offline.
+Nginx includes an HTTP route for `nginx.lab.test` on local port 8080.
+The temporary network client and stateful lab each run separately.
+All deployments are manual. Preserve any claims before namespace cleanup.
 
 ## Planned work
 

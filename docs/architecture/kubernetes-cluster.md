@@ -184,13 +184,73 @@ The live Traefik image was 3.8.1 while the chart advertised app version
 3.7.19. Use the running image for the binary inventory. Chart metadata
 alone does not tell you which image is running.
 
-The default [local-path class](https://docs.k3s.io/storage) uses
-`rancher.io/local-path` with `WaitForFirstConsumer` and `Delete`.
-Provisioning waits for placement. The observed base directory was
-`/var/lib/rancher/k3s/storage` inside a node. There were no PVs or PVCs.
-A healthy provisioner does not prove a write or restore. Deleting a claim
-can remove its data, and destroying nodes can lose local storage and the
-server database. Back up workload data separately from Git and image caches.
+### Where local data lives
+
+On 29 December 2026 the only StorageClass was the default
+[`local-path`](https://docs.k3s.io/storage). Its provisioner
+`rancher.io/local-path` was Ready on agent 0. No PV, PVC, CSI driver or
+snapshot API was present. The configured base directory had not yet been
+created on any node. The [storage exercise](../runbooks/storage-basics.md)
+discovers the selected node and exact directory after provisioning.
+
+1. A **StorageClass** selects a provisioner and defines binding and reclaim
+   behaviour. A **PersistentVolumeClaim** (PVC) is the application's
+   namespaced request for storage. A **PersistentVolume** (PV) is a
+   cluster-scoped object describing the backing storage and its placement.
+2. With [WaitForFirstConsumer](https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode),
+   the scheduler considers the consuming pod before provisioning. A PVC
+   alone can remain Pending. The **provisioner** uses a helper pod to
+   create a directory on the selected node and creates a PV with node
+   affinity. After binding, kubelet mounts the path into the pod.
+3. The live `local-path-config` node map assigns unlisted nodes the same
+   base path. Each K3d node has its own read-write Docker volume mounted
+   at `/var/lib/rancher/k3s`. All three volumes use the same underlying
+   Colima filesystem. The observed device was `/dev/vdb1` with 98 GiB
+   total and 91 GiB free. The diagram shows the expected first claim.
+
+```text
+storage-demo-0  /data/persistence.txt
+  └─ PVC platform-lab/data-storage-demo-0 → bound PV and node affinity
+      └─ selected K3d node /var/lib/rancher/k3s/storage/<PV directory>
+          └─ Colima /var/lib/docker/volumes/<node volume>/_data/storage/…
+              └─ shared Linux VM disk on the Mac
+```
+
+The helper creates the claim directory with mode 0777 and restricts its
+parent to 0700. Mount access can still permit writes by other processes
+using that claim. Use only synthetic data. The provisioner does
+[not enforce a per-directory capacity limit](https://github.com/rancher/local-path-provisioner#cons).
+The 256 MiB request is provisioning metadata. Monitor shared free space.
+
+### Identity, retention and failure boundaries
+
+The [StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/)
+gives each replica a stable ordinal. Its `data` template creates a separate
+claim per ordinal. The governing headless Service supplies DNS identity.
+The pod name survives replacement, but its UID changes. Reuse of the
+bound claim is what preserves the file. `ReadWriteOnce` permits a writable
+mount on one node and can allow multiple pods there. It provides no
+application lock or replication.
+
+| Event | Expected outcome |
+| --- | --- |
+| Pod replacement | Same claim and PV, scheduled back to the volume's node. |
+| Scale down or delete the demo StatefulSet | Both explicit claim retention settings are `Retain`. The PVC stays Bound for a later restart. |
+| Delete a claim, including via namespace deletion | The PV's [reclaim policy](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming) applies. Here `Delete` normally removes the PV and invokes directory teardown. `Retain` leaves a Released PV and data for manual recovery. |
+| Node unavailable or removed | The pod may remain Pending. A replacement node with the same name can have an empty disk. Check volume identity before recovery. |
+| Cluster deletion or VM loss | Cluster metadata and node volumes may be lost. Leftover Docker volumes have no guaranteed automatic reattachment. Neither retention setting supplies an independent copy. |
+
+### Storage choices for EKS
+
+These are future options. The lab provisions no AWS resources.
+
+| Decision | Lab local-path | [Amazon EBS CSI](https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html) | [Amazon EFS CSI](https://docs.aws.amazon.com/eks/latest/userguide/efs-csi.html) |
+| --- | --- | --- | --- |
+| Placement | Node directory, one VM failure domain | Independent block volume, attach a replacement node in the [same Availability Zone](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volumes.html) | Shared network filesystem via mount targets. [Regional spans zones](https://docs.aws.amazon.com/efs/latest/ug/features.html). One Zone stores data in one AZ. |
+| Access | RWO in this lesson | Typically RWO for a filesystem | ReadWriteMany for concurrent mounts. Manage permissions and concurrent writes. |
+| Growth | Expansion unset and disabled here | Grow supported volumes and filesystems via PVC expansion with a compatible driver and class. No shrink. | [Elastic consumption](https://github.com/kubernetes-sigs/aws-efs-csi-driver). A PVC size is a placeholder. |
+| Recovery | File copies outside the VM | EBS snapshots restore to new volumes. Kubernetes snapshots require the CSI snapshot controller and APIs. | Use [AWS Backup](https://docs.aws.amazon.com/efs/latest/ug/awsbackup.html) and rehearse file or filesystem recovery. Do not assume EBS-style CSI snapshots. |
+| Cost drivers | Shared Mac disk and separate backup capacity | [Provisioned capacity, performance and snapshots](https://aws.amazon.com/ebs/pricing/) | [Stored bytes, storage class, throughput, access and transfers](https://aws.amazon.com/efs/pricing/) plus backups |
 
 ## Initial health baseline
 

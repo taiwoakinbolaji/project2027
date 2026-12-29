@@ -82,8 +82,9 @@ Read the first diagnostic above Make's error.
 ## Validation scope
 
 `make validate` runs Bash syntax checks, ShellCheck, shfmt in diff mode,
-yamllint, YAML safety checks, an offline [workload render](workload-basics.md#validate-without-deploying)
-with kubectl's built-in Kustomize and K3d schema migration to a temporary file.
+yamllint, YAML safety checks and K3d schema migration to a temporary file.
+The built-in kubectl Kustomize renders the [Nginx](workload-basics.md#validate-without-deploying)
+and [storage](storage-basics.md#validate-without-provisioning) labs offline.
 It then runs [simulations](../../tests/lifecycle.sh), Git whitespace checks
 and [pinned hooks](../../.pre-commit-config.yaml) over tracked and nonignored
 new files. Gitleaks in the hook examines staged changes. See [working tree

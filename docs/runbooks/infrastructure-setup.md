@@ -153,7 +153,9 @@ again before the optional node exercise.
 For the [networking lesson](workload-basics.md#networking-and-ingress),
 confirm the existing loopback bindings and check quota before starting
 the separate diagnostic pod. Keep the current K3d cluster and DNS settings.
-Neither provisioning nor validation installs the workload.
+The [storage lesson](storage-basics.md) reuses the namespace and policies
+without requiring Nginx. Check for existing claims first. Its normal
+cleanup retains data. Neither provisioning nor validation deploys a lab.
 
 With downtime approval, `make down` stops K3d before its VM and preserves
 the cluster. Resume using step 3. Closing this terminal discards its

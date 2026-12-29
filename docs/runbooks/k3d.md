@@ -273,7 +273,7 @@ file and recurring sandbox failures point to network initialisation.
 | `lab_kubectl -n kube-system get pods -o custom-columns='NAME:.metadata.name,IMAGES:.status.containerStatuses[*].image'` | Compare running images with the inventory. Helm chart metadata can differ from the selected image. |
 | `lab_kubectl get servicecidrs` and `lab_kubectl get endpointslices -A -o custom-columns='SLICE:.metadata.name,ADDRESS:.endpoints[*].addresses,READY:.endpoints[*].conditions.ready,PORTS:.ports[*].port'` | Identify the Service range and trace each Service to ready backends. Missing endpoints suggest a selector, readiness or registration problem. |
 | `lab_kubectl get ingressclass` and `lab_kubectl get ingress,gateways.gateway.networking.k8s.io,httproutes.gateway.networking.k8s.io,ingressroutes.traefik.io -A` | Expect the Traefik class and no user routes on the empty lab. Investigate endpoints and routing rules if a configured route returns 404. |
-| `lab_kubectl -n kube-system get cm local-path-config -o jsonpath='{.data.config\.json}' \| jq '.nodePathMap[].paths'` | Print only the provisioner base paths. Check the selected node's disk and provisioner health for failed binds. |
+| [Inspect local storage](storage-basics.md#inspect-the-storage-stack) | Identify the configured base path, selected node, Docker volume and remaining VM space before diagnosing failed binds. |
 
 ### Trace the network layers
 
@@ -468,6 +468,9 @@ docker --context colima-project2027 exec k3d-project2027-server-0 nslookup kuber
 
 **Deletion can permanently destroy the control plane, Secrets and
 node-local data.** For normal downtime use [stop and restart](#stop-and-restart).
+Before a rebuild, check retained PVCs even for deleted StatefulSets.
+For the single-file lab, [verify an external copy](storage-basics.md#back-up-and-restore-a-file).
+Other workloads require their own consistent backup and recovery plan.
 Never use deletion to repair a missing context, reconcile drift or move
 another engine's cluster.
 

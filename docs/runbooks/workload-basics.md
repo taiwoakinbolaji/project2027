@@ -1,7 +1,8 @@
 # Workload basics on project2027
 
-This optional exercise uses one disposable namespace on the dedicated
-cluster. It has no persistent data, public endpoint or GitOps controller.
+This optional exercise uses `platform-lab` on the dedicated cluster.
+Nginx has no persistent data, public endpoint or GitOps controller.
+The [storage lab](storage-basics.md) can leave persistent claims here.
 Run one block at a time from the checkout root in macOS zsh. Stop at any
 unexpected result. Sections A–H are manual. Run A–F separately, except
 that C leads directly into D. Take the first H sample **before** deployment.
@@ -729,7 +730,9 @@ and active LimitRange. Allow time for new policies to reach admission.
 
 ### Scale within quota and exceed it
 
-First fill the six slots. Check the Deployment, ReplicaSet and actual
+Run only when Nginx is the sole pod workload. A running storage demo
+uses a slot. [Stop it safely](storage-basics.md#stop-and-resume-without-deleting-storage)
+before testing the six-pod ceiling. Check the Deployment, ReplicaSet and actual
 quota status. Stop unless all six are Ready and Used shows six pods.
 
 ```sh
@@ -1001,7 +1004,8 @@ workload delete ingress/nginx service/nginx deployment/nginx --ignore-not-found 
 workload get ingress,deployment,replicaset,pod,service -l "$selector"
 ```
 
-Expect no matching resources. To undo governance separately, verify the
+Expect no matching resources. If the storage lab still uses these policies,
+keep them. To undo governance separately, verify the
 policy labels and ownership first. Removing the policies affects all new
 pods here. It leaves admitted pods unchanged. Only remove policies created
 for this exercise. A later `restore_workload` reapplies them with Nginx.
@@ -1019,6 +1023,8 @@ workload get resourcequota,limitrange
 
 Expect no lab policies. For a **full reset**, only if you created
 this namespace for the lesson, inventory all listable resource types first.
+**Stop if any PVC or StatefulSet remains.** Namespace deletion also
+deletes retained claims and can trigger permanent data loss.
 
 ```sh
 lab_api api-resources --verbs=list --namespaced -o name |
@@ -1031,7 +1037,8 @@ unknown resources or uncertain ownership. **Deleting a namespace removes
 everything inside it.** After explicit review and approval only, run
 
 ```sh
-lab_api delete namespace platform-lab --timeout=120s
+remaining=$(workload get pvc,statefulset -o name) && [[ -z "$remaining" ]] &&
+  lab_api delete namespace platform-lab --timeout=120s
 lab_api get namespace platform-lab --ignore-not-found -o name
 make status
 ```

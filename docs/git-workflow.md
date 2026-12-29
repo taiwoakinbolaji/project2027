@@ -92,6 +92,6 @@ Reserve directories named `templates/` for unrendered Helm templates. Both
 YAML checks skip those directories because Go template expressions can be
 invalid YAML before rendering. Keep plain YAML elsewhere. Other checks still
 apply. The [local checks](runbooks/infrastructure-automation.md#validation-scope)
-also validate the K3d schema and render the Nginx exercise.
+also validate the K3d schema and render the Nginx and storage exercises.
 [Kubernetes API validation](runbooks/workload-basics.md#validate-without-deploying)
 is a separate manual check. Helm rendering remains future work.
