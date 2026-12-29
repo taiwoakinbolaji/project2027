@@ -10,6 +10,9 @@ for file in "${files[@]}"; do /bin/bash -n "$file"; done
 shellcheck -x "${files[@]}"
 shfmt -ln bash -i 2 -ci -d "${files[@]}"
 yamllint .
+for lab in tests/kubernetes/*/kustomization.yaml; do
+  kubectl kustomize "${lab%/*}" >/dev/null
+done
 read_settings
 work=$(mktemp -d /private/tmp/project2027-validation.XXXXXXXX)
 trap 'rm -rf -- "${work:?}"' EXIT

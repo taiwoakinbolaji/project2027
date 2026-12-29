@@ -86,23 +86,46 @@ register_context() {
   log "Registered $KUBE_CONTEXT in $CONFIG. Use this file with kubectl --kubeconfig and --context $KUBE_CONTEXT."
 }
 
-api_ready() {
+api_probe() {
   local response
-  response=$(lab_kubectl get --raw=/readyz) && [[ "$response" == ok ]]
+  response=$(lab_kubectl get --raw="/$1") && [[ "$response" == ok ]]
 }
 
 nodes_ready() {
   local nodes
-  nodes=$(lab_kubectl get nodes -o json) || return 1
-  jq -er --argjson expected "$EXPECTED" '
-    .items as $nodes |
-    [$nodes[] | select(any(.status.conditions[]?; .type=="Ready" and .status=="True"))] as $ready |
-    "Nodes: \($ready|length)/\($nodes|length) Ready (expected \($expected))",
-    ($nodes[] | "  \(.metadata.name) \(if any(.status.conditions[]?; .type=="Ready" and .status=="True") then "Ready" else "NotReady" end)")
+  nodes=$(lab_kubectl get nodes -o json | jq -c '
+    [.items[] | {name:.metadata.name,
+      ready:any(.status.conditions[]?; .type=="Ready" and .status=="True"),
+      pressure:[.status.conditions[]? | select(.status=="True") | .type | select(endswith("Pressure"))]}]
+  ') || return 1
+  jq -r --argjson expected "$EXPECTED" '
+    "Nodes: \(map(select(.ready))|length)/\(length) Ready (expected \($expected))",
+    (.[] | "  \(.name) \(if .ready then "Ready" else "NotReady" end)" +
+      (if .pressure==[] then "" else " " + (.pressure|join(", ")) end))
   ' <<<"$nodes" || return 1
-  jq -e --argjson count "$EXPECTED" '
-    (.items|length)==$count and all(.items[]; any(.status.conditions[]?; .type=="Ready" and .status=="True"))
-  ' <<<"$nodes" >/dev/null
+  jq -e --argjson count "$EXPECTED" 'length==$count and all(.[]; .ready and .pressure==[])' <<<"$nodes" >/dev/null
+}
+
+# Healthy remaining pods alone cannot reveal a missing or scaled-down controller.
+controllers_ready() {
+  local problems
+  problems=$(lab_kubectl -n kube-system get deployments,daemonsets -o json |
+    jq -r --argjson count "$EXPECTED" '
+      .items as $items |
+      (["coredns","metrics-server","local-path-provisioner","traefik"][] as $name |
+       select(any($items[]; .kind=="Deployment" and .metadata.name==$name and
+         .spec.replicas>0 and .status.availableReplicas==.spec.replicas) | not) |
+       "Deployment/" + $name),
+      (select(any($items[]; .kind=="DaemonSet" and
+        .metadata.labels["svccontroller.k3s.cattle.io/svcname"]=="traefik" and
+        .status.desiredNumberScheduled==$count and .status.numberReady==$count) | not) |
+       "Traefik ServiceLB DaemonSet")
+    ') || return 1
+  if [[ -n "$problems" ]]; then
+    warn "Missing or unavailable system controllers: $problems"
+    return 1
+  fi
+  log "System controllers: packaged deployments available, Traefik ServiceLB Ready on $EXPECTED nodes"
 }
 
 wait_for_health() {
@@ -122,13 +145,17 @@ wait_for_health() {
 check_health() {
   local pods classes failed=0
   verify_config || return 1
-  if api_ready; then
-    log "Kubernetes API: $API ready"
-  else
-    warn "Kubernetes API not ready. Check make kubeconfig and the server logs."
+  if ! api_probe livez; then
+    warn "Kubernetes API liveness check failed. Verify access and the server logs."
     return 1
   fi
+  if ! api_probe readyz; then
+    warn "Kubernetes API not ready. Inspect /readyz?verbose and the server logs."
+    return 1
+  fi
+  log "Kubernetes API: $API live and ready"
   nodes_ready || failed=1
+  controllers_ready || failed=1
   pods=$(lab_kubectl -n kube-system get pods -o json) || return 1
   log "System pods:"
   jq -r '.items[] | "  \(.metadata.name) \(.status.phase) \(if any(.status.conditions[]?; .type=="Ready" and .status=="True") then "Ready" else "" end)"' <<<"$pods"

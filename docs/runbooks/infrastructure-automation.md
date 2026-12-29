@@ -59,9 +59,13 @@ Read the first diagnostic above Make's error.
 5. K3d's startup timeout and the subsequent health loop each use the YAML
    wait budget. The loop polls every three seconds with five-second kubectl
    request timeouts. A final poll can extend past the deadline. It checks
-   `/readyz`, the Ready count, present system pods (including successful
-   jobs) and `local-path`. A point-in-time status check cannot prove every
-   expected workload exists. Use the [full probes](k3d.md#verify-readiness-and-ingress).
+   `/livez`, `/readyz`, the Ready count and active node pressure. It
+   requires available replicas for the four [packaged Deployments](../architecture/kubernetes-cluster.md#packaged-services-and-storage),
+   Traefik ServiceLB coverage on every node, healthy system pods (including
+   successful jobs) and `local-path`. If the packaged stack changes, review
+   these expectations and the mock tests together. Use the [full probes](k3d.md#verify-readiness-and-ingress)
+   for networking and [metrics](k3d.md#inspect-node-resources-and-metrics)
+   for capacity. Historical warnings and usage fluctuations do not fail status.
 
 ## Diagnose a failed target
 
@@ -79,6 +83,8 @@ Read the first diagnostic above Make's error.
 
 `make validate` runs Bash syntax checks, ShellCheck, shfmt in diff mode,
 yamllint, YAML safety checks and K3d schema migration to a temporary file.
+The built-in kubectl Kustomize renders the [Nginx](workload-basics.md#validate-without-deploying)
+and [storage](storage-basics.md#validate-without-provisioning) labs offline.
 It then runs [simulations](../../tests/lifecycle.sh), Git whitespace checks
 and [pinned hooks](../../.pre-commit-config.yaml) over tracked and nonignored
 new files. Gitleaks in the hook examines staged changes. See [working tree

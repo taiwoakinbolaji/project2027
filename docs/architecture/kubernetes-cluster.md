@@ -5,16 +5,7 @@ cluster named `project2027`. Its target is the dedicated [Colima Docker host](lo
 See [ADR 0002](../decisions/0002-cluster-topology.md) for the topology decision
 and the [K3d runbook](../runbooks/k3d.md) for creation and verification.
 
-```text
-Mac loopback                   Colima VM · Docker network k3d-project2027
-                               ┌──────────────────────────────────────────────┐
-kubectl  127.0.0.1:6445 ──────►│ serverlb :6443 ──► server-0 API             │
-HTTP     127.0.0.1:8080 ──────►│ serverlb :80   ──► ServiceLB ──► Traefik    │
-HTTPS    127.0.0.1:8443 ──────►│ serverlb :443  ──► ServiceLB ──► Traefik    │
-                               │                                              │
-                               │ K3s nodes    server-0   agent-0   agent-1    │
-                               └──────────────────────────────────────────────┘
-```
+See the [traffic flow](#trace-a-request) for the API, ingress and internal paths.
 
 ## Configuration contract
 
@@ -51,44 +42,314 @@ placement using the [setup guide](../runbooks/infrastructure-setup.md).
 
 ## Control plane and workers
 
-The server runs the API server, scheduler and controller manager. The API
-validates requests, the scheduler places pods, and controllers reconcile
-desired state. The [single-server K3s default](https://docs.k3s.io/architecture)
-uses embedded SQLite. Losing this server interrupts control-plane operations.
-Already running workloads on the agents may continue without reconciliation.
+On 28 December 2026 the dedicated Docker engine ran four containers for
+the lab. Three ran K3s and one ran the K3d NGINX proxy. Docker runs the
+outer containers. Each Kubernetes node has its own containerd socket and
+manages the containers for its pods. A Docker image cached by Colima is
+therefore not automatically available inside a pod.
 
-Both agents and the schedulable server run kubelet, containerd and kube-proxy.
-Kubelet manages pods, containerd runs their containers and kube-proxy implements
-Service forwarding. Docker runs the outer K3d containers. K3s uses its own
-containerd inside each node. An image in the Colima Docker cache is therefore
-not automatically available to pods.
+To understand a deployment, follow one reconciliation cycle. A client
+submits desired state to the API. The Deployment controller manages a
+ReplicaSet, whose controller creates pods. The scheduler chooses a node
+for each pending pod. That node's kubelet asks containerd to run it and
+reports status back to the API. These components coordinate through API
+objects and watches. Only the API server needs the Kubernetes datastore.
+
+| Component | Verified placement and evidence | Responsibility |
+| --- | --- | --- |
+| API server | `server-0`, port 6443. Both health endpoints passed. | Authenticates and validates requests, serves watches and persists object changes. |
+| Scheduler | K3s server startup marker and loopback listener 10259. System pods specify `default-scheduler`. | Considers requests, taints and placement constraints, then records bindings through the API. |
+| Controller manager | K3s server startup marker and loopback listener 10257. | Reconciles desired and observed state, including ReplicaSets and nodes. |
+| Datastore | Kine and SQLite startup markers plus open references to `/var/lib/rancher/k3s/server/db/state.db` on the server. | [Kine](https://github.com/k3s-io/kine) translates the etcd-compatible API to SQLite. The `etcd` checks in verbose readiness test this interface. Their names alone do not establish a running etcd cluster. |
+| Kubelet | Server and both agents, v1.37.4+k3s1, port 10250. All three node leases renewed. | Watches assigned pods, monitors containers and reports resource statistics and conditions. |
+| containerd | `2.3.8-k3s1` on every node, with a local CRI socket. | Pulls images and manages pod sandboxes and containers for kubelet. |
+| kube-proxy | All three nodes. Startup logs selected iptables and each node had a `KUBE-SERVICES` chain. | Watches Services and EndpointSlices and programs forwarding to backends. |
+| Flannel | All three nodes. VXLAN annotations, `flannel.1` and routes to the other pod subnets were present. | Provides the overlay for pod traffic between nodes. |
+
+### Why the pod list differs from kubeadm
+
+| Layer | This [K3s setup](https://docs.k3s.io/architecture) | Typical [kubeadm bootstrap](https://kubernetes.io/docs/reference/setup-tools/kubeadm/implementation-details/) |
+| --- | --- | --- |
+| Control plane | K3s manages embedded components. Inspect server startup markers, listeners and API behaviour. | The kubelet reads static pod manifests in `/etc/kubernetes/manifests`. Mirror pods normally appear in `kube-system`. |
+| State | The single server uses SQLite through Kine. | Local etcd usually runs as a static pod. External etcd is also supported. |
+| Networking | K3s runs kube-proxy and Flannel on the nodes and packages ingress and ServiceLB. | kube-proxy normally runs as a DaemonSet. The operator chooses the pod network and ingress implementation. |
+| Scheduling | The server runs worker services and has no blocking taint. | A default control-plane taint normally keeps ordinary workloads off that node. |
+
+Both expose the Kubernetes API. Missing scheduler or kube-proxy pods are
+expected here. Listeners and logs establish placement, while Ready nodes
+and converged workloads provide operational evidence. A read-only check
+cannot demonstrate scheduling a brand-new pod or recovering a failed server.
 
 ## Networking and ingress
 
-K3d creates a Docker bridge for node traffic and a separate NGINX proxy
-container, `k3d-project2027-serverlb`. It does not count as a fourth node.
-Flannel connects pod networks across nodes, while CoreDNS resolves service
-names. The K3s defaults also include network policy support and Metrics Server.
-No component disable flags or replacement add-ons are configured.
+These addresses are a **29 December 2026** snapshot. The live cluster had
+four system namespaces and no application Ingress. Rediscover addresses
+and allocated ports using the [network checks](../runbooks/k3d.md#trace-the-network-layers)
+after a rebuild. Only the local port mappings are part of our K3d contract.
 
-Colima forwards the Docker-published ports to macOS. The proxy routes API
-traffic to the server on 6443. Ingress follows a different path through
-[K3s ServiceLB and Traefik](https://docs.k3s.io/networking/networking-services).
-ServiceLB exposes the Traefik Service on node ports 80 and 443. Traefik
-routes matching requests to application Services. An unmatched request can
-return HTTP 404 before any application exists. The loopback mappings provide
-local access only. Verify host listeners after creation.
+| Node or proxy | Docker bridge address | Local pod subnet |
+| --- | --- | --- |
+| server-0 | 172.18.0.2 | 10.42.0.0/24 |
+| agent-0 | 172.18.0.3 | 10.42.4.0/24 |
+| agent-1 | 172.18.0.4 | 10.42.2.0/24 |
+| serverlb | 172.18.0.5 | None |
 
-## Storage and limits
+- **Docker** connects the four outer containers on bridge
+  `k3d-project2027` (`172.18.0.0/16`, gateway `172.18.0.1`) inside Colima.
+  The Kubernetes InternalIPs match the three node container addresses.
+- **Pods** use `10.42.0.0/16`. Traffic to a local pod goes through `cni0`.
+  For a remote pod, Flannel routes the inner packet through `flannel.1`
+  and wraps it in VXLAN between node IPs on the bridge. Observed VNI 1,
+  UDP 8472, MTU 1450 and IP masquerading enabled. Flannel and kube-proxy
+  run inside K3s v1.37.4+k3s1 on each node.
+- **Services** use virtual IPs in `10.43.0.0/16`. An EndpointSlice links
+  a Service to backend addresses, port numbers and readiness. Kube-proxy
+  watches these objects and installs iptables rules. A connection to a
+  ClusterIP is translated to an eligible backend. DNS resolves the name
+  independently of the backend's health.
 
-The default [local-path provisioner](https://docs.k3s.io/storage) creates
-node-local volumes. A bound volume depends on its node. Stopping preserves
-the containers, while deletion can destroy the SQLite database and volume
-contents. No external data mount or backup is defined. The Docker image
-import volume is separate from persistent workload storage.
+### Trace a request
 
-All nodes, the proxy, Docker and Linux share **four vCPUs, 8 GiB RAM and
-one 100 GiB runtime disk**. Per-node capacity reports can count the same
-resources multiple times. Budget requests against the VM total and leave
-room for system services. Node placement exercises are useful here, but
-one VM failure takes down all nodes and the API.
+```text
+Mac, loopback only                 Colima and the K3d Docker bridge
+127.0.0.1:6445 ───► serverlb:6443 ───► server-0:6443 (Kubernetes API)
+127.0.0.1:8443 ───► serverlb:443  ───► node:443 ───► Traefik websecure:8443
+127.0.0.1:8080 ───► serverlb:80   ───► node:80  ───► Traefik web:8000
+                                                       │
+                       After manual deployment         │ Host nginx.lab.test
+                                                       ▼
+                                      Ingress / → nginx Service port 80
+                                                       │ EndpointSlice lookup
+                                                       ▼
+client pod ───► nginx ClusterIP:80 ──► kube-proxy ──► Nginx pod:80
+    │                                                  ▲
+    ├────────── direct pod IP over Flannel ─────────────┘
+    └────────── kube-dns:53 ───► CoreDNS returns the Service IP
+```
+
+1. **K3d proxy.** `k3d-proxy:5.9.0` runs NGINX 1.29.3. Its TCP configuration
+   selects only the server for the API and all three nodes for ports
+   80 and 443. The proxy cannot select an HTTP backend by hostname.
+2. **K3s LoadBalancer.** [ServiceLB](https://docs.k3s.io/networking/networking-services)
+   uses three klipper-lb v0.4.18 pods to reserve host ports 80 and 443.
+   Their configured destination is Traefik's Service `10.43.125.99`.
+   The three node addresses are also advertised as load-balancer VIPs.
+   For packets arriving with those destination IPs, kube-proxy rules can
+   intercept traffic directly. The ServiceLB pod need not be a packet hop.
+   The Service also allocates NodePorts 32637 and 32105. K3d publishes
+   the host ports, leaving these NodePorts inside the VM.
+3. **Traefik.** One 3.8.1 replica had ready endpoint `10.42.2.6` on
+   8000 and 8443. The default class `traefik` maps to
+   `traefik.io/ingress-controller`. Its Kubernetes Ingress provider
+   accepts empty Services. The [lesson rule](../../tests/kubernetes/workload-basics/ingress.yaml)
+   selects only the HTTP `web` entry point. Traefik resolves the named
+   Service and normally [targets pod IPs directly](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/ingress/).
+   The diagram's Service lookup describes configuration, while an internal
+   client connecting to the ClusterIP actually uses Service forwarding.
+4. **DNS.** CoreDNS 1.15.0 serves `cluster.local` and reverse zones through
+   `kube-dns` at `10.43.0.10` on UDP/TCP 53, backed by `10.42.4.5`.
+   Its Corefile reads NodeHosts, configures a 30-second cache and forwards
+   other queries via `/etc/resolv.conf`. The in-cluster API name resolved
+   to `10.43.0.1` (443 → `172.18.0.2:6443`). Metrics Server also had
+   a ready endpoint (`10.43.242.11:443` → `10.42.2.5:10250`).
+
+### K3d and Amazon EKS
+
+| Layer | This K3d lab | Typical EKS with the AWS controllers |
+| --- | --- | --- |
+| Pod addresses | Flannel overlay on a Docker bridge | [Amazon VPC CNI](https://docs.aws.amazon.com/eks/latest/userguide/managing-vpc-cni.html) assigns VPC addresses through network interfaces. Plan subnet capacity. |
+| Service discovery | CoreDNS and virtual ClusterIPs | The same Service and DNS concepts apply. Pod routing and Service address space remain distinct. |
+| Ingress | Loopback → K3d → Traefik | The [AWS Load Balancer Controller](https://docs.aws.amazon.com/eks/latest/userguide/aws-load-balancer-controller.html) can provision an ALB for an appropriate Ingress or an NLB for a LoadBalancer Service. Targets may be instances or pod IPs. |
+| Reachability | One VM, no public DNS, local port publications | Scheme, subnets, routing and security groups determine exposure. A local hostname and Traefik class do not provision an AWS endpoint. |
+
+## Security boundaries
+
+On 29 December 2026 the dedicated cluster had four system/default namespaces
+without Pod Security labels, 51 ServiceAccounts, seven Roles, nine RoleBindings,
+81 ClusterRoles and 67 ClusterRoleBindings. Three packaged Helm installer
+accounts (Gateway API CRDs, Traefik and its CRDs) had `cluster-admin`
+bindings. Treat those as sensitive system identities. The
+[reader exercise](../runbooks/security-basics.md) uses none of them.
+
+- **API access.** The API server authenticates an identity, authorizes
+  the verb and resource, then applies admission checks to writes. A caller
+  can have Pod creation rights and still fail Pod Security or quota checks.
+  [K3s Secrets encryption](https://docs.k3s.io/cli/secrets-encrypt) reported
+  disabled. Treat datastore copies and VM backups as sensitive.
+- **Runtime.** Of the 51 accounts, 47 left automount unset, three enabled
+  it and one disabled it. The [Pod setting takes precedence](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+  CoreDNS, metrics-server, local-path-provisioner and Traefik had projected
+  tokens. Traefik explicitly used non-root and RuntimeDefault. CoreDNS
+  added `NET_BIND_SERVICE`. The three ServiceLB pods added `NET_ADMIN`
+  for networking and disabled token mounting. System requirements vary.
+  Leave these workloads and namespace labels alone.
+- **Traffic.** Flannel supplies routes. The [embedded K3s policy controller](https://docs.k3s.io/networking/networking-services#network-policy-controller)
+  uses kube-router's policy library to program node filtering. All three
+  nodes showed controller startup and `KUBE-ROUTER` hooks. Rules can outlive
+  a controller. No NetworkPolicies existed, so only a controlled traffic
+  comparison can demonstrate enforcement. RBAC protects API calls and
+  cannot filter pod-to-pod HTTP.
+
+## Packaged services and storage
+
+The only namespaces were `default`, `kube-system`, `kube-public` and
+`kube-node-lease`. Four Deployments had one available replica each. One
+ServiceLB DaemonSet had three Ready pods. The seven running system pods
+were distributed as follows.
+
+| Component and observed image version | Placement | Communication |
+| --- | --- | --- |
+| CoreDNS 1.15.0 | agent-0 | Watches Kubernetes objects and serves DNS through `kube-dns` on TCP/UDP 53. |
+| Local Path Provisioner v0.0.38 | agent-0 | Watches claims and provisions storage on the consumer's selected node. Its own pod location does not determine every volume's location. |
+| Metrics Server v0.9.1 | agent-1 | Scrapes kubelets and serves the aggregated `metrics.k8s.io` API used by `kubectl top`. |
+| Traefik 3.8.1 | agent-1 | Watches routes, Services and endpoints and forwards matching requests. |
+| ServiceLB v0.4.18 | One pod per node | Two containers per pod implement port 80 and 443 forwarding for Traefik. |
+
+K3s reported 14 AddOns and three HelmChart objects. The Gateway API CRDs,
+Traefik CRDs and Traefik installation Jobs all completed. Helm reported
+three deployed releases and there were no HelmChartConfig overrides.
+The live Traefik image was 3.8.1 while the chart advertised app version
+3.7.19. Use the running image for the binary inventory. Chart metadata
+alone does not tell you which image is running.
+
+### Where local data lives
+
+On 29 December 2026 the only StorageClass was the default
+[`local-path`](https://docs.k3s.io/storage). Its provisioner
+`rancher.io/local-path` was Ready on agent 0. No PV, PVC, CSI driver or
+snapshot API was present. The configured base directory had not yet been
+created on any node. The [storage exercise](../runbooks/storage-basics.md)
+discovers the selected node and exact directory after provisioning.
+
+1. A **StorageClass** selects a provisioner and defines binding and reclaim
+   behaviour. A **PersistentVolumeClaim** (PVC) is the application's
+   namespaced request for storage. A **PersistentVolume** (PV) is a
+   cluster-scoped object describing the backing storage and its placement.
+2. With [WaitForFirstConsumer](https://kubernetes.io/docs/concepts/storage/storage-classes/#volume-binding-mode),
+   the scheduler considers the consuming pod before provisioning. A PVC
+   alone can remain Pending. The **provisioner** uses a helper pod to
+   create a directory on the selected node and creates a PV with node
+   affinity. After binding, kubelet mounts the path into the pod.
+3. The live `local-path-config` node map assigns unlisted nodes the same
+   base path. Each K3d node has its own read-write Docker volume mounted
+   at `/var/lib/rancher/k3s`. All three volumes use the same underlying
+   Colima filesystem. The observed device was `/dev/vdb1` with 98 GiB
+   total and 91 GiB free. The diagram shows the expected first claim.
+
+```text
+storage-demo-0  /data/persistence.txt
+  └─ PVC platform-lab/data-storage-demo-0 → bound PV and node affinity
+      └─ selected K3d node /var/lib/rancher/k3s/storage/<PV directory>
+          └─ Colima /var/lib/docker/volumes/<node volume>/_data/storage/…
+              └─ shared Linux VM disk on the Mac
+```
+
+The helper creates the claim directory with mode 0777 and restricts its
+parent to 0700. Mount access can still permit writes by other processes
+using that claim. Use only synthetic data. The provisioner does
+[not enforce a per-directory capacity limit](https://github.com/rancher/local-path-provisioner#cons).
+The 256 MiB request is provisioning metadata. Monitor shared free space.
+
+### Identity, retention and failure boundaries
+
+The [StatefulSet](https://kubernetes.io/docs/concepts/workloads/controllers/statefulset/)
+gives each replica a stable ordinal. Its `data` template creates a separate
+claim per ordinal. The governing headless Service supplies DNS identity.
+The pod name survives replacement, but its UID changes. Reuse of the
+bound claim is what preserves the file. `ReadWriteOnce` permits a writable
+mount on one node and can allow multiple pods there. It provides no
+application lock or replication.
+
+| Event | Expected outcome |
+| --- | --- |
+| Pod replacement | Same claim and PV, scheduled back to the volume's node. |
+| Scale down or delete the demo StatefulSet | Both explicit claim retention settings are `Retain`. The PVC stays Bound for a later restart. |
+| Delete a claim, including via namespace deletion | The PV's [reclaim policy](https://kubernetes.io/docs/concepts/storage/persistent-volumes/#reclaiming) applies. Here `Delete` normally removes the PV and invokes directory teardown. `Retain` leaves a Released PV and data for manual recovery. |
+| Node unavailable or removed | The pod may remain Pending. A replacement node with the same name can have an empty disk. Check volume identity before recovery. |
+| Cluster deletion or VM loss | Cluster metadata and node volumes may be lost. Leftover Docker volumes have no guaranteed automatic reattachment. Neither retention setting supplies an independent copy. |
+
+### Storage choices for EKS
+
+These are future options. The lab provisions no AWS resources.
+
+| Decision | Lab local-path | [Amazon EBS CSI](https://docs.aws.amazon.com/eks/latest/userguide/ebs-csi.html) | [Amazon EFS CSI](https://docs.aws.amazon.com/eks/latest/userguide/efs-csi.html) |
+| --- | --- | --- | --- |
+| Placement | Node directory, one VM failure domain | Independent block volume, attach a replacement node in the [same Availability Zone](https://docs.aws.amazon.com/ebs/latest/userguide/ebs-volumes.html) | Shared network filesystem via mount targets. [Regional spans zones](https://docs.aws.amazon.com/efs/latest/ug/features.html). One Zone stores data in one AZ. |
+| Access | RWO in this lesson | Typically RWO for a filesystem | ReadWriteMany for concurrent mounts. Manage permissions and concurrent writes. |
+| Growth | Expansion unset and disabled here | Grow supported volumes and filesystems via PVC expansion with a compatible driver and class. No shrink. | [Elastic consumption](https://github.com/kubernetes-sigs/aws-efs-csi-driver). A PVC size is a placeholder. |
+| Recovery | File copies outside the VM | EBS snapshots restore to new volumes. Kubernetes snapshots require the CSI snapshot controller and APIs. | Use [AWS Backup](https://docs.aws.amazon.com/efs/latest/ug/awsbackup.html) and rehearse file or filesystem recovery. Do not assume EBS-style CSI snapshots. |
+| Cost drivers | Shared Mac disk and separate backup capacity | [Provisioned capacity, performance and snapshots](https://aws.amazon.com/ebs/pricing/) | [Stored bytes, storage class, throughput, access and transfers](https://aws.amazon.com/efs/pricing/) plus backups |
+
+## Initial health baseline
+
+Measured on **28 December 2026, 21:48–21:51 UTC** with system workloads
+only. Use the [inspection procedure](../runbooks/k3d.md#inspect-node-resources-and-metrics)
+to compare like-for-like samples. These readings are observations, not
+alert thresholds or a load test.
+
+| Node | Role | Pod subnet | CPU across three samples | Memory working set |
+| --- | --- | --- | --- | --- |
+| `server-0` | Control plane, schedulable | `10.42.0.0/24` | 100–162m | 738–765 MiB |
+| `agent-0` | Worker | `10.42.4.0/24` | 46–62m | 155–156 MiB |
+| `agent-1` | Worker | `10.42.2.0/24` | 58–65m | 290–292 MiB |
+
+Every node was Ready, uncordoned and untainted. MemoryPressure,
+DiskPressure and PIDPressure were false. All carried Linux, ARM64, hostname
+and K3s instance-type labels. Only the server had the control-plane role
+label. An agent displayed as `<none>` in the roles column is still a worker.
+
+### Count the shared VM once
+
+Each kubelet advertised **4 CPUs, 8,112,468 KiB memory and 110 pod slots**
+as both capacity and allocatable. Ephemeral storage was about 97.9 GiB
+capacity and 93.0 GiB allocatable per node. Allocatable is the scheduler's
+budget before subtracting pod requests. It is not current free memory.
+
+Summing the three reports would suggest 12 CPUs and about 23.2 GiB RAM.
+All nodes share **one VM with four vCPUs, 8 GiB RAM and one 100 GiB runtime
+disk**. Its Linux guest saw 7,922 MiB of memory, 1,291 MiB used and 6,630
+MiB available. CPU averaged 6% busy over 30 one-second intervals. The Docker
+filesystem reported 1.6 GiB used and 92 GiB available. The VM is the failure
+domain. Losing the sole server also interrupts control-plane operations.
+
+The [Metrics API](https://kubernetes.io/docs/tasks/debug/debug-cluster/resource-metrics-pipeline/)
+reported 16–18m CPU and 184 MiB for system pods in two summed samples.
+CPU is a rate over a recent window. Memory estimates the working set.
+Docker, Linux and embedded K3s processes also use resources. Pod, node,
+Docker and guest samples overlap and use different accounting windows.
+Do not add those layers together. Only CoreDNS and Metrics Server specified
+CPU and memory requests in the running pods, totalling 200m and 140 MiB.
+Plan new workloads against VM headroom and measured demand.
+
+### Warning assessment
+
+The 13 retained warning records at first inspection were last observed
+between 20:52 and 20:55 UTC during creation and the earlier planned restart.
+They included initial disk capacity reporting, node reboots, probe failures,
+a Helm retry, temporary load balancer unavailability and a failed pod
+sandbox while Flannel's subnet file was missing. Traefik and ServiceLB
+accounted for seven historical container restarts. Counts stayed stable
+across repeat checks. All nodes had subnet files and routes, the controller
+replicas converged, DNS and ingress responded and no active pressure was
+observed. By 21:57 UTC the warning list was empty while the restart counts
+were still visible. Events expire. Use their timestamps and changes in
+restart counts to distinguish startup problems from ongoing failures.
+
+## Placement and budgets beyond the lab
+
+The [manual scheduling lab](../runbooks/workload-basics.md#scheduling-lab)
+uses existing hostname labels. Separating replicas across K3d containers
+still leaves them on one VM. For production, version labels and taints in
+the node pool definition so replacement nodes inherit them. For example,
+[EKS managed node groups](https://docs.aws.amazon.com/eks/latest/APIReference/API_CreateNodegroup.html)
+accept both at provisioning. Select stable pool capabilities and actual
+failure domains instead of individual machine names. These are future
+design considerations only.
+
+| Workload | Placement and capacity decision |
+| --- | --- |
+| Kafka | Spread brokers over hosts and zones compatible with volume topology. Allow room for recovery and maintenance. |
+| AI inference | Measure peak model memory and startup demand. Prefer suitable pools and budget for a second model copy during updates. |
+| GPU node groups | Request advertised GPU resources explicitly. Pair hardware affinity with a matching pool toleration. A toleration alone allocates no GPU. |
+| Monitoring | Check that node collectors can run on each intended pool. Allow space for replacement collectors and growth in metrics volume. |
+| Shared EKS | Set namespace quotas and defaults per tenant, allow rollout headroom and size pools for simultaneous requests. Use RBAC and network policy for access boundaries. |

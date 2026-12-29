@@ -30,6 +30,11 @@ listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
 | [Make and Bash](docs/runbooks/infrastructure-automation.md) | Targets, safety checks, diagnostics and validation |
 | [Colima](docs/runbooks/colima.md) | VM lifecycle, configuration drift and Docker connectivity |
 | [K3d](docs/runbooks/k3d.md) | Cluster operations, access recovery, verification and rebuilding |
+| [Health baseline](docs/architecture/kubernetes-cluster.md#initial-health-baseline) | Interpret node capacity, system usage and startup warnings |
+| [Workload basics](docs/runbooks/workload-basics.md) | Run the Nginx lab and practise [quota admission](docs/runbooks/workload-basics.md#namespace-governance) and [pod scheduling](docs/runbooks/workload-basics.md#scheduling-lab) |
+| [Networking and ingress](docs/runbooks/workload-basics.md#networking-and-ingress) | Trace [traffic paths](docs/architecture/kubernetes-cluster.md#trace-a-request) through pod IPs, DNS, Services and the local Traefik route |
+| [Persistent storage](docs/runbooks/storage-basics.md) | Trace a [node-local volume](docs/architecture/kubernetes-cluster.md#where-local-data-lives), replace a StatefulSet pod and verify a file restore |
+| [Security basics](docs/runbooks/security-basics.md) | Test a namespace reader, Pod Security Admission, traffic isolation and disposable Secrets |
 | [Engineering standards](AGENTS.md) and [Git workflow](docs/git-workflow.md) | Maintenance, review and conventional commits |
 
 ## Implementation status
@@ -40,6 +45,15 @@ were verified. The previous cluster on the default engine was retired.
 See the decisions on [VM isolation](docs/decisions/0001-local-platform.md),
 [node topology](docs/decisions/0002-cluster-topology.md) and
 [automation](docs/decisions/0003-infrastructure-automation.md).
+
+`make validate` renders the [Nginx](tests/kubernetes/workload-basics/)
+and [storage](tests/kubernetes/storage-basics/) exercises offline.
+Nginx includes an HTTP route for `nginx.lab.test` on local port 8080.
+The temporary network client and stateful lab each run separately.
+The [security exercises](tests/kubernetes/security-basics/) use staged
+manifests. Only the reader belongs in `platform-lab`. Admission and traffic
+tests use a disposable `security-lab`. Use dummy data only.
+All deployments are manual. Preserve any claims before namespace cleanup.
 
 ## Planned work
 
@@ -114,7 +128,7 @@ Empty directories are reserved for planned work. Git retains them via `.gitkeep`
 | `observability/` | Define metrics, logging, dashboards and alerts. |
 | `applications/` | Describe how example workloads run on the platform. |
 | `scripts/` | Automate repeatable setup, inspection and maintenance tasks. |
-| `tests/` | Simulate lifecycle operations and failures without touching a live cluster. |
+| `tests/` | Simulate infrastructure operations offline and keep manual Kubernetes exercises separate from platform services. |
 | `docs/architecture/` | Explain system boundaries, dependencies and data flows. |
 | `docs/decisions/` | Record significant choices, alternatives and trade-offs. |
 | `docs/runbooks/` | Give operators tested steps for routine tasks and recovery. |

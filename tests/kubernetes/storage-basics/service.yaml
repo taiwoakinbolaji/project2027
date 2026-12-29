@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: storage-demo
+spec:
+  # Governing DNS identity only. The file exercise has no network listener.
+  clusterIP: None

@@ -102,15 +102,33 @@ case "$tool" in
     case "$4 $5" in
       # Only the local config parser may be used. Never contact a server.
       'config view' | 'config get-contexts') exec "$LOCAL_KUBECTL" "$@" ;;
+      'get --raw=/livez')
+        [[ -z "${LIVE_FAIL:-}" ]] || exit 1
+        echo ok
+        ;;
       'get --raw=/readyz')
         [[ -z "${API_FAIL:-}" ]] || exit 1
         echo ok
         ;;
       'get nodes')
-        jq -n --argjson count "${NODE_COUNT:-3}" '{items:[range($count) | {metadata:{name:("node-"+tostring)},status:{conditions:[{type:"Ready",status:"True"}]}}]}'
+        jq -n --argjson count "${NODE_COUNT:-3}" --arg pressure "${PRESSURE:-False}" '
+          {items:[range($count) | {metadata:{name:("node-"+tostring)},
+            status:{conditions:[{type:"Ready",status:"True"},{type:"DiskPressure",status:$pressure}]}}]}'
         ;;
       '-n kube-system')
-        printf '{"items":[{"metadata":{"name":"dns"},"status":{"phase":"%s","conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"install"},"status":{"phase":"Succeeded"}}]}\n' "${POD_PHASE:-Running}"
+        case "$6 $7" in
+          'get deployments,daemonsets')
+            jq -n --arg missing "${MISSING_DEPLOYMENT:-}" --argjson ready "${LB_READY:-3}" '
+              {items: ([["coredns","metrics-server","local-path-provisioner","traefik"][] |
+                select(.!=$missing) | {kind:"Deployment",metadata:{name:.},spec:{replicas:1},status:{availableReplicas:1}}] +
+                [{kind:"DaemonSet",metadata:{labels:{"svccontroller.k3s.cattle.io/svcname":"traefik"}},
+                  status:{desiredNumberScheduled:3,numberReady:$ready}}])}'
+            ;;
+          'get pods')
+            printf '{"items":[{"metadata":{"name":"dns"},"status":{"phase":"%s","conditions":[{"type":"Ready","status":"True"}]}},{"metadata":{"name":"install"},"status":{"phase":"Succeeded"}}]}\n' "${POD_PHASE:-Running}"
+            ;;
+          *) exit 92 ;;
+        esac
         ;;
       'get storageclasses') printf '{"items":[{"metadata":{"name":"%s"}}]}\n' "${CLASS:-local-path}" ;;
       *) exit 92 ;;

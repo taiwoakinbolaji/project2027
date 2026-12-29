@@ -136,11 +136,29 @@ followed by the [K3d procedure](k3d.md) instead of repeating creation.
 
 ## 4. Verify and recover
 
-Run `make status`. Expect the dedicated engine, API readiness, three Ready
-nodes, healthy system pods and `local-path` storage. Complete the
+Run `make status`. Expect the dedicated engine, a live and ready API, three
+Ready nodes without pressure, healthy controllers, pods and `local-path`.
+Compare [resource measurements](k3d.md#inspect-node-resources-and-metrics)
+with the [initial baseline](../architecture/kubernetes-cluster.md#initial-health-baseline)
+before adding workloads. Complete the
 [Service, ingress and network probes](k3d.md#verify-readiness-and-ingress).
 If the API points to port 6443 or authentication fails, check
 [client selection](k3d.md#missing-kubernetes-context) before provisioning.
+
+Once healthy, optionally follow [workload basics](workload-basics.md).
+Capture fresh resource measurements before deploying the exercise.
+Its Kustomization includes namespace-wide defaults and a quota. Use
+only a dedicated, disposable `platform-lab`. Check [scheduling capacity](workload-basics.md#check-capacity-before-a-taint)
+again before the optional node exercise.
+For the [networking lesson](workload-basics.md#networking-and-ingress),
+confirm the existing loopback bindings and check quota before starting
+the separate diagnostic pod. Keep the current K3d cluster and DNS settings.
+The [storage lesson](storage-basics.md) reuses the namespace and policies
+without requiring Nginx. Check for existing claims first. Its normal
+cleanup retains data. Neither provisioning nor validation deploys a lab.
+For [security basics](security-basics.md), check effective RBAC before
+granting Pod reads in `platform-lab`. Reserve a fresh `security-lab` for
+admission and packet filtering. Never relabel a shared namespace.
 
 With downtime approval, `make down` stops K3d before its VM and preserves
 the cluster. Resume using step 3. Closing this terminal discards its
