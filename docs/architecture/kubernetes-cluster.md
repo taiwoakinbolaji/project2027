@@ -5,16 +5,7 @@ cluster named `project2027`. Its target is the dedicated [Colima Docker host](lo
 See [ADR 0002](../decisions/0002-cluster-topology.md) for the topology decision
 and the [K3d runbook](../runbooks/k3d.md) for creation and verification.
 
-```text
-Mac loopback                   Colima VM · Docker network k3d-project2027
-                               ┌──────────────────────────────────────────────┐
-kubectl  127.0.0.1:6445 ──────►│ serverlb :6443 ──► server-0 API             │
-HTTP     127.0.0.1:8080 ──────►│ serverlb :80   ──► ServiceLB ──► Traefik    │
-HTTPS    127.0.0.1:8443 ──────►│ serverlb :443  ──► ServiceLB ──► Traefik    │
-                               │                                              │
-                               │ K3s nodes    server-0   agent-0   agent-1    │
-                               └──────────────────────────────────────────────┘
-```
+See the [traffic flow](#trace-a-request) for the API, ingress and internal paths.
 
 ## Configuration contract
 
@@ -91,26 +82,85 @@ cannot demonstrate scheduling a brand-new pod or recovering a failed server.
 
 ## Networking and ingress
 
-The Docker bridge used `172.18.0.0/16`. The server and agents each had a
-local `cni0` pod subnet and VXLAN routes to the other two. The Service CIDR
-was `10.43.0.0/16`. Addresses and pod placement below are observations,
-not configuration inputs. Rediscover them after a rebuild.
+These addresses are a **29 December 2026** snapshot. The live cluster had
+four system namespaces and no application Ingress. Rediscover addresses
+and allocated ports using the [network checks](../runbooks/k3d.md#trace-the-network-layers)
+after a rebuild. Only the local port mappings are part of our K3d contract.
 
-- **API.** The K3d proxy forwards API requests only to the server.
-  Inside the cluster the `kubernetes` Service exposed port 443 with a
-  ready endpoint on 6443. A DNS lookup from the server through
-  `kube-dns` returned its ClusterIP, `10.43.0.1`.
-- **Ingress.** Colima forwards the loopback ports in the diagram. NGINX
-  sends HTTP and HTTPS to ports 80 and 443 on the three nodes.
-  [K3s ServiceLB](https://docs.k3s.io/networking/networking-services)
-  reserves those host ports through a DaemonSet. The Traefik LoadBalancer
-  Service has ready backend ports 8000 and 8443. Its external IPs are
-  local Docker node addresses. Traefik selects an application backend
-  by route. No Ingress, Gateway, HTTPRoute or IngressRoute was present.
-  Both probes returned 404, demonstrating proxy reachability only.
-- **Discovery.** All four Services had ready EndpointSlices. A Service
-  object can exist with no ready endpoints. Inspect that boundary before
-  assuming an application failure is a DNS problem.
+| Node or proxy | Docker bridge address | Local pod subnet |
+| --- | --- | --- |
+| server-0 | 172.18.0.2 | 10.42.0.0/24 |
+| agent-0 | 172.18.0.3 | 10.42.4.0/24 |
+| agent-1 | 172.18.0.4 | 10.42.2.0/24 |
+| serverlb | 172.18.0.5 | None |
+
+- **Docker** connects the four outer containers on bridge
+  `k3d-project2027` (`172.18.0.0/16`, gateway `172.18.0.1`) inside Colima.
+  The Kubernetes InternalIPs match the three node container addresses.
+- **Pods** use `10.42.0.0/16`. Traffic to a local pod goes through `cni0`.
+  For a remote pod, Flannel routes the inner packet through `flannel.1`
+  and wraps it in VXLAN between node IPs on the bridge. Observed VNI 1,
+  UDP 8472, MTU 1450 and IP masquerading enabled. Flannel and kube-proxy
+  run inside K3s v1.37.4+k3s1 on each node.
+- **Services** use virtual IPs in `10.43.0.0/16`. An EndpointSlice links
+  a Service to backend addresses, port numbers and readiness. Kube-proxy
+  watches these objects and installs iptables rules. A connection to a
+  ClusterIP is translated to an eligible backend. DNS resolves the name
+  independently of the backend's health.
+
+### Trace a request
+
+```text
+Mac, loopback only                 Colima and the K3d Docker bridge
+127.0.0.1:6445 ───► serverlb:6443 ───► server-0:6443 (Kubernetes API)
+127.0.0.1:8443 ───► serverlb:443  ───► node:443 ───► Traefik websecure:8443
+127.0.0.1:8080 ───► serverlb:80   ───► node:80  ───► Traefik web:8000
+                                                       │
+                       After manual deployment         │ Host nginx.lab.test
+                                                       ▼
+                                      Ingress / → nginx Service port 80
+                                                       │ EndpointSlice lookup
+                                                       ▼
+client pod ───► nginx ClusterIP:80 ──► kube-proxy ──► Nginx pod:80
+    │                                                  ▲
+    ├────────── direct pod IP over Flannel ─────────────┘
+    └────────── kube-dns:53 ───► CoreDNS returns the Service IP
+```
+
+1. **K3d proxy.** `k3d-proxy:5.9.0` runs NGINX 1.29.3. Its TCP configuration
+   selects only the server for the API and all three nodes for ports
+   80 and 443. The proxy cannot select an HTTP backend by hostname.
+2. **K3s LoadBalancer.** [ServiceLB](https://docs.k3s.io/networking/networking-services)
+   uses three klipper-lb v0.4.18 pods to reserve host ports 80 and 443.
+   Their configured destination is Traefik's Service `10.43.125.99`.
+   The three node addresses are also advertised as load-balancer VIPs.
+   For packets arriving with those destination IPs, kube-proxy rules can
+   intercept traffic directly. The ServiceLB pod need not be a packet hop.
+   The Service also allocates NodePorts 32637 and 32105. K3d publishes
+   the host ports, leaving these NodePorts inside the VM.
+3. **Traefik.** One 3.8.1 replica had ready endpoint `10.42.2.6` on
+   8000 and 8443. The default class `traefik` maps to
+   `traefik.io/ingress-controller`. Its Kubernetes Ingress provider
+   accepts empty Services. The [lesson rule](../../tests/kubernetes/workload-basics/ingress.yaml)
+   selects only the HTTP `web` entry point. Traefik resolves the named
+   Service and normally [targets pod IPs directly](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/ingress/).
+   The diagram's Service lookup describes configuration, while an internal
+   client connecting to the ClusterIP actually uses Service forwarding.
+4. **DNS.** CoreDNS 1.15.0 serves `cluster.local` and reverse zones through
+   `kube-dns` at `10.43.0.10` on UDP/TCP 53, backed by `10.42.4.5`.
+   Its Corefile reads NodeHosts, configures a 30-second cache and forwards
+   other queries via `/etc/resolv.conf`. The in-cluster API name resolved
+   to `10.43.0.1` (443 → `172.18.0.2:6443`). Metrics Server also had
+   a ready endpoint (`10.43.242.11:443` → `10.42.2.5:10250`).
+
+### K3d and Amazon EKS
+
+| Layer | This K3d lab | Typical EKS with the AWS controllers |
+| --- | --- | --- |
+| Pod addresses | Flannel overlay on a Docker bridge | [Amazon VPC CNI](https://docs.aws.amazon.com/eks/latest/userguide/managing-vpc-cni.html) assigns VPC addresses through network interfaces. Plan subnet capacity. |
+| Service discovery | CoreDNS and virtual ClusterIPs | The same Service and DNS concepts apply. Pod routing and Service address space remain distinct. |
+| Ingress | Loopback → K3d → Traefik | The [AWS Load Balancer Controller](https://docs.aws.amazon.com/eks/latest/userguide/aws-load-balancer-controller.html) can provision an ALB for an appropriate Ingress or an NLB for a LoadBalancer Service. Targets may be instances or pod IPs. |
+| Reachability | One VM, no public DNS, local port publications | Scheme, subnets, routing and security groups determine exposure. A local hostname and Traefik class do not provision an AWS endpoint. |
 
 ## Packaged services and storage
 

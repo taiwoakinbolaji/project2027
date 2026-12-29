@@ -150,6 +150,9 @@ Capture fresh resource measurements before deploying the exercise.
 Its Kustomization includes namespace-wide defaults and a quota. Use
 only a dedicated, disposable `platform-lab`. Check [scheduling capacity](workload-basics.md#check-capacity-before-a-taint)
 again before the optional node exercise.
+For the [networking lesson](workload-basics.md#networking-and-ingress),
+confirm the existing loopback bindings and check quota before starting
+the separate diagnostic pod. Keep the current K3d cluster and DNS settings.
 Neither provisioning nor validation installs the workload.
 
 With downtime approval, `make down` stops K3d before its VM and preserves

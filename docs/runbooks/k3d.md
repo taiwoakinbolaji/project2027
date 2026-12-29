@@ -213,13 +213,13 @@ lab_kubectl wait --for=condition=Ready --timeout=300s \
 
 The first command lists lab containers and port bindings. Expect one server,
 two agents and a proxy. A tools container may also appear. The second checks
-that the cluster bridge exists. The third prints its driver and connected
-container names. Expect `bridge` and the running node and proxy containers.
+that the cluster bridge exists. The third maps container names to bridge
+addresses. Expect `bridge` and the running node and proxy containers.
 
 ```sh
 docker --context colima-project2027 ps -a --filter name=k3d-project2027 --format '{{.Names}} {{.Status}} {{.Ports}}'
 docker --context colima-project2027 network ls --filter name=k3d-project2027
-docker --context colima-project2027 network inspect k3d-project2027 --format '{{.Driver}} {{range .IPAM.Config}}{{.Subnet}} {{end}}{{range .Containers}}{{.Name}} {{end}}'
+docker --context colima-project2027 network inspect k3d-project2027 --format '{{.Driver}} {{json .IPAM.Config}} {{range .Containers}}{{.Name}} {{.IPv4Address}} {{end}}'
 ```
 
 ## Investigate the control plane and network
@@ -250,14 +250,19 @@ for node in k3d-project2027-server-0 k3d-project2027-agent-{0,1}; do
   lab_docker top "$node" -eo pid,comm | awk '$2 ~ /^(k3s|containerd)$/ {print $2}'
   lab_docker exec "$node" sh -c 'netstat -lnt | grep -E ":(6443|10250|10256|10257|10259) "'
   lab_docker exec "$node" sh -c 'test -S /run/k3s/containerd/containerd.sock && echo "CRI socket present"'
-  lab_docker exec "$node" sh -c 'ip route | grep -E "cni0|flannel[.]1"; iptables -t nat -S KUBE-SERVICES | wc -l'
+  lab_docker exec "$node" sh -c 'grep "^FLANNEL_" /run/flannel/subnet.env; ip route | grep -E "cni0|flannel[.]1"'
+  lab_docker exec "$node" sh -c 'ip -d link show flannel.1 | grep -oE "vxlan id [0-9]+|dstport [0-9]+"'
+  lab_docker exec "$node" sh -c 'iptables -t nat -S KUBE-SERVICES | grep "kube-system/traefik:web "'
+  lab_docker logs "$node" 2>&1 | grep -Eo -- '--(cluster-cidr|proxy-mode)=[a-z0-9./]+' | sort -u
 done
 ```
 
 Expect K3s, containerd, the runtime socket, kubelet (10250) and kube-proxy
 health (10256) on each node. Only the server should also show the API
 (6443), controller manager (10257) and scheduler (10259). Check local
-`cni0` and two remote Flannel routes and a nonempty Service rules chain.
+`cni0`, two remote Flannel routes and a common overlay CIDR, MTU, VNI
+and UDP port. Compare proxy mode with the installed Traefik iptables
+rules. Expect ClusterIP and load-balancer entries on each node.
 For sandbox failures check `lab_docker exec "$server" sh -c 'test -s /run/flannel/subnet.env'`
 on the affected node, substituting its name. Success is silent. A missing
 file and recurring sandbox failures point to network initialisation.
@@ -270,8 +275,38 @@ file and recurring sandbox failures point to network initialisation.
 | `lab_kubectl get ingressclass` and `lab_kubectl get ingress,gateways.gateway.networking.k8s.io,httproutes.gateway.networking.k8s.io,ingressroutes.traefik.io -A` | Expect the Traefik class and no user routes on the empty lab. Investigate endpoints and routing rules if a configured route returns 404. |
 | `lab_kubectl -n kube-system get cm local-path-config -o jsonpath='{.data.config\.json}' \| jq '.nodePathMap[].paths'` | Print only the provisioner base paths. Check the selected node's disk and provisioner health for failed binds. |
 
-For DNS errors, [query CoreDNS directly](#dns-forwarding-warning) before
-blaming host forwarding. No application or diagnostic pod is needed.
+### Trace the network layers
+
+Start with [listener and Docker checks](#verify-readiness-and-ingress)
+and the helpers in [control-plane inspection](#investigate-the-control-plane-and-network).
+Compare the observed IPs, ports and versions with the [traffic diagram](../architecture/kubernetes-cluster.md#trace-a-request).
+
+```sh
+lab_docker exec k3d-project2027-serverlb nginx -v
+lab_docker exec k3d-project2027-serverlb nginx -T 2>&1 |
+  grep -E 'upstream |listen |proxy_pass |server k3d-'
+lab_kubectl -n kube-system get configmap coredns -o jsonpath='{.data.Corefile}' |
+  grep -E '(^[.]:|kubernetes |forward [.] /etc/|cache |hosts |import )'
+lab_kubectl -n kube-system get deployment traefik -o json |
+  jq '.spec.template.spec.containers[] | {image,args:[.args[] | select(test("^--(providers.kubernetesingress|entrypoints.(web|websecure).address)";"i"))]}'
+lab_kubectl -n kube-system get service traefik -o json |
+  jq '{vip:.spec.clusterIP,ports:.spec.ports,external:.status.loadBalancer.ingress}'
+lab_kubectl -n kube-system get ds -l svccontroller.k3s.cattle.io/svcname=traefik -o json |
+  jq '.items[] | .status.numberReady, (.spec.template.spec.containers[] |
+    {image,ports,targets:[.env[] | select(.name=="DEST_IPS" or .name=="DEST_PORT")]})'
+lab_docker exec "$server" iptables -t nat -S KUBE-NODEPORTS | grep 'kube-system/traefik'
+```
+
+- The proxy's NGINX version and upstreams identify the outer TCP layer.
+  Expect one API backend and three per ingress port.
+- Check the DNS zone, cache and forwarder, then [query CoreDNS directly](#dns-forwarding-warning).
+  A failed lookup with working IP access points towards service discovery.
+- Match Traefik's provider and entry points to Service ports and ready
+  EndpointSlices above. Expect three ServiceLB pods forwarding to the
+  Traefik VIP and NodePort rules for both allocated ports. Missing rules
+  on one node warrant comparing the same command on another.
+- Use the [HTTP and internal tests](workload-basics.md#networking-and-ingress)
+  only after manual workload setup. The platform checks require no test pod.
 
 ## Inspect node resources and metrics
 

@@ -5,8 +5,8 @@ cluster. It has no persistent data, public endpoint or GitOps controller.
 Run one block at a time from the checkout root in macOS zsh. Stop at any
 unexpected result. Sections A–H are manual. Run A–F separately, except
 that C leads directly into D. Take the first H sample **before** deployment.
-After setup, [namespace governance](#namespace-governance) and the
-[scheduling lab](#scheduling-lab) each start at two healthy replicas.
+After setup, [namespace governance](#namespace-governance), [scheduling](#scheduling-lab)
+and [networking](#networking-and-ingress) each start at two healthy replicas.
 
 ## Select the target
 
@@ -17,6 +17,7 @@ The functions below always select the private client file and context.
 ```sh
 export KUBECONFIG="$HOME/.kube/project2027.yaml"
 lesson=tests/kubernetes/workload-basics
+client=tests/kubernetes/network-client.yaml
 selector='app.kubernetes.io/name=nginx,app.kubernetes.io/instance=workload-basics'
 lab_api() { kubectl --kubeconfig="$HOME/.kube/project2027.yaml" --context=k3d-project2027 "$@"; }
 workload() { lab_api --namespace=platform-lab "$@"; }
@@ -47,8 +48,12 @@ while reading the [Kustomize inputs](../../tests/kubernetes/workload-basics/).
 - **Service.** The v1 ClusterIP Service provides stable in-cluster DNS
   `nginx.platform-lab.svc.cluster.local` and TCP port 80. Its `targetPort`
   resolves the container's named `http` port to 80. The EndpointSlice
-  controller tracks matching pod addresses and readiness. No ingress or
-  node port is required.
+  controller tracks matching pod addresses and readiness.
+- **Ingress.** The [networking.k8s.io/v1 rule](../../tests/kubernetes/workload-basics/ingress.yaml)
+  uses the existing `traefik` class. Its entry point annotation limits the
+  route to `web` (HTTP). The Host must match `nginx.lab.test`. The Prefix
+  path `/` covers all paths on that host and selects Service `nginx`
+  port 80. Nginx still decides which files exist. No TLS or DNS changes.
 - **Image.** The baseline uses official stable Nginx 1.30.9 on Alpine.
   Exercise C uses mainline 1.31.11 on Alpine. On 28 December 2026 both
   [official builds](https://github.com/docker-library/official-images/blob/master/library/nginx)
@@ -81,12 +86,14 @@ directly to the pod's `/` on `http`. Codes 200–399 succeed.
 ## Validate without deploying
 
 ```sh
-yamllint "$lesson"
+yamllint "$lesson" "$client"
 lab_api kustomize "$lesson"
 workload apply --dry-run=client --validate=strict -k "$lesson" -o name
+workload create --dry-run=client --validate=strict -f "$client" -o name
 ```
 
-Expect a Namespace, ResourceQuota, LimitRange, Service and Deployment.
+Expect a Namespace, ResourceQuota, LimitRange, Service, Deployment and
+Ingress in the render. The separate client should print `pod/network-client`.
 Check the rendered defaults, surge capacity, selectors, named ports
 and probes. Expect `true`. If it fails, compare those fields in the render
 before proceeding.
@@ -95,6 +102,7 @@ before proceeding.
 workload create --dry-run=client -k "$lesson" -o json |
   jq -se 'map({key:.kind,value:.}) | from_entries |
     .Deployment.spec as $d | .Service.spec as $s |
+    .Ingress.spec.rules[0] as $rule | $rule.http.paths[0] as $path |
     .LimitRange.spec.limits[0] as $defaults |
     $d.template.spec.containers[0] as $c |
     .ResourceQuota.spec.hard as $budget |
@@ -103,6 +111,12 @@ workload create --dry-run=client -k "$lesson" -o json |
     ($budget.pods | tonumber) >= ($d.replicas + $d.strategy.rollingUpdate.maxSurge) and
     $s.selector == $d.selector.matchLabels and
     $s.selector == $d.template.metadata.labels and ($s.selector | length) > 0 and
+    .Ingress.metadata.namespace == .Service.metadata.namespace and
+    .Ingress.spec.ingressClassName == "traefik" and $rule.host == "nginx.lab.test" and
+    $path.path == "/" and $path.pathType == "Prefix" and
+    $path.backend.service.name == .Service.metadata.name and
+    $path.backend.service.port.number == $s.ports[0].port and
+    $s.ports[0].port == 80 and $c.ports[0].containerPort == 80 and
     $s.ports[0].targetPort == $c.ports[0].name and
     ([$c.startupProbe,$c.readinessProbe,$c.livenessProbe] |
       all(.httpGet.port == $c.ports[0].name and .httpGet.path == "/"))'
@@ -118,19 +132,20 @@ Keep `--dry-run=server` on the receiving command. Never deploy this stream.
 lab_api kustomize "$lesson" |
   sed 's/^  namespace: platform-lab$/  namespace: default/' |
   lab_api --namespace=default create --dry-run=server --validate=strict -f -
+sed 's/^  namespace: platform-lab$/  namespace: default/' "$client" |
+  lab_api --namespace=default create --dry-run=server --validate=strict -f -
 lab_api get namespace platform-lab --ignore-not-found -o name
 ```
 
-Expect five server dry-run results and no new namespace. If names collide,
+Expect six results plus the client and no new namespace. If names collide,
 leave the existing resources alone. The final namespace has its own
 admission policies, so repeat validation there once it exists.
 
-**Validation scope.** On 29 December 2026 the render, strict client check
-and substituted server dry run passed on project2027. `platform-lab` was
-absent. Five positive scheduling pod variants also passed API dry runs
-in `default` using the rendered Nginx template. Dry runs neither activate
-policies nor invoke the scheduler. Default injection, quota
-enforcement, scheduling, rollout and cleanup require the manual steps below.
+**Validation scope.** On 29 December 2026 the render and strict client
+checks passed. With `platform-lab` absent, the Namespace passed server
+dry run and the five namespaced objects plus client passed in `default`
+on project2027. Dry runs leave policies inactive. Actual scheduling,
+HTTP routing, diagnostic traffic, failure tests and cleanup remain manual.
 
 ## H. Measure the platform before and after
 
@@ -166,10 +181,13 @@ lab_api create --save-config -f "$lesson/namespace.yaml"
 
 Inspect existing policies and workloads. Stop for unexpected owners or
 additional policies. Multiple LimitRanges can supply conflicting defaults.
-Run the exact dry run before applying all five objects.
+Confirm the default Traefik class and no other route for this host.
+Run the exact dry run before applying all six objects.
 
 ```sh
-workload get resourcequota,limitrange,deployment,pod
+lab_api get ingressclass traefik
+lab_api get ingress -A
+workload get resourcequota,limitrange,deployment,pod,service
 workload apply --dry-run=server --validate=strict -k "$lesson"
 ```
 
@@ -232,6 +250,258 @@ through the API. It does not test ClusterIP forwarding or load balancing.
 Stop with Ctrl-C before the exercises. If the port is busy choose another
 local port in both commands. Reconnect if the selected pod disappears.
 Collect the second H sample set and run G now.
+
+## Networking and ingress
+
+Follow [target selection](#select-the-target), [validation](#validate-without-deploying)
+and [manual deployment](#deploy-manually) first. Reuse `workload`, `lab_api`,
+`selector`, `client` and [nginx_endpoints](#inspect-and-reach-the-application)
+in the same terminal. Stop other experiments. Trace the [traffic diagram](../architecture/kubernetes-cluster.md#trace-a-request)
+one hop at a time. The only macOS destinations here are loopback addresses.
+
+### Verify the route from macOS
+
+Start with the [port-forward test](#inspect-and-reach-the-application).
+A welcome page on 18080 confirms one selected pod can respond through the
+API tunnel. Stop forwarding with Ctrl-C. Then inspect the actual HTTP route.
+
+```sh
+workload describe ingress nginx
+workload get service nginx -o json | jq '{type:.spec.type,selector:.spec.selector,ports:.spec.ports}'
+workload get pods -l "$selector" -o wide --show-labels
+nginx_endpoints
+```
+
+Expect class `traefik`, host `nginx.lab.test`, path `/` and backend
+`nginx:80`. Match the Service selector with the pod labels and both
+ready addresses with the pod IPs. Ingress status may show Docker node IPs.
+Use the existing K3d mapping from the Mac. Check [loopback listeners](k3d.md#verify-readiness-and-ingress)
+before proceeding. Leave port 8443 and certificate handling unchanged.
+
+```sh
+local_http() { curl -q --noproxy '*' --max-time 5 -sS -i "$@"; }
+local_http http://127.0.0.1:8080/
+local_http -H 'Host: nginx.lab.test' http://127.0.0.1:8080/
+local_http --resolve nginx.lab.test:8080:127.0.0.1 http://nginx.lab.test:8080/
+local_http -H 'Host: unmatched.lab.test' http://127.0.0.1:8080/
+```
+
+Expect 404, 200, 200, 404 in an otherwise empty lab. The matching requests
+should return the Nginx welcome page. The first and last lack a matching
+host. The second sets the HTTP Host directly. The third maps a name and
+port for this curl invocation only. No hosts file or public resolver is
+involved. The helper ignores curl configuration and proxies. A connection
+error occurs before HTTP routing. See [fault isolation](#isolate-network-failures).
+
+### Check capacity and start one client
+
+The [client manifest](../../tests/kubernetes/network-client.yaml) stays
+outside Kustomize. The [BusyBox 1.37.0 glibc index](https://hub.docker.com/v2/repositories/library/busybox/tags/1.37.0-glibc)
+was verified for Linux ARM64 and AMD64. The digest pins both variants.
+The unprivileged client needs no API token, capabilities or writable
+root filesystem. Service environment variables are disabled to exercise
+DNS. It sleeps for 20 minutes with no restart. Delete the object even
+after it completes.
+
+```sh
+workload get resourcequota,limitrange
+workload describe resourcequota lab-budget
+workload describe limitrange container-defaults
+workload get pods -o wide
+workload get pod network-client --ignore-not-found -o name
+```
+
+Proceed only with two Ready Nginx pods, an unused client name and
+[verified policies](#inspect-the-budget). Require one free pod slot,
+10m/8Mi request headroom and 50m/32Mi limit headroom. Expected totals
+with the client are three pods, 110m/72Mi requests and 450m/160Mi limits.
+Stop on missing policies or insufficient capacity. Dry-run the actual
+pod in this namespace before creating it.
+
+```sh
+workload create --dry-run=server --validate=strict -f "$client"
+```
+
+Only after success, manually create the pod. If creation fails, do not
+reuse or delete a namesake.
+
+```sh
+workload create -f "$client"
+workload wait --for=condition=Ready pod/network-client --timeout=120s
+workload get pods -o wide
+workload describe resourcequota lab-budget
+```
+
+Required pod anti-affinity places the client away from Nginx hostnames
+at scheduling time. Verify the NODE column before claiming a cross-node
+test. If no host is eligible, use `workload describe pod network-client`
+and [scheduling diagnostics](#diagnose-missing-replicas). Remove the
+client and restore the two-replica baseline. Leave node settings alone.
+
+### Trace pod IPs, Services and DNS
+
+```sh
+net_exec() { workload exec network-client -- "$@"; }
+net_http() { net_exec wget -Y off -T 5 -S -O - "$@"; }
+nginx_endpoints
+pod_ip=$(workload get endpointslices -l kubernetes.io/service-name=nginx -o json |
+  jq -er '[.items[].endpoints[]? | select(.conditions.ready==true) | .addresses[0]][0] // empty')
+svc_ip=$(workload get service nginx -o jsonpath='{.spec.clusterIP}')
+net_http "http://${pod_ip:?No ready endpoint}:80/"
+net_http "http://${svc_ip:?No ClusterIP}:80/"
+```
+
+The first HTTP 200 tests pod-to-pod traffic over Flannel using a current
+ready address. The second tests ClusterIP forwarding through kube-proxy.
+Each can reach a different Nginx replica. Re-read addresses after a rollout.
+If the first works and the second fails, inspect Service ports, EndpointSlices
+and [node rules](k3d.md#trace-the-network-layers).
+
+```sh
+net_exec cat /etc/resolv.conf
+net_exec nslookup nginx.platform-lab.svc.cluster.local.
+net_http http://nginx/
+net_http http://nginx.platform-lab.svc.cluster.local/
+```
+
+Check the DNS server against `lab_api -n kube-system get service kube-dns`
+and look for `platform-lab.svc.cluster.local` in the search list. The absolute
+name with a trailing dot should resolve to the Service IP. Both GETs should
+return 200. The short name relies on namespace search. Another namespace
+can use the fully qualified name. This cluster DNS name is independent of
+the external HTTP Host rule.
+
+### Compare NodePort and LoadBalancer
+
+Reuse Traefik's existing LoadBalancer Service. Inspect the two web ports
+and discover the current HTTP NodePort and first advertised node address.
+
+```sh
+lab_api -n kube-system get service traefik -o wide
+web_nodeport=$(lab_api -n kube-system get service traefik -o json |
+  jq -er '.spec.ports[] | select(.name=="web") | .nodePort // empty')
+lb_ip=$(lab_api -n kube-system get service traefik -o json |
+  jq -er '.status.loadBalancer.ingress[0].ip // empty')
+lab_api get nodes -o wide
+```
+
+Confirm the advertised address equals a lab node's InternalIP and the
+NodePort exists. Stop if either check fails. Run **inside the client**
+through these helpers, never against a remote address from the Mac.
+
+```sh
+net_http --header 'Host: nginx.lab.test' "http://${lb_ip:?}:${web_nodeport:?}/"
+net_http --header 'Host: nginx.lab.test' "http://${lb_ip:?}:80/"
+```
+
+Both paths should reach Traefik and return the welcome page. The first
+enters via the allocated NodePort. The second uses the load-balancer VIP
+and ordinary HTTP port. K3d nodes live inside Colima. A NodePort does
+not automatically publish a macOS listener. The Mac uses 8080. If only
+one path works, compare the [proxy rules and ServiceLB configuration](k3d.md#trace-the-network-layers).
+Do not open additional ports.
+
+### Isolate network failures
+
+These exercises are manual. Keep the healthy Ingress, Service, pods and
+system components unchanged. Run the successful checks first.
+
+**Wrong selector and missing endpoints.** Check for an unused Service
+name and an unused selector. Stop if either query returns objects.
+
+```sh
+workload get service network-fault --ignore-not-found -o name
+workload get pods -l exercise=missing-network-backend -o name
+```
+
+Create only a disposable ClusterIP Service. Its initial selector matches
+nothing. Its numeric target 81 is deliberately wrong for the next test.
+
+```sh
+workload create service clusterip network-fault --tcp=80:81 --dry-run=client -o json |
+  jq '.metadata.labels={exercise:"network-fault"} | .spec.selector={exercise:"missing-network-backend"}' |
+  workload create -f -
+fault_endpoints() {
+  workload get endpointslices -l kubernetes.io/service-name=network-fault -o json |
+    jq '.items[] | {ports:.ports,endpoints:[.endpoints[]? | {addresses,conditions}]}'
+}
+workload describe service network-fault
+fault_endpoints
+```
+
+Expect no ready backend. An empty list suggests the selector matches no
+pods. For addresses with `ready:false`, inspect `workload describe pods -l "$selector"`
+for probe events and termination. A Service DNS record can exist in both cases.
+
+**Wrong target port.** Only after your disposable Service was created,
+copy the healthy selector into that Service. Wait for addresses to appear.
+
+```sh
+fault_patch=$(workload get service nginx -o json |
+  jq -ce '[{op:"replace",path:"/spec/selector",value:.spec.selector}]')
+workload patch service network-fault --type=json -p="${fault_patch:?}"
+fault_endpoints
+net_http http://network-fault/
+```
+
+Expect ready pod IPs on port 81 and a refused or timed-out request.
+Endpoint readiness follows the pod. It cannot guarantee that an arbitrary
+numeric Service target is listening. Compare the working Service's named
+target with the container port. Delete this temporary Service during cleanup.
+
+**DNS failure.** Run `net_exec nslookup absent-network-test.platform-lab.svc.cluster.local.`
+and expect a negative answer. Repeat the known-good absolute lookup above.
+If both fail but the ClusterIP works, inspect the resolver search list,
+kube-dns endpoints and [CoreDNS](k3d.md#dns-forwarding-warning). Correct the
+client name or namespace. Do not edit the DNS deployment.
+
+**Host mismatch or unreachable ingress.** Compare the four loopback requests
+above. A Traefik 404 for a wrong Host should recover with the correct
+header. For an unreachable example, stop the 18080 port-forward, verify
+`lsof -nP -iTCP:18080 -sTCP:LISTEN` prints nothing and repeat
+`local_http http://127.0.0.1:18080/`. Expect connection refusal. Restart
+the forward to recover. This isolates a missing listener without touching
+8080. For a real 8080 failure use the following checks.
+
+| Symptom | Check and recover |
+| --- | --- |
+| Connection refused or timeout | Check [Docker publications and Mac listeners](k3d.md#verify-readiness-and-ingress). Use 127.0.0.1:8080. If forwarding is absent, stop the exercise and investigate the platform. |
+| Correct host still returns 404 | Inspect `workload describe ingress nginx` and `lab_api get ingressclass traefik`. Verify the web entry point, path and Host. Review `workload diff -k "$lesson"` before restoring lab drift. |
+| 503 or 502/504 | Inspect `nginx_endpoints`, pod readiness and the Service port chain. Empty backends can yield 503. Refused or stalled upstream connections can yield 502/504. Compare direct IP and Service tests before blaming DNS. |
+
+### Remove network diagnostics
+
+Check ownership first. Skip each deletion unless you successfully created
+that exact object and its `exercise` label still matches its name.
+
+```sh
+workload get service/network-fault pod/network-client --ignore-not-found --show-labels
+```
+
+```sh
+workload delete service/network-fault --ignore-not-found
+workload delete pod/network-client --ignore-not-found --timeout=90s
+workload get service/network-fault pod/network-client --ignore-not-found -o name
+workload describe resourcequota lab-budget
+nginx_endpoints
+```
+
+Expect no diagnostic objects and, after quota reconciliation, two lab
+pods and two ready endpoints. Repeat the matching loopback request.
+
+**Optional route-only rollback.** To continue with internal networking
+only, confirm `workload get ingress nginx --show-labels` identifies this
+lesson before removing just its route.
+
+```sh
+workload delete ingress/nginx
+workload get service/nginx deployment/nginx
+local_http -H 'Host: nginx.lab.test' http://127.0.0.1:8080/
+```
+
+Expect the ClusterIP and two replicas to remain. Once Traefik reconciles,
+the host should return 404. A later `restore_workload` reinstates the route.
+For a complete teardown use [full cleanup](#clean-up-safely).
 
 ## A. Scale out and back
 
@@ -710,24 +980,25 @@ explain where permanent labels and scheduling policies would belong.
 
 ## Clean up safely
 
-Stop port forwarding and watches. Check names, ownership and labels
+Stop port forwarding and watches. Finish [network cleanup](#remove-network-diagnostics).
+Check names, ownership and labels
 first. If F was interrupted, confirm the isolated pod belongs to that
 exercise and finish its removal. Complete [taint rollback](#try-a-temporary-soft-taint-and-toleration)
 if applicable and remove your placement trial first. Leave unrelated resources untouched.
 
 ```sh
 lab_api get namespace platform-lab --show-labels
-workload get deployment/nginx service/nginx --show-labels
+workload get deployment/nginx service/nginx ingress/nginx --ignore-not-found --show-labels
 workload get replicasets,pods --show-labels
 ```
 
-Only after confirming the two named resources carry the exercise labels,
-remove the Service and Deployment. Kubernetes garbage-collects the owned
+Only after confirming all remaining resources carry the exercise labels,
+remove the route, Service and Deployment. Kubernetes garbage-collects the owned
 ReplicaSets and pods. This leaves the namespace intact.
 
 ```sh
-workload delete service/nginx deployment/nginx --cascade=foreground --timeout=120s
-workload get deployment,replicaset,pod,service -l "$selector"
+workload delete ingress/nginx service/nginx deployment/nginx --ignore-not-found --cascade=foreground --timeout=120s
+workload get ingress,deployment,replicaset,pod,service -l "$selector"
 ```
 
 Expect no matching resources. To undo governance separately, verify the
