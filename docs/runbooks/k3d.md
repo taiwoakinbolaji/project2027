@@ -344,6 +344,8 @@ Use the [Nginx exercise](workload-basics.md) to follow a Deployment down
 to its pods and Service endpoints. Repeat the same measurements at two
 replicas and after cleanup. A green `make status` covers the platform,
 so check workload readiness and the HTTP response independently.
+If replicas are missing, [distinguish quota rejection from a scheduling failure](workload-basics.md#diagnose-missing-replicas)
+before troubleshooting the cluster or changing node settings.
 
 ## Stop and restart
 

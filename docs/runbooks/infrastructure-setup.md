@@ -147,6 +147,9 @@ If the API points to port 6443 or authentication fails, check
 
 Once healthy, optionally follow [workload basics](workload-basics.md).
 Capture fresh resource measurements before deploying the exercise.
+Its Kustomization includes namespace-wide defaults and a quota. Use
+only a dedicated, disposable `platform-lab`. Check [scheduling capacity](workload-basics.md#check-capacity-before-a-taint)
+again before the optional node exercise.
 Neither provisioning nor validation installs the workload.
 
 With downtime approval, `make down` stops K3d before its VM and preserves

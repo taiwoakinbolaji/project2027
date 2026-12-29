@@ -196,3 +196,22 @@ replicas converged, DNS and ingress responded and no active pressure was
 observed. By 21:57 UTC the warning list was empty while the restart counts
 were still visible. Events expire. Use their timestamps and changes in
 restart counts to distinguish startup problems from ongoing failures.
+
+## Placement and budgets beyond the lab
+
+The [manual scheduling lab](../runbooks/workload-basics.md#scheduling-lab)
+uses existing hostname labels. Separating replicas across K3d containers
+still leaves them on one VM. For production, version labels and taints in
+the node pool definition so replacement nodes inherit them. For example,
+[EKS managed node groups](https://docs.aws.amazon.com/eks/latest/APIReference/API_CreateNodegroup.html)
+accept both at provisioning. Select stable pool capabilities and actual
+failure domains instead of individual machine names. These are future
+design considerations only.
+
+| Workload | Placement and capacity decision |
+| --- | --- |
+| Kafka | Spread brokers over hosts and zones compatible with volume topology. Allow room for recovery and maintenance. |
+| AI inference | Measure peak model memory and startup demand. Prefer suitable pools and budget for a second model copy during updates. |
+| GPU node groups | Request advertised GPU resources explicitly. Pair hardware affinity with a matching pool toleration. A toleration alone allocates no GPU. |
+| Monitoring | Check that node collectors can run on each intended pool. Allow space for replacement collectors and growth in metrics volume. |
+| Shared EKS | Set namespace quotas and defaults per tenant, allow rollout headroom and size pools for simultaneous requests. Use RBAC and network policy for access boundaries. |

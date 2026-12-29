@@ -31,7 +31,7 @@ listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
 | [Colima](docs/runbooks/colima.md) | VM lifecycle, configuration drift and Docker connectivity |
 | [K3d](docs/runbooks/k3d.md) | Cluster operations, access recovery, verification and rebuilding |
 | [Health baseline](docs/architecture/kubernetes-cluster.md#initial-health-baseline) | Interpret node capacity, system usage and startup warnings |
-| [Workload basics](docs/runbooks/workload-basics.md) | Manually deploy, inspect and remove a two-replica Nginx lab |
+| [Workload basics](docs/runbooks/workload-basics.md) | Run the Nginx lab and practise [quota admission](docs/runbooks/workload-basics.md#namespace-governance) and [pod scheduling](docs/runbooks/workload-basics.md#scheduling-lab) |
 | [Engineering standards](AGENTS.md) and [Git workflow](docs/git-workflow.md) | Maintenance, review and conventional commits |
 
 ## Implementation status
