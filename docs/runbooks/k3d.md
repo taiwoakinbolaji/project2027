@@ -338,6 +338,13 @@ completed Jobs can be historical. Increasing counts, pressure or missing
 endpoints warrant checking the affected component. Events expire, so an
 empty result gives no long-term guarantee.
 
+### Compare a workload with the system baseline
+
+Use the [Nginx exercise](workload-basics.md) to follow a Deployment down
+to its pods and Service endpoints. Repeat the same measurements at two
+replicas and after cleanup. A green `make status` covers the platform,
+so check workload readiness and the HTTP response independently.
+
 ## Stop and restart
 
 After confirming ownership and obtaining approval, stop the cluster and

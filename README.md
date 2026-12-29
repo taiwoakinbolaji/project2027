@@ -31,6 +31,7 @@ listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
 | [Colima](docs/runbooks/colima.md) | VM lifecycle, configuration drift and Docker connectivity |
 | [K3d](docs/runbooks/k3d.md) | Cluster operations, access recovery, verification and rebuilding |
 | [Health baseline](docs/architecture/kubernetes-cluster.md#initial-health-baseline) | Interpret node capacity, system usage and startup warnings |
+| [Workload basics](docs/runbooks/workload-basics.md) | Manually deploy, inspect and remove a two-replica Nginx lab |
 | [Engineering standards](AGENTS.md) and [Git workflow](docs/git-workflow.md) | Maintenance, review and conventional commits |
 
 ## Implementation status
@@ -41,6 +42,9 @@ were verified. The previous cluster on the default engine was retired.
 See the decisions on [VM isolation](docs/decisions/0001-local-platform.md),
 [node topology](docs/decisions/0002-cluster-topology.md) and
 [automation](docs/decisions/0003-infrastructure-automation.md).
+
+The optional [workload manifests](tests/kubernetes/workload-basics/) are
+rendered by `make validate`. Deployment and experiments require manual steps.
 
 ## Planned work
 
@@ -115,7 +119,7 @@ Empty directories are reserved for planned work. Git retains them via `.gitkeep`
 | `observability/` | Define metrics, logging, dashboards and alerts. |
 | `applications/` | Describe how example workloads run on the platform. |
 | `scripts/` | Automate repeatable setup, inspection and maintenance tasks. |
-| `tests/` | Simulate lifecycle operations and failures without touching a live cluster. |
+| `tests/` | Simulate infrastructure operations offline and keep manual Kubernetes exercises separate from platform services. |
 | `docs/architecture/` | Explain system boundaries, dependencies and data flows. |
 | `docs/decisions/` | Record significant choices, alternatives and trade-offs. |
 | `docs/runbooks/` | Give operators tested steps for routine tasks and recovery. |

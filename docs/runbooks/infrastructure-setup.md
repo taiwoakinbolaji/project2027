@@ -145,6 +145,10 @@ before adding workloads. Complete the
 If the API points to port 6443 or authentication fails, check
 [client selection](k3d.md#missing-kubernetes-context) before provisioning.
 
+Once healthy, optionally follow [workload basics](workload-basics.md).
+Capture fresh resource measurements before deploying the exercise.
+Neither provisioning nor validation installs the workload.
+
 With downtime approval, `make down` stops K3d before its VM and preserves
 the cluster. Resume using step 3. Closing this terminal discards its
 client override. For failures see [automation diagnostics](infrastructure-automation.md#diagnose-a-failed-target).
