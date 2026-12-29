@@ -3,6 +3,8 @@
 This optional exercise uses `platform-lab` on the dedicated cluster.
 Nginx has no persistent data, public endpoint or GitOps controller.
 The [storage lab](storage-basics.md) can leave persistent claims here.
+If you ran [security basics](security-basics.md), [revoke the reader](security-basics.md#revoke-the-reader)
+before a namespace reset.
 Run one block at a time from the checkout root in macOS zsh. Stop at any
 unexpected result. Sections A–H are manual. Run A–F separately, except
 that C leads directly into D. Take the first H sample **before** deployment.

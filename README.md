@@ -34,6 +34,7 @@ listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
 | [Workload basics](docs/runbooks/workload-basics.md) | Run the Nginx lab and practise [quota admission](docs/runbooks/workload-basics.md#namespace-governance) and [pod scheduling](docs/runbooks/workload-basics.md#scheduling-lab) |
 | [Networking and ingress](docs/runbooks/workload-basics.md#networking-and-ingress) | Trace [traffic paths](docs/architecture/kubernetes-cluster.md#trace-a-request) through pod IPs, DNS, Services and the local Traefik route |
 | [Persistent storage](docs/runbooks/storage-basics.md) | Trace a [node-local volume](docs/architecture/kubernetes-cluster.md#where-local-data-lives), replace a StatefulSet pod and verify a file restore |
+| [Security basics](docs/runbooks/security-basics.md) | Test a namespace reader, Pod Security Admission, traffic isolation and disposable Secrets |
 | [Engineering standards](AGENTS.md) and [Git workflow](docs/git-workflow.md) | Maintenance, review and conventional commits |
 
 ## Implementation status
@@ -49,6 +50,9 @@ See the decisions on [VM isolation](docs/decisions/0001-local-platform.md),
 and [storage](tests/kubernetes/storage-basics/) exercises offline.
 Nginx includes an HTTP route for `nginx.lab.test` on local port 8080.
 The temporary network client and stateful lab each run separately.
+The [security exercises](tests/kubernetes/security-basics/) use staged
+manifests. Only the reader belongs in `platform-lab`. Admission and traffic
+tests use a disposable `security-lab`. Use dummy data only.
 All deployments are manual. Preserve any claims before namespace cleanup.
 
 ## Planned work

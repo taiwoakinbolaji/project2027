@@ -156,6 +156,9 @@ the separate diagnostic pod. Keep the current K3d cluster and DNS settings.
 The [storage lesson](storage-basics.md) reuses the namespace and policies
 without requiring Nginx. Check for existing claims first. Its normal
 cleanup retains data. Neither provisioning nor validation deploys a lab.
+For [security basics](security-basics.md), check effective RBAC before
+granting Pod reads in `platform-lab`. Reserve a fresh `security-lab` for
+admission and packet filtering. Never relabel a shared namespace.
 
 With downtime approval, `make down` stops K3d before its VM and preserves
 the cluster. Resume using step 3. Closing this terminal discards its

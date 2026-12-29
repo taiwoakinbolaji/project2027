@@ -162,6 +162,34 @@ client pod ───► nginx ClusterIP:80 ──► kube-proxy ──► Nginx 
 | Ingress | Loopback → K3d → Traefik | The [AWS Load Balancer Controller](https://docs.aws.amazon.com/eks/latest/userguide/aws-load-balancer-controller.html) can provision an ALB for an appropriate Ingress or an NLB for a LoadBalancer Service. Targets may be instances or pod IPs. |
 | Reachability | One VM, no public DNS, local port publications | Scheme, subnets, routing and security groups determine exposure. A local hostname and Traefik class do not provision an AWS endpoint. |
 
+## Security boundaries
+
+On 29 December 2026 the dedicated cluster had four system/default namespaces
+without Pod Security labels, 51 ServiceAccounts, seven Roles, nine RoleBindings,
+81 ClusterRoles and 67 ClusterRoleBindings. Three packaged Helm installer
+accounts (Gateway API CRDs, Traefik and its CRDs) had `cluster-admin`
+bindings. Treat those as sensitive system identities. The
+[reader exercise](../runbooks/security-basics.md) uses none of them.
+
+- **API access.** The API server authenticates an identity, authorizes
+  the verb and resource, then applies admission checks to writes. A caller
+  can have Pod creation rights and still fail Pod Security or quota checks.
+  [K3s Secrets encryption](https://docs.k3s.io/cli/secrets-encrypt) reported
+  disabled. Treat datastore copies and VM backups as sensitive.
+- **Runtime.** Of the 51 accounts, 47 left automount unset, three enabled
+  it and one disabled it. The [Pod setting takes precedence](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+  CoreDNS, metrics-server, local-path-provisioner and Traefik had projected
+  tokens. Traefik explicitly used non-root and RuntimeDefault. CoreDNS
+  added `NET_BIND_SERVICE`. The three ServiceLB pods added `NET_ADMIN`
+  for networking and disabled token mounting. System requirements vary.
+  Leave these workloads and namespace labels alone.
+- **Traffic.** Flannel supplies routes. The [embedded K3s policy controller](https://docs.k3s.io/networking/networking-services#network-policy-controller)
+  uses kube-router's policy library to program node filtering. All three
+  nodes showed controller startup and `KUBE-ROUTER` hooks. Rules can outlive
+  a controller. No NetworkPolicies existed, so only a controlled traffic
+  comparison can demonstrate enforcement. RBAC protects API calls and
+  cannot filter pod-to-pod HTTP.
+
 ## Packaged services and storage
 
 The only namespaces were `default`, `kube-system`, `kube-public` and
