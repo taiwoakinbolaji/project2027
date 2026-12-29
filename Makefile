@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 .NOTPARALLEL:
 .PHONY: help doctor infra-up infra-down cluster-create cluster-start cluster-stop \
-        cluster-delete kubeconfig status validate up down
+        cluster-delete kubeconfig status validate validate-yaml validate-kubernetes ci up down
 
 help:
 	@printf '%s\n' \
@@ -15,12 +15,23 @@ help:
 	  'cluster-delete   Permanently delete the lab after explicit confirmation' \
 	  'kubeconfig       Register or repair access without switching contexts' \
 	  'status           Check VM, Docker, K3d, API, nodes, pods and storage' \
-	  'validate         Run static checks, simulated lifecycle tests and hooks' \
+	  'validate-yaml    Lint repository YAML with Yamllint' \
+	  'validate-kubernetes  Render and strictly check Kubernetes manifests' \
+	  'ci               Run both GitHub Actions checks locally' \
+	  'validate         Run CI checks, local checks, simulated tests and hooks' \
 	  'up               Ensure VM, cluster, credentials and health' \
 	  'down             Stop the cluster and VM without deleting them'
 
 doctor infra-up infra-down cluster-create cluster-start cluster-stop cluster-delete kubeconfig status up down:
 	@/bin/bash scripts/infra.sh $@
 
-validate:
+validate-yaml:
+	@yamllint -c .yamllint.yaml .
+
+validate-kubernetes:
+	@/bin/bash scripts/validate-kubernetes.sh
+
+ci: validate-yaml validate-kubernetes
+
+validate: ci
 	@/bin/bash scripts/validate.sh

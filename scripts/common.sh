@@ -1,5 +1,5 @@
 #!/bin/bash
-# Shared by infra.sh and validate.sh. Both entry points enable strict mode.
+# Shared by the infrastructure and validation scripts, which enable strict mode.
 # Variables declared here are consumed in the other sourced modules.
 # shellcheck disable=SC2034
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -25,7 +25,7 @@ require_tools() {
   [[ -z "$missing" ]] || die "Missing tools:$missing. See docs/runbooks/infrastructure-setup.md."
 }
 
-# Use macOS Ruby's YAML parser rather than splitting YAML on whitespace.
+# Parse YAML consistently on macOS and the Linux runner.
 yaml_json() {
   ruby -ryaml -rjson -e '
     begin
