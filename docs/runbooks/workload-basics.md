@@ -23,7 +23,8 @@ The functions below always select the private client file and context.
 
 ```sh
 export KUBECONFIG="$HOME/.kube/project2027.yaml"
-lesson=tests/kubernetes/workload-basics
+lesson=applications/nginx
+governance=environments/local/namespaces/platform-lab
 client=tests/kubernetes/network-client.yaml
 selector='app.kubernetes.io/name=nginx,app.kubernetes.io/instance=workload-basics'
 lab_api() { kubectl --kubeconfig="$HOME/.kube/project2027.yaml" --context=k3d-project2027 "$@"; }
@@ -40,7 +41,7 @@ shared namespace. For targeting errors use [client checks](k3d.md#missing-kubern
 ## What the manifests teach
 
 Follow the [controller sequence](../architecture/kubernetes-cluster.md#control-plane-and-workers)
-while reading the [Kustomize inputs](../../tests/kubernetes/workload-basics/).
+while reading the [Kustomize inputs](../../applications/nginx/).
 
 - **Namespace and labels.** The v1 Namespace scopes names and cleanup.
   Kustomize sets the namespace and applies the name and instance labels
@@ -56,7 +57,7 @@ while reading the [Kustomize inputs](../../tests/kubernetes/workload-basics/).
   `nginx.platform-lab.svc.cluster.local` and TCP port 80. Its `targetPort`
   resolves the container's named `http` port to 80. The EndpointSlice
   controller tracks matching pod addresses and readiness.
-- **Ingress.** The [networking.k8s.io/v1 rule](../../tests/kubernetes/workload-basics/ingress.yaml)
+- **Ingress.** The [networking.k8s.io/v1 rule](../../applications/nginx/ingress.yaml)
   uses the existing `traefik` class. Its entry point annotation limits the
   route to `web` (HTTP). The Host must match `nginx.lab.test`. The Prefix
   path `/` covers all paths on that host and selects Service `nginx`
@@ -93,20 +94,25 @@ directly to the pod's `/` on `http`. Codes 200–399 succeed.
 ## Validate without deploying
 
 ```sh
-yamllint "$lesson" "$client"
+yamllint "$lesson" "$governance" "$client"
+lab_api create --dry-run=client --validate=strict -f "$governance" -o name
 lab_api kustomize "$lesson"
 workload apply --dry-run=client --validate=strict -k "$lesson" -o name
 workload create --dry-run=client --validate=strict -f "$client" -o name
 ```
 
-Expect a Namespace, ResourceQuota, LimitRange, Service, Deployment and
-Ingress in the render. The separate client should print `pod/network-client`.
+Expect a Namespace, ResourceQuota and LimitRange from the governance
+directory. Kustomize renders only the Service, Deployment and Ingress.
+The separate client should print `pod/network-client`.
 Check the rendered defaults, surge capacity, selectors, named ports
 and probes. Expect `true`. If it fails, compare those fields in the render
 before proceeding.
 
 ```sh
-workload create --dry-run=client -k "$lesson" -o json |
+{
+  lab_api create --dry-run=client -f "$governance" -o json
+  workload create --dry-run=client -k "$lesson" -o json
+} |
   jq -se 'map({key:.kind,value:.}) | from_entries |
     .Deployment.spec as $d | .Service.spec as $s |
     .Ingress.spec.rules[0] as $rule | $rule.http.paths[0] as $path |
@@ -129,30 +135,22 @@ workload create --dry-run=client -k "$lesson" -o json |
       all(.httpGet.port == $c.ports[0].name and .httpGet.path == "/"))'
 ```
 
-On a **fresh cluster**, a [server dry run](https://kubernetes.io/docs/reference/using-api/api-concepts/#dry-run)
-does not save the Namespace. Later requests to it would return
-`NotFound`. For admission checks only, substitute the existing `default`
-namespace in the stream. This keeps the Namespace object itself unchanged.
-Keep `--dry-run=server` on the receiving command. Never deploy this stream.
+On a **fresh cluster**, run only the first server dry run below if the
+namespace is absent. A dry run never creates it. Defer namespaced checks
+until [namespace preparation](argocd.md#prepare-namespace-governance).
+Expect the Namespace, two governance resources and three application
+resources to pass separately. The temporary client must have a free name
+and room under quota. Stop if it already exists.
 
 ```sh
-lab_api kustomize "$lesson" |
-  sed 's/^  namespace: platform-lab$/  namespace: default/' |
-  lab_api --namespace=default create --dry-run=server --validate=strict -f -
-sed 's/^  namespace: platform-lab$/  namespace: default/' "$client" |
-  lab_api --namespace=default create --dry-run=server --validate=strict -f -
-lab_api get namespace platform-lab --ignore-not-found -o name
+lab_api apply --dry-run=server --validate=strict -f "$governance/namespace.yaml"
+workload apply --dry-run=server --validate=strict -f "$governance/limitrange.yaml" -f "$governance/resourcequota.yaml"
+workload apply --dry-run=server --validate=strict -k "$lesson"
+workload create --dry-run=server --validate=strict -f "$client"
 ```
 
-Expect six results plus the client and no new namespace. If names collide,
-leave the existing resources alone. The final namespace has its own
-admission policies, so repeat validation there once it exists.
-
-**Validation scope.** On 29 December 2026 the render and strict client
-checks passed. With `platform-lab` absent, the Namespace passed server
-dry run and the five namespaced objects plus client passed in `default`
-on project2027. Dry runs leave policies inactive. Actual scheduling,
-HTTP routing, diagnostic traffic, failure tests and cleanup remain manual.
+Dry runs test admission. Scheduling, HTTP routing, diagnostic traffic,
+failure tests and cleanup are separate exercises.
 
 ## H. Measure the platform before and after
 
@@ -178,18 +176,14 @@ the workload-free comparison point.
 
 ## Deploy manually
 
-For first use only, create the Namespace separately. `create` refuses
-an existing name. Stop on failure. For your own retained lab skip only
-this first command.
-
-```sh
-lab_api create --save-config -f "$lesson/namespace.yaml"
-```
+Only for an independent exercise without an Argo CD owner, follow
+[namespace preparation](argocd.md#prepare-namespace-governance) first.
+Return here before registering any Application.
 
 Inspect existing policies and workloads. Stop for unexpected owners or
 additional policies. Multiple LimitRanges can supply conflicting defaults.
 Confirm the default Traefik class and no other route for this host.
-Run the exact dry run before applying all six objects.
+Dry-run the three Nginx objects before applying them.
 
 ```sh
 lab_api get ingressclass traefik
@@ -686,10 +680,10 @@ workload get pods -o wide
 workload top pods --containers
 ```
 
-[LimitRange](../../tests/kubernetes/workload-basics/limitrange.yaml)
+[LimitRange](../../environments/local/namespaces/platform-lab/limitrange.yaml)
 supplies missing per-container requests and limits when pods enter the API.
 Nginx already declares the same values. Existing pods retain their settings.
-[ResourceQuota](../../tests/kubernetes/workload-basics/resourcequota.yaml)
+[ResourceQuota](../../environments/local/namespaces/platform-lab/resourcequota.yaml)
 counts admitted non-terminal pods across the **entire namespace**, including
 Pending pods. The labels on the policy objects do not restrict their scope.
 
@@ -1004,7 +998,7 @@ workload get deployment/nginx service/nginx ingress/nginx --ignore-not-found --s
 workload get replicasets,pods --show-labels
 ```
 
-Only after confirming all remaining resources carry the exercise labels,
+Only after confirming the three named Nginx resources belong to the exercise,
 remove the route, Service and Deployment. Kubernetes garbage-collects the owned
 ReplicaSets and pods. This leaves the namespace intact.
 
@@ -1017,7 +1011,8 @@ Expect no matching resources. If the storage lab still uses these policies,
 keep them. To undo governance separately, verify the
 policy labels and ownership first. Removing the policies affects all new
 pods here. It leaves admitted pods unchanged. Only remove policies created
-for this exercise. A later `restore_workload` reapplies them with Nginx.
+for this exercise. `restore_workload` restores only Nginx. To restore
+the policies use [namespace preparation](argocd.md#prepare-namespace-governance).
 
 ```sh
 workload get resourcequota,limitrange --show-labels

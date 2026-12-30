@@ -2,7 +2,7 @@
 
 Work in one macOS zsh terminal from the checkout root. Run
 [Select the target](workload-basics.md#select-the-target) first. It defines
-`lab_api`, `workload`, `client` and `lesson`. Require `colima-project2027`,
+`lab_api`, `workload`, `client`, `governance` and `lesson`. Require `colima-project2027`,
 `~/.kube/project2027.yaml`, `k3d-project2027` and three Ready nodes.
 Stop on unexpected results. Read [cleanup](#remove-the-scratch-lab) first.
 
@@ -116,7 +116,7 @@ If `platform-lab` is absent, manually create only its existing Namespace
 definition. Skip creation for your own verified lab. No Pod quota is used.
 
 ```sh
-lab_api create --save-config -f "$lesson/namespace.yaml"
+lab_api create --save-config -f "$governance/namespace.yaml"
 ```
 
 ```sh
@@ -229,10 +229,18 @@ scratch get pod,networkpolicy,resourcequota,limitrange
 Require a successful identity check, three Restricted labels pinned to the
 server minor v1.37, the default account (retry while initializing) and no
 other listed objects. Stop on any collision. Reuse the existing budget
-definitions in this namespace only.
+definitions in this namespace only. The source files explicitly target
+`platform-lab`, so change the namespace only in the streamed copies and
+drop inherited Nginx labels. The explicit scratch namespace and `create`
+guard against applying these over the live policies.
 
 ```sh
-own_scratch && scratch create -f "$lesson/limitrange.yaml" -f "$lesson/resourcequota.yaml"
+scratch_budget() {
+  lab_api create --dry-run=client -f "$governance/limitrange.yaml" -f "$governance/resourcequota.yaml" -o json |
+    jq -s '{apiVersion:"v1",kind:"List",items:map(.metadata.namespace="security-lab" | del(.metadata.labels))}'
+}
+own_scratch && scratch_budget | scratch create --dry-run=server --validate=strict -f -
+own_scratch && scratch_budget | scratch create -f -
 scratch describe resourcequota lab-budget
 scratch describe limitrange container-defaults
 ```

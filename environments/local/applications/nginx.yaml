@@ -11,18 +11,8 @@ spec:
     repoURL: https://github.com/taiwoakinbolaji/project2027.git
     # Track the protected branch so feature branches can be reviewed before sync.
     targetRevision: main
-    # This directory under tests/ supplies the running lab's desired state.
-    path: tests/kubernetes/workload-basics
-    kustomize:
-      # $patch removes the Namespace from the generated YAML before comparison.
-      # The live namespace and unrelated PVCs stay under operator control.
-      patches:
-        - patch: |-
-            apiVersion: v1
-            kind: Namespace
-            metadata:
-              name: platform-lab
-            $patch: delete
+    # Only the Deployment, Service and Ingress belong to this Application.
+    path: applications/nginx
   destination:
     # The Application lives in argocd. Its workload runs in platform-lab on
     # the same cluster, reached through Kubernetes' internal API address.

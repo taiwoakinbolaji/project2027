@@ -45,9 +45,9 @@ terminals. Stop at any unexpected result.
 | `make ci` | Run the four targeted validation checks below. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
 | `make validate-yaml` | Lint repository YAML with the [shared rules](../../.yamllint.yaml). | No errors. Unrendered templates are excluded. |
 | `make validate-kubernetes` | Render Kustomize directories and check those resources and standalone manifests. | Strict Kubeconform summaries show zero errors, invalid or skipped resources. |
-| `make validate-helm` | Verify Helm, check dependency pins and locks, lint and render charts, then check their schemas. | All charts pass. Folders containing only `.gitkeep` are skipped. |
+| `make validate-helm` | Verify Helm, check dependency pins and locks, lint and render charts, then check their schemas. | All charts pass. Kustomize packages and folders containing only `.gitkeep` are skipped. |
 | `make validate-argocd` | Verify the archive, lint the chart, check rendered dashboard routing and extract the two Argo CD CRD schemas. | The TLS route, GitOps policies, custom resources and namespace access pass without cluster access. |
-| `make render-helm` | Preview [application packages](../../README.md#helm-packaging) locally. Add `APP=name` to select one application directory. | YAML on stdout when present. Unknown names fail. Keep output private. |
+| `make render-helm` | Preview [Helm packages](../../README.md#helm-packaging) locally. Add `APP=name` to select one chart. For Nginx run `kubectl kustomize applications/nginx`. | YAML on stdout when present. Unknown names fail. Keep output private. |
 
 ### GitOps
 
@@ -145,7 +145,9 @@ entry point. Open [`main()`](../../scripts/infra.sh) and follow
 
 The [manifest validator](../../scripts/validate-manifests.sh) shares one
 Kubernetes version and strict schema policy across Kustomize, plain YAML
-and rendered charts. Both Helm targets use the same rendering function.
+and rendered charts. Applications use either `kustomization.yaml` or
+`Chart.yaml`. Kubernetes validation covers the local namespace manifests and
+checks Nginx renders only its three application objects. Both Helm targets use the same rendering function.
 The [Helm CLI script](../../scripts/helm-cli.sh) checks the version for
 preflight and chart operations. Only `make install-helm` selects installation.
 

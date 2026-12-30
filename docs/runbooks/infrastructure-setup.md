@@ -174,11 +174,13 @@ The development, staging and production directories are reserved for future use.
 On a rebuilt cluster restore the dashboard TLS Secret from the protected
 local files. A normal stop and resume preserves it.
 `make up` provisions the cluster only. After onboarding, use Argo CD as
-the sole owner of Nginx and its quota and defaults. The manual
+the sole writer of the [Nginx workload](../../applications/nginx/).
+Operators [prepare the namespace and policies](argocd.md#prepare-namespace-governance)
+independently. For the previous layout follow the
+[handover](argocd.md#move-an-existing-nginx-application) before merging. The manual
 [workload exercises](workload-basics.md) require a separate ownership review.
 Capture fresh resource measurements before deploying the exercise.
-Its Kustomization includes namespace-wide defaults and a quota. Use
-only the dedicated `platform-lab`. Check [scheduling capacity](workload-basics.md#check-capacity-before-a-taint)
+Use only the dedicated `platform-lab`. Check [scheduling capacity](workload-basics.md#check-capacity-before-a-taint)
 again before the optional node exercise.
 For the [networking lesson](workload-basics.md#networking-and-ingress),
 confirm the existing loopback bindings and check quota before starting

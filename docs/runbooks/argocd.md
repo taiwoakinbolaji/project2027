@@ -4,10 +4,12 @@ Read the [ownership decision](../decisions/0004-local-gitops.md) before
 onboarding. Use one macOS zsh terminal at the repository root. Stop on
 unexpected output. Nginx tracks protected `main` with
 [automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
-A merge can update the Deployment, Service, Ingress, ResourceQuota and
-LimitRange. Review all five before merging. The controller does not prune
+A merge can update the Nginx Deployment, Service and Ingress. Review all
+three before merging. The controller does not prune
 removed objects or continuously repair live drift at the same revision.
-The Application, project, RBAC and Helm release are operator-managed.
+The operator manages the namespace, quota, defaults, Application, project,
+RBAC and Helm release. **Moving a registered five-resource Application?**
+[Start the handover before merging](#move-an-existing-nginx-application).
 
 ## Check the target and install
 
@@ -55,7 +57,7 @@ certificate below and follow the [upgrade procedure](#upgrade-and-troubleshoot)
 once. The URL change can roll the server, repo server and controller.
 
 To trace an Nginx sync, start with the [Application](../../environments/local/applications/nginx.yaml).
-Find its branch, path and patch, then follow `repoServer` (render) and
+Find its branch and path, then follow `repoServer` (render) and
 `controller` (compare and apply) in the values file. The dashboard shows
 the result through `server`. [Redis caches results](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/).
 The [Redis credential job](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_redis-initial-password/)
@@ -247,12 +249,53 @@ certificate. After verifying browser access, retire the old trust entry
 with `security remove-trusted-cert "$old/argocd.localhost.crt"` if you
 previously trusted it. Keep both pairs out of Git.
 
+## Prepare namespace governance
+
+In a fresh shell define only the `lab` function from
+[shell setup](#check-the-target-and-install) and run `make status`
+to verify the dedicated target. This step also works without
+Argo CD. Existing five-resource installations must use the
+[handover](#move-an-existing-nginx-application) instead.
+
+```sh
+governance=environments/local/namespaces/platform-lab
+lab get namespace platform-lab --ignore-not-found --show-labels
+```
+
+Only if absent and provisioning is authorised, run
+`lab create --save-config -f "$governance/namespace.yaml"`. Expect
+`namespace/platform-lab created`. Skip creation on a known retained lab.
+Inspect workloads, claims and existing policies before changing shared
+defaults. Stop for unexpected owners, duplicate defaults or insufficient
+quota. Never adopt another team's namespace.
+
+```sh
+lab -n platform-lab get deploy,sts,pods,pvc,limitrange,resourcequota
+lab apply --dry-run=server --validate=strict -f "$governance"
+lab diff -f "$governance"
+```
+
+Expect three valid objects. Diff exits 0 for identical, 1 for reviewable
+differences and higher for errors. Apply only reviewed changes. These
+policies affect admission for **all** users of this namespace.
+
+```sh
+lab apply --validate=strict -f "$governance"
+lab -n platform-lab describe resourcequota lab-budget
+lab -n platform-lab describe limitrange container-defaults
+```
+
+Expect the [declared budget and defaults](workload-basics.md#inspect-the-budget).
+For later updates repeat the review and apply explicitly. To undo an edit,
+restore the previous reviewed values and repeat these checks. Preserve
+the namespace, claims and existing objects. Standalone exercises stop here.
+
 ## Register the project and application
 
-Start with the operator-owned namespace. Create it **only if absent** with
-`lab create namespace platform-lab`. On an existing lab, inspect owners,
-claims, routes and quotas first. The quota and defaults affect every new
-pod here. Stop if the namespace is shared or the changes could disrupt users.
+For a new installation [prepare the namespace](#prepare-namespace-governance)
+and confirm `applications/nginx` exists on protected main. An existing
+Application still watching the previous layout needs the
+[handover](#move-an-existing-nginx-application) instead.
 
 ```sh
 lab -n platform-lab get deploy,sts,svc,ingress,resourcequota,limitrange,pvc,role,rolebinding
@@ -282,10 +325,169 @@ argo get application nginx -o json | jq '.status | {sync,health,conditions,resou
 ```
 
 A new application can briefly be Unknown, then OutOfSync/Missing. Check
-for comparison errors. The five expected targets are Deployment, Service
-and Ingress named `nginx`, ResourceQuota `lab-budget` and LimitRange
-`container-defaults`. No Namespace, Secret, persistent storage or Helm
+for comparison errors. The three expected targets are Deployment, Service
+and Ingress named `nginx`. No Namespace, quota, LimitRange, Secret, storage or Helm
 release belongs in this diff.
+
+## Move an existing Nginx Application
+
+Use this once for a lab where Argo CD still owns five objects. Fresh
+installations skip it. Keep one macOS zsh terminal open across the merge.
+At the repository root, define the [dedicated helpers](#check-the-target-and-install)
+and run `make status`. Confirm the dedicated engine, API and three Ready nodes. Run each step separately. Stop on a failed check,
+unfamiliar owner, active operation, replacement or workload diff. Keep the
+cluster running. No Helm upgrade, workload apply, deletion or forced sync
+is needed.
+
+### Before merging the path change
+
+Freeze other merges and syncs. Verify CI, the old Git revision and a
+healthy five-object Application. Record the revision and UIDs for rollback.
+The Git revision preserves the old definitions. Stop if there is live drift.
+
+```sh
+set -o pipefail
+git fetch origin main
+old=$(git rev-parse origin/main)
+echo "$old"
+argo get application nginx -o json | jq -e --arg old "$old" '
+  .status.sync.revision==$old and .status.sync.status=="Synced" and
+  .status.health.status=="Healthy" and .operation==null and
+  (.status.resources|length)==5 and .spec.syncPolicy.automated.prune==false'
+git cat-file -e "${old}:$(argo get application nginx -o jsonpath='{.spec.source.path}')/kustomization.yaml"
+inventory() {
+  lab -n platform-lab get deploy/nginx svc/nginx ingress/nginx resourcequota/lab-budget limitrange/container-defaults -o json |
+    jq -r '.items[] | [.kind,.metadata.name,.metadata.uid,.metadata.annotations["argocd.argoproj.io/tracking-id"]] | @tsv' | sort
+}
+before=$(inventory)
+echo "$before"
+lab -n platform-lab get pods,pvc
+```
+
+Expect five `nginx:` tracking IDs and two Ready pods. Save `old` and
+the inventory output outside the repository for use if the terminal closes. Check the previous
+source exists at that commit. If main has **already moved**, recover the
+last verified five-object SHA from Git history, confirm its source exists
+and compare it to the live objects before using that SHA as `old`.
+
+With approval, pause and pin together. A pause alone still allows comparison
+against a path that will disappear at merge. Keep the old patch until the
+new path exists. This changes the Application only.
+
+```sh
+pin=$(jq -nc --arg rev "$old" '{spec:{source:{targetRevision:$rev},syncPolicy:{automated:{enabled:false}}}}')
+argo patch application nginx --type=merge -p "$pin"
+argo get application nginx -o json | jq -e --arg old "$old" '
+  .spec.source.targetRevision==$old and .spec.syncPolicy.automated.enabled==false and .operation==null'
+```
+
+Require true. Keep this terminal open. In GitHub, merge the reviewed PR
+only after **YAML lint** and **Kubernetes schemas** pass.
+Leave the Application pinned if the merge is delayed.
+
+### After merge, while paused
+
+Use the merged checkout. Compare the reviewed revision and rendered Nginx
+objects. Review the policy and permission changes before applying anything.
+
+```sh
+git switch main
+git pull --ff-only origin main
+rev=$(git rev-parse HEAD)
+git status --short --branch
+governance=environments/local/namespaces/platform-lab
+policies=(-f "$governance/limitrange.yaml" -f "$governance/resourcequota.yaml")
+app=environments/local/applications/nginx.yaml
+kubectl kustomize applications/nginx
+lab diff "${policies[@]}"
+lab diff -f environments/local/access.yaml -f environments/local/projects/
+```
+
+Expect the same resource names, specifications and labels. Only the two
+policies lose Argo tracking. The writer Role and project lose the two policy
+kinds. Missing last-applied annotations can result in metadata additions.
+Diff exit 1 means changes to review. Higher values are errors.
+
+Replace the entire source to remove the old inline namespace patch. A plain
+apply can retain that field on an Application created without a last-applied
+annotation. The guard requires a paused Application.
+
+```sh
+source_patch() {
+  lab create --dry-run=client -f - -o json | jq -c '
+    [{op:"test",path:"/spec/syncPolicy/automated/enabled",value:false},
+     {op:"replace",path:"/spec/source",value:.spec.source}]'
+}
+switch_source=$(source_patch <"$app")
+argo patch application nginx --type=json -p "$switch_source" --dry-run=server -o json | jq '.spec.source'
+lab apply --dry-run=server --validate=strict "${policies[@]}" -o json |
+  jq -e '(.items|length)==2 and all(.items[]; .metadata.annotations["argocd.argoproj.io/tracking-id"]==null)'
+```
+
+Require `applications/nginx` on `main` without a patch, and true for
+the tracking check. If a tracking ID would remain, stop and inspect the
+previous field ownership. Then apply only the reviewed changes.
+
+```sh
+argo patch application nginx --type=json -p "$switch_source"
+argo wait application/nginx --for=jsonpath='{.status.sync.revision}'="$rev" --timeout=300s
+argo get application nginx -o json | jq '{resources:.status.resources,conditions:.status.conditions}'
+```
+
+Review App Diff. The policies may appear as extras until tracking clears.
+Never select Prune. Leave the three Nginx objects untouched.
+
+```sh
+lab apply --validate=strict "${policies[@]}"
+lab apply --validate=strict -f environments/local/access.yaml -f environments/local/projects/
+inventory
+test "$(inventory | cut -f1-3)" = "$(echo "$before" | cut -f1-3)" && echo "Original UIDs preserved"
+lab -n platform-lab describe resourcequota lab-budget
+lab -n platform-lab describe limitrange container-defaults
+argo get application nginx -o json | jq '{sync:.status.sync,health:.status.health,resources:.status.resources}'
+```
+
+Require `Original UIDs preserved` and unchanged budgets. Refresh the dashboard.
+Expect three tracked objects (Deployment, Service, Ingress), Synced and Healthy.
+Verify the controller can still patch Nginx but cannot change the two policies.
+These checks require impersonation rights. Expect `yes`, `no`, `no` in order.
+An expected denial returns exit code 1. Stop on an error or unexpected grant.
+
+```sh
+writer=system:serviceaccount:argocd:argocd-application-controller
+lab -n platform-lab auth can-i patch deployments --as="$writer"
+lab -n platform-lab auth can-i patch resourcequotas --as="$writer"
+lab -n platform-lab auth can-i patch limitranges --as="$writer"
+```
+
+Verify two Ready replicas and HTTP 200 using [verification](#verify-auto-sync).
+Only then [activate auto-sync](#activate-auto-sync) and verify again.
+
+### Handover rollback
+
+If the merge was cancelled, confirm main still contains the original path.
+Run `git show "${old}:environments/local/applications/nginx.yaml" | argo apply -f -`
+only after verifying the live diff and original SHA. If the handover fails
+after merge, keep automation paused. With approval, restore the old access
+and project from the recorded commit, then restore its source pinned to
+that commit. Run only the steps needed for changes already applied.
+
+```sh
+git show "${old}:environments/local/access.yaml" | lab apply -f -
+git show "${old}:environments/local/projects/lab.yaml" | lab apply -f -
+rollback=$(git show "${old}:environments/local/applications/nginx.yaml" | source_patch |
+  jq -c --arg rev "$old" '.[1].value.targetRevision=$rev')
+argo patch application nginx --type=json -p "$rollback"
+argo wait application/nginx --for=jsonpath='{.status.sync.revision}'="$old" --timeout=300s
+inventory
+```
+
+If the two policies were released, check they still have the original UIDs
+and no competing owner. Review the five-object diff and use a manual sync
+with pruning, force and replace off only if the changes restore tracking
+alone. Confirm the original inventory, health and HTTP response. Return to
+`main` only after a reviewed revert restores the old path or a corrected
+migration passes the checks above.
 
 ## Activate auto-sync
 
@@ -295,12 +497,12 @@ revision. Inspect the actual Git content and the dashboard's App Diff.
 ```sh
 git fetch origin main
 git rev-parse origin/main
-git diff origin/main -- tests/kubernetes/workload-basics
+git diff origin/main -- applications/nginx environments/local
 argo get application nginx -o jsonpath='{.status.sync.revision}{"\n"}'
 ```
 
 Require matching SHAs and unchanged local workload inputs. In the dashboard
-refresh `nginx` and review App Diff. Expect five additions on a fresh install
+refresh `nginx` and review App Diff. Expect three additions on a fresh install
 or no changes for a healthy existing installation. Resolve any unexpected
 drift before continuing. Enabling auto-sync can apply pending changes
 immediately. Stop if any resource would be replaced or disrupted.
@@ -316,7 +518,7 @@ argo get application nginx -o json | jq '.spec.syncPolicy'
 ```
 
 Expect `enabled: true`, with `selfHeal`, `prune` and `allowEmpty` false.
-Keep shared-resource protection and the namespace exclusion in place.
+Keep shared-resource protection enabled and namespace policy outside the application.
 
 ## Verify auto-sync
 
@@ -424,7 +626,9 @@ matching Git pins and verify components, sync and HTTP again. Helm rollback
 cannot guarantee CRD downgrade or data recovery. Never delete the namespace,
 CRDs, Applications or storage as a repair shortcut.
 
-The initial installation, repeated install, server dry-run of an upgrade,
+The source change, rollback patch, tracking removal and reduced permissions
+were validated with server dry runs. These checks do not complete the live
+handover. The initial installation, repeated install, server dry-run of an upgrade,
 initial manual sync and HTTP checks were tested on the lab. Revision 2
 verified the TCP route with the exact local certificate, anonymous API
 denial and fallback forwarding. User Keychain trust needs local approval.

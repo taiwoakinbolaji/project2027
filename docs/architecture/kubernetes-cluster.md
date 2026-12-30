@@ -141,9 +141,11 @@ client pod ───► nginx ClusterIP:80 ──► kube-proxy ──► Nginx 
 3. **Traefik.** One 3.8.1 replica had ready endpoint `10.42.2.6` on
    8000 and 8443. The default class `traefik` maps to
    `traefik.io/ingress-controller`. Its Kubernetes Ingress provider
-   accepts empty Services. The [lesson rule](../../tests/kubernetes/workload-basics/ingress.yaml)
-   selects only the HTTP `web` entry point. Traefik resolves the named
-   Service and normally [targets pod IPs directly](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/ingress/).
+   accepts empty Services. The [Nginx route](../../applications/nginx/ingress.yaml)
+   selects only the HTTP `web` entry point. K3s owns the shared controller.
+   The route stays with the application because its host and backend
+   Service belong to Nginx. Reserve `platform/ingress/` for shared settings.
+   Traefik resolves the named Service and normally [targets pod IPs directly](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/ingress/).
    The diagram's Service lookup describes configuration, while an internal
    client connecting to the ClusterIP actually uses Service forwarding.
 4. **DNS.** CoreDNS 1.15.0 serves `cluster.local` and reverse zones through

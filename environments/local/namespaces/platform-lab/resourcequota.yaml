@@ -2,6 +2,12 @@ apiVersion: v1
 kind: ResourceQuota
 metadata:
   name: lab-budget
+  namespace: platform-lab
+  # Preserve the original lab labels for existing selectors and inventory.
+  # The operator manages this policy independently of the Nginx Application.
+  labels:
+    app.kubernetes.io/name: nginx
+    app.kubernetes.io/instance: workload-basics
 spec:
   # Admission counts declared resources across platform-lab, including temporary
   # diagnostics and rollout pods. This budget does not reserve VM capacity.
