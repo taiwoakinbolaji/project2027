@@ -48,6 +48,8 @@ See the decisions on [VM isolation](docs/decisions/0001-local-platform.md),
 
 [Continuous integration](#continuous-integration) validates the existing
 Kubernetes exercises without a running cluster.
+[Helm tooling](#helm-packaging) is ready for future applications. The
+repository currently owns no Helm releases.
 Nginx includes an HTTP route for `nginx.lab.test` on local port 8080.
 The temporary network client and stateful lab each run separately.
 The [security exercises](tests/kubernetes/security-basics/) use staged
@@ -81,7 +83,7 @@ read-only jobs use no cluster credentials and deploy nothing.
 | GitHub check | Local command | Scope |
 | --- | --- | --- |
 | YAML lint | `make validate-yaml` | Repository YAML using [our lint rules](.yamllint.yaml), including the workflow itself |
-| Kubernetes schemas | `make validate-kubernetes` | Strict Kubeconform validation of [Kubernetes resources](tests/kubernetes/) only |
+| Kubernetes schemas | `make validate-kubernetes` then `make validate-helm` | Strict Kubeconform checks for [plain and Kustomize resources](tests/kubernetes/), then lint, render and check application charts |
 
 From the checkout root on macOS, install missing tools and check versions
 against the [tested baseline](docs/runbooks/infrastructure-setup.md#1-install-tools-and-clone).
@@ -95,8 +97,8 @@ kubectl version --client
 make ci
 ```
 
-Expect no lint errors and 16 valid resources across three summaries, with
-zero errors, invalid or skipped resources. The [schema check](scripts/validate-kubernetes.sh)
+Expect no lint errors, 16 valid resources across three summaries and an
+explicit no-charts message. The [schema check](scripts/validate-kubernetes.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
 It renders the two Kustomize directories first, then checks standalone
 YAML including multi-document RBAC. Keep standalone resources directly
@@ -108,6 +110,133 @@ Before upgrading K3s, verify the new patch's strict schemas are available
 and update that commit if needed. Missing schemas fail the check. Schema
 validation cannot verify admission policy or runtime behaviour. See
 [review and recovery](docs/git-workflow.md#required-ci-checks).
+
+## Helm packaging
+
+The [applications directory](applications/) is empty by design. Nginx and
+`storage-demo` teach Kustomize, scheduling and persistence. The temporary
+network client and security exercises have separate lifetimes. Keep their
+manifests under `tests/kubernetes/`. K3s owns Traefik and both CRD releases
+through its [Helm controller](docs/architecture/kubernetes-cluster.md#packaged-services-and-storage).
+Do not operate those releases with the commands below.
+
+### Install and validate
+
+From the repository root in zsh, use the [project client](scripts/helm.sh).
+First use downloads the official [Helm 4.3.3 release](https://github.com/helm/helm/releases/tag/v4.3.3)
+for macOS ARM64 or Linux AMD64, checks its SHA-256 before extraction and
+caches it under `${XDG_CACHE_HOME:-$HOME/.cache}/project2027/helm/`.
+It leaves system Helm and PATH unchanged. This [Helm minor supports Kubernetes 1.37](https://helm.sh/docs/topics/version_skew/).
+
+```sh
+lab_helm() { /bin/bash scripts/helm.sh "$@"; }
+lab_helm version --short
+make validate-helm
+make render-helm
+```
+
+Expect `v4.3.3` with build metadata. With no charts both targets report
+the skip and render no YAML. With charts, validation requires strict lint,
+renders locally with CRDs and checks the stream against the same pinned
+schemas as standard manifests. Rendering prints YAML to stdout. Keep
+rendered output private and out of Git. On checksum failure stop and verify
+the published archive before retrying. For client upgrades review Kubernetes
+compatibility and update the version and both hashes together.
+
+### Package layout and overrides
+
+Use one `applications/<release>/` directory per independently managed
+application. The directory name supplies the release name and dedicated
+local namespace. Use a reviewed upstream chart where suitable. Pin it
+as an exact dependency in `Chart.yaml` when packaging with a parent chart.
+Only add custom templates for requirements the upstream chart cannot meet.
+
+- `Chart.yaml` records package metadata and exact dependency versions.
+  After an intentional dependency change, run `lab_helm dependency update "$chart"`
+  in the selected chart below and review and commit `Chart.lock`. Routine
+  validation uses `helm dependency build` with that lock. Downloaded
+  dependency archives stay out of Git. Charts without dependencies need no lock.
+- `values.yaml` supplies defaults when needed. Commit local overrides in
+  `values-local.yaml` beside it. The local file wins on matching keys.
+  Use the same files for lint, rendering and release operations. Never
+  commit credentials or use an ad hoc override to change resource ownership.
+
+### Manual release operations
+
+**Future applications only.** No application is eligible today. Work in
+the same terminal after the [setup checks](docs/runbooks/infrastructure-setup.md#4-verify-and-recover).
+Select an approved chart with an existing dedicated namespace. Stop on a
+missing chart, failed check or unexpected owner.
+
+```sh
+read -r 'app?Application directory name > '
+chart="applications/$app"
+test -f "$chart/Chart.yaml" && make validate-helm && make render-helm APP="$app"
+overrides=()
+if [[ -f "$chart/values-local.yaml" ]]; then overrides=(-f "$chart/values-local.yaml"); fi
+target=(--kubeconfig "$HOME/.kube/project2027.yaml" --kube-context k3d-project2027 --namespace "$app")
+app_kubectl() { kubectl --kubeconfig "$HOME/.kube/project2027.yaml" --context k3d-project2027 -n "$app" "$@"; }
+app_kubectl get namespace "$app"
+lab_helm list "${target[@]}"
+app_kubectl get deployment,statefulset,service,ingress,pvc
+```
+
+Review all rendered names, namespaces, selectors, images, resource budgets,
+probes, ports and storage against live state, including cluster-scoped objects.
+Check release annotations and ownership before proceeding. Stop on collisions.
+Never use `--take-ownership` or force replacement. Changing immutable selectors,
+Service identity or claim templates can break routing or strand data.
+Migration needs an approved handover, verified backups and a recovery plan.
+Keep a single owner throughout.
+
+For a new release use `install`. For an existing release already owned by
+this chart, select `upgrade` and reset to the reviewed defaults plus local
+overrides. Repeat selection after changing any input.
+
+Preview against the dedicated server without persisting a release. The
+kubectl dry run checks admission for the local render. Expect no ownership
+or validation errors. Review hooks and upgrade-specific templates separately.
+
+```sh
+set -o pipefail
+read -r 'action?Choose install or upgrade > '
+case "$action" in
+  install) operation=(install) ;;
+  upgrade) operation=(upgrade --reset-values) ;;
+  *) echo "Stop and select a valid operation"; unset operation ;;
+esac
+lab_helm "${operation[@]}" "$app" "$chart" "${target[@]}" "${overrides[@]}" --dry-run=server --hide-secret --hide-notes
+make render-helm APP="$app" | app_kubectl apply --dry-run=server --validate=strict -f - -o name
+```
+
+Only after explicit deployment approval, execute the reviewed operation.
+Expect `deployed` and a new revision. Inspect status and history without
+dumping values or manifests.
+
+```sh
+lab_helm "${operation[@]}" "$app" "$chart" "${target[@]}" "${overrides[@]}" --wait --timeout 5m --hide-notes
+lab_helm status "$app" "${target[@]}" -o json | jq '{name,namespace,version,status:.info.status}'
+lab_helm history "$app" "${target[@]}"
+```
+
+On a failed upgrade, inspect events with `app_kubectl get events --sort-by=.lastTimestamp`.
+Choose a known-good revision from history and verify storage and schema
+compatibility. Rollback creates another revision and cannot restore volume
+contents or reverse data migrations. A failed first install has no previous
+revision. Investigate before any removal.
+
+```sh
+read -r 'revision?Known-good revision > '
+lab_helm rollback "$app" "$revision" "${target[@]}" --dry-run=server
+```
+
+After rollback approval, expect a new deployed revision and healthy Pods.
+
+```sh
+lab_helm rollback "$app" "$revision" "${target[@]}" --wait --timeout 5m
+lab_helm history "$app" "${target[@]}"
+app_kubectl get pods,pvc
+```
 
 ## Local validation
 
@@ -165,7 +294,7 @@ Empty directories are reserved for planned work. Git retains them via `.gitkeep`
 | `clusters/local/` | Select local components, versions and environment-specific settings for Argo CD. |
 | `platform/` | Maintain reusable cluster services such as ingress and certificate management. |
 | `observability/` | Define metrics, logging, dashboards and alerts. |
-| `applications/` | Describe how example workloads run on the platform. |
+| `applications/` | Own [application charts and versioned values](#helm-packaging) when a workload requires a release. |
 | `scripts/` | Automate repeatable setup, inspection and maintenance tasks. |
 | `tests/` | Simulate infrastructure operations offline and keep manual Kubernetes exercises separate from platform services. |
 | `docs/architecture/` | Explain system boundaries, dependencies and data flows. |

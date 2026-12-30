@@ -476,7 +476,8 @@ another engine's cluster.
 
 Verify the [owner](#verify-the-engine) and [health](#verify-readiness-and-ingress).
 List namespaces, controllers, storage, mounted paths and custom resources.
-When Helm is installed, the last command lists releases without values.
+The last command uses the [project Helm client](../../README.md#install-and-validate)
+to list releases in all states without values.
 
 ```sh
 lab_kubectl get ns
@@ -485,7 +486,7 @@ lab_kubectl get pv,storageclass,volumeattachment
 lab_kubectl get pods -A -o custom-columns='POD:.metadata.name,HOSTPATH:.spec.volumes[*].hostPath.path,CLAIM:.spec.volumes[*].persistentVolumeClaim.claimName'
 kinds=$(lab_kubectl get crd -o name | cut -d/ -f2 | paste -sd, -)
 [[ -n "$kinds" ]] && lab_kubectl get "$kinds" -A -o custom-columns='TYPE:.kind,NS:.metadata.namespace,NAME:.metadata.name'
-helm list -A --all --kubeconfig="$KUBECONFIG" --kube-context=k3d-project2027
+/bin/bash scripts/helm.sh list -A --kubeconfig="$KUBECONFIG" --kube-context=k3d-project2027
 ```
 
 Expect packaged CoreDNS, local-path, Metrics Server, ServiceLB, Traefik

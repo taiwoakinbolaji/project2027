@@ -25,7 +25,8 @@ terminals. Stop at any unexpected result.
 | `make infra-down` | Check running containers, stop the cluster, verify no containers remain running, then `colima stop --profile project2027`. | Dedicated VM reports stopped. A failed cluster stop or another running workload blocks VM shutdown. |
 | `make up` | Ensure the VM, then run the same logic as `cluster-create`. | A healthy cluster or a diagnostic at the failed step. Repeated runs reuse running resources. |
 | `make down` | Same ordered shutdown as `infra-down`. | Releases VM resources without deleting the cluster. Repeating is safe. |
-| `make ci` | Run [YAML and Kubernetes validation](../../README.md#continuous-integration). | Both checks pass using the pinned schema source. |
+| `make ci` | Run [YAML and Kubernetes validation](../../README.md#continuous-integration), including `make validate-helm`. | Both checks pass using the pinned schema source. |
+| `make render-helm` | Preview [application packages](../../README.md#helm-packaging) locally. | YAML on stdout when present. An empty application directory reports a skip. |
 | `make validate` | Run `make ci` followed by `/bin/bash scripts/validate.sh`. | Static checks, mock tests, Git checks and hooks pass without a live cluster. Formatting hooks can edit working files. |
 | `make cluster-delete` | Only after [backup and confirmation](k3d.md#backup-and-rebuild), run `k3d cluster delete project2027` with an isolated kubeconfig. | Dedicated cluster disappears. User kubeconfigs remain. Data may be permanently lost. |
 
@@ -88,6 +89,15 @@ It then runs [simulations](../../tests/lifecycle.sh), Git whitespace checks
 and [pinned hooks](../../.pre-commit-config.yaml) over tracked and nonignored
 new files. Gitleaks in the hook examines staged changes. See [working tree
 scanning](../../README.md#local-validation) for untracked files.
+
+On 30 December 2026 the repository contained no application charts.
+An isolated copy of the bundled Traefik chart passed Helm 4.3.3 lint
+and strict validation of six rendered resources. The separate Traefik CRD
+package used a v1 chart with a v2-only type field. The Gateway API CRD
+package required a CustomResourceDefinition schema missing from the
+pinned registry. Neither belongs to the application pipeline. For future
+packages, resolve lint issues and pin any additional schemas explicitly.
+No Helm install, upgrade or rollback was exercised against the cluster.
 
 The simulations substitute [command doubles](../../tests/mock.sh) in a
 temporary home. Only the local kubectl parser reads fixture credentials.

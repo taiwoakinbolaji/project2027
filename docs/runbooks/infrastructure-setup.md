@@ -52,7 +52,9 @@ ls infrastructure/local/colima.yaml infrastructure/local/k3d-config.yaml
 ```
 
 Install the [pinned Git hooks](../../README.md#local-validation) once per
-clone. Then run `make help` and `make validate`. Expect a target list and
+clone. Follow [Helm client setup](../../README.md#install-and-validate)
+to verify the isolated client. First use needs `curl`, `shasum`, `tar` and
+internet access. Then run `make help` and `make validate`. Expect a target list and
 a passing [CI and local suite](../../README.md#continuous-integration).
 Validation downloads pinned schemas without connecting to a cluster.
 First hook setup may download dependencies.
@@ -66,7 +68,7 @@ when upgrading. The cluster YAML pins the K3s image independently.
 | Component | Tested versions |
 | --- | --- |
 | Host utilities | GNU Make 3.81, Bash 3.2.57, Ruby 2.6.10, jq 1.7.1 |
-| Runtime and clients | Colima 0.10.3, Docker CLI 29.0.1, K3d 5.9.0, kubectl 1.38.0 |
+| Runtime and clients | Colima 0.10.3, Docker CLI 29.0.1, K3d 5.9.0, kubectl 1.38.0, project Helm 4.3.3 |
 | Quality checks | ShellCheck 0.12.0, shfmt 3.15.0, yamllint 1.38.0, Kubeconform 0.8.0, pre-commit 4.7.0 |
 
 ## 2. Identify the owner

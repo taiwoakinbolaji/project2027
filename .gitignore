@@ -28,6 +28,9 @@ crash.*.log
 local.env.*
 local.config.*
 
+# Downloaded Helm dependencies. Keep Chart.lock and reviewed values in Git.
+/applications/*/charts/*.tgz
+
 # Cloud credentials and Kubernetes client configuration
 .aws/
 .docker/config.json
