@@ -18,18 +18,39 @@ validate_resources() {
     -schema-location "$schemas/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" "$@"
 }
 
+manifest_array() {
+  ruby -ryaml -rjson -e 'puts JSON.generate(YAML.load_stream(STDIN.read))'
+}
+
+# The Nginx source must never include the shared namespace or its policies.
+# Check the rendered identities as well as schemas, which permit all these kinds.
+check_nginx() {
+  manifest_array |
+    jq -e 'all(.[]; .metadata.namespace=="platform-lab" and .metadata.name=="nginx") and
+      (map(.kind) | sort)==["Deployment","Ingress","Service"]' >/dev/null ||
+    die "Expected only the nginx Deployment, Service and Ingress in platform-lab."
+}
+
 validate_kubernetes() {
-  local dir
+  local dir file rendered
   local -a standalone
   require_tools kubectl kubeconform
   # Kustomize supplies selectors and namespaces missing from the source fragments.
   log "Validating against Kubernetes $version (strict)"
-  standalone=(tests/kubernetes/*.yaml tests/kubernetes/*.yml)
-  for dir in tests/kubernetes/*/; do
+  standalone=(tests/kubernetes/*.yaml tests/kubernetes/*.yml
+    environments/local/namespaces/*/*.yaml environments/local/namespaces/*/*.yml)
+  [[ -f applications/nginx/kustomization.yaml ]] || die "Missing Nginx Kustomization."
+  for file in environments/local/namespaces/platform-lab/{namespace,resourcequota,limitrange}.yaml; do
+    [[ -s "$file" ]] || die "Missing operator-managed resource: $file"
+  done
+  for dir in tests/kubernetes/*/ applications/*/; do
     if [[ -f "${dir}kustomization.yaml" ]]; then
+      [[ ! -f "${dir}Chart.yaml" ]] || die "Choose one package format in $dir."
       log "Rendering $dir"
-      kubectl kustomize "$dir" | validate_resources
-    else
+      rendered=$(kubectl kustomize "$dir")
+      validate_resources <<<"$rendered"
+      if [[ "$dir" == applications/nginx/ ]]; then check_nginx <<<"$rendered"; fi
+    elif [[ "$dir" == tests/kubernetes/* ]]; then
       standalone+=("$dir"*.yaml "$dir"*.yml)
     fi
   done
@@ -54,7 +75,15 @@ helm_charts() {
     chart=${chart%/}
     release=${chart##*/}
     if [[ "$mode" == render-helm && -n "${APP:-}" && "$release" != "$APP" ]]; then continue; fi
-    # Only a directory containing .gitkeep alone is a planned application.
+    # Kustomize packages are checked by validate-kubernetes. An incomplete Helm
+    # package must still fail rather than silently dropping out of CI.
+    if [[ -f "$chart/kustomization.yaml" ]]; then
+      [[ ! -f "$chart/Chart.yaml" ]] || die "Choose one package format in $chart."
+      if [[ -n "${APP:-}" && "$mode" == render-helm ]]; then
+        die "Use kubectl kustomize $chart for this application."
+      fi
+      continue
+    fi
     if [[ -f "$chart/.gitkeep" && $(find "$chart" -mindepth 1 -maxdepth 1 -print) == "$chart/.gitkeep" ]]; then
       continue
     fi
@@ -99,7 +128,7 @@ validate_argocd() (
   helm template argocd "$work/chart.tgz" "${options[@]}" \
     --show-only templates/extra-manifests.yaml --show-only templates/argocd-server/service.yaml \
     --show-only templates/argocd-configs/argocd-cm.yaml --show-only templates/argocd-configs/argocd-cmd-params-cm.yaml |
-    ruby -ryaml -rjson -e 'puts JSON.generate(YAML.load_stream(STDIN.read))' |
+    manifest_array |
     jq -e --argjson cluster "$(yaml_json "$CLUSTER_YAML")" '
       any($cluster.ports[]; .port=="127.0.0.1:8443:443/tcp" and .nodeFilters==["loadbalancer"]) and
       all(.[]; .metadata.namespace=="argocd") and
@@ -151,8 +180,9 @@ validate_argocd() (
       .apiVersion=="argoproj.io/v1alpha1" and .kind=="AppProject" and .metadata.namespace=="argocd" and
       .metadata.name=="project2027" and .spec.sourceRepos==["https://github.com/taiwoakinbolaji/project2027.git"] and
       .spec.destinations==[{"server":"https://kubernetes.default.svc","namespace":"platform-lab"}] and
-      (.spec.clusterResourceWhitelist | length==0) and (.spec.namespaceResourceWhitelist | length>0 and
-        all(.[]; .group!="*" and .kind!="*"))
+      (.spec.clusterResourceWhitelist | length==0) and
+      (.spec.namespaceResourceWhitelist | map([.group,.kind]) | sort) ==
+        [["","Service"],["apps","Deployment"],["networking.k8s.io","Ingress"]]
     ' >/dev/null || die "Expected a restricted local AppProject in $project."
   done
   for app in "${apps[@]}"; do
@@ -162,7 +192,7 @@ validate_argocd() (
       .spec.project=="project2027" and .spec.source.targetRevision=="main" and .spec.sources==null and
       .operation==null and
       (if .metadata.name=="nginx" then
-        .spec.source.path=="tests/kubernetes/workload-basics" and
+        .spec.source.path=="applications/nginx" and .spec.source.kustomize==null and
         (.spec.syncPolicy.syncOptions | sort)==["FailOnSharedResource=true","Prune=false"] and
         (.spec.syncPolicy.automated |
           (.enabled | type)=="boolean" and .selfHeal==false and .prune==false and .allowEmpty==false)
@@ -172,6 +202,14 @@ validate_argocd() (
     ' >/dev/null || die "Check project2027 source, destination and sync policy in $app. Only Nginx may auto-sync from main without pruning or self-healing."
   done
   validate_resources environments/local/access.yaml
+  # The project limits what Argo CD may sync. Kubernetes must independently
+  # deny the workload writer access to namespace policy and deletion.
+  manifest_array <environments/local/access.yaml |
+    jq -e '[.[] | select(.kind=="Role")] | length==1 and
+      .[0].metadata.name=="argocd-lab-writer" and .[0].metadata.namespace=="platform-lab" and
+      (.[0].rules | all(.[]; (.verbs|sort)==["create","patch","update"]) and
+       (map(.resources[])|sort)==["deployments","ingresses","services"])' >/dev/null ||
+    die "Check the platform-lab writer Role. Namespace policies are operator-managed."
 )
 
 shopt -s nullglob

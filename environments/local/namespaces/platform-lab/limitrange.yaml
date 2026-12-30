@@ -2,6 +2,12 @@ apiVersion: v1
 kind: LimitRange
 metadata:
   name: container-defaults
+  namespace: platform-lab
+  # Preserve the original lab labels for existing selectors and inventory.
+  # The operator manages this policy independently of the Nginx Application.
+  labels:
+    app.kubernetes.io/name: nginx
+    app.kubernetes.io/instance: workload-basics
 spec:
   # Admission fills missing container requests and limits before quota checks.
   # The Nginx container declares its own values explicitly.

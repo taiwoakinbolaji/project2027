@@ -63,12 +63,16 @@ See the decisions on [VM isolation](docs/decisions/0001-local-platform.md),
 [automation](docs/decisions/0003-infrastructure-automation.md).
 
 [Continuous integration](#continuous-integration) validates the existing
-Kubernetes exercises without a running cluster.
+application manifests, namespace policies and exercises without a live cluster.
 [Helm](#helm-packaging) bootstraps Argo CD in its own namespace.
 The [GitOps decision](docs/decisions/0004-local-gitops.md) describes how
-Argo CD automatically applies changes from protected `main` to Nginx,
-its route, Service, ResourceQuota and LimitRange. Self-healing and pruning
-are off. Changes to the Application itself require [explicit registration](docs/runbooks/argocd.md#register-the-project-and-application).
+Argo CD tracks [Nginx](applications/nginx/) on protected `main`. Only the
+Deployment, Service and Ingress sync automatically. The operator manages
+[platform-lab and its resource policies](environments/local/namespaces/platform-lab/)
+independently. Existing five-resource installations must start the
+[ownership handover](docs/runbooks/argocd.md#move-an-existing-nginx-application)
+**before merging the path change**. Self-healing and pruning are off.
+Changes to the Application itself require [explicit registration](docs/runbooks/argocd.md#register-the-project-and-application).
 Open [Argo CD on this Mac](https://argocd.localhost:8443) whenever the lab
 is running. Follow the [one-time TLS setup](docs/runbooks/argocd.md#local-dashboard-and-repository-access)
 before signing in. Traefik routes the dashboard through the existing
@@ -83,8 +87,7 @@ The other learning exercises remain manual. Preserve any claims before namespace
 
 ## Planned work
 
-1. Evaluate drift correction and ownership of namespace policies before
-   enabling self-healing. Review pruning separately.
+1. Evaluate drift correction before enabling self-healing. Review pruning separately.
 2. Add observability, measure resource usage and test restoring workload
    data after a rebuild.
 3. Evaluate reusable components on AWS EKS with Terraform. Keep cloud
@@ -107,7 +110,7 @@ read-only jobs use no cluster credentials and deploy nothing.
 | GitHub check | Local command | Scope |
 | --- | --- | --- |
 | YAML lint | `make validate-yaml` | Repository YAML using [our lint rules](.yamllint.yaml), including the workflow itself |
-| Kubernetes schemas | `make validate-kubernetes`, `make validate-helm`, `make validate-argocd` | Check [standard resources](tests/kubernetes/), application charts, the bootstrap chart, version-matched GitOps CRDs and lab RBAC |
+| Kubernetes schemas | `make validate-kubernetes`, `make validate-helm`, `make validate-argocd` | Check applications, namespace policies, [manual exercises](tests/kubernetes/), the bootstrap chart, version-matched GitOps CRDs and lab RBAC |
 
 From the checkout root on macOS, install missing tools and check versions
 against the [tested baseline](docs/runbooks/infrastructure-setup.md#1-install-tools-and-clone).
@@ -127,8 +130,9 @@ Expect 16 standard resources, a skip until the first application chart
 is added, two Argo CD resources and three namespace access objects.
 The [manifest validator](scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
-It renders the two Kustomize directories first, then checks standalone
-YAML including multi-document RBAC. Keep standalone resources directly
+It renders Kustomizations in `applications/*/` and `tests/kubernetes/*/`.
+It checks plain YAML in `environments/local/namespaces/*/` and standalone
+exercises, including multi-document RBAC. Keep standalone exercises directly
 under `tests/kubernetes/` or in a direct child without a Kustomization.
 Colima, K3d and GitHub workflow files are outside Kubernetes schema scope.
 
@@ -140,14 +144,17 @@ validation cannot verify admission policy or runtime behaviour. See
 
 ## Helm packaging
 
-The [applications directory](applications/) reserves space for Kafka and
-inference. Helm checks skip folders containing only `.gitkeep`. Remove
-that file when adding a chart. The
-[Argo CD release](bootstrap/argocd/) has a separate bootstrap lifecycle.
-Nginx and
-`storage-demo` teach Kustomize, scheduling and persistence. The temporary
-network client and security exercises have separate lifetimes. Keep their
-manifests under `tests/kubernetes/`. K3s owns Traefik and both CRD releases
+Choose one package format per application. [Nginx](applications/nginx/)
+uses Kustomize. Run `kubectl kustomize applications/nginx` to see the three
+objects Argo CD compares. Review the [shared policies](environments/local/namespaces/platform-lab/)
+separately. K3s supplies the shared Traefik controller. Each application
+owns its route to its own Service.
+
+Helm targets skip Kustomize directories and folders containing only
+`.gitkeep` (Kafka and inference). Remove the placeholder when adding a
+package. The [Argo CD release](bootstrap/argocd/) has a separate bootstrap
+lifecycle. Storage, networking and security exercises stay under
+[`tests/kubernetes/`](tests/kubernetes/). K3s owns Traefik and both CRD releases
 through its [Helm controller](docs/architecture/kubernetes-cluster.md#packaged-services-and-storage).
 Do not operate those releases with the commands below.
 
@@ -200,7 +207,7 @@ compatibility and update the version and both hashes together.
 
 ### Package layout and overrides
 
-Use one `applications/<release>/` directory per independently managed
+For Helm, use one `applications/<release>/` directory per independently managed
 application. The directory name supplies the release name and dedicated
 local namespace. Use a reviewed upstream chart where suitable. Pin it
 as an exact dependency in `Chart.yaml` when packaging with a parent chart.
@@ -218,7 +225,7 @@ Only add custom templates for requirements the upstream chart cannot meet.
 
 ### Manual release operations
 
-**Future applications only.** No application is eligible today. Work in
+**Future Helm applications only.** Nginx remains under Argo CD. Work in
 the same terminal after the [setup checks](docs/runbooks/infrastructure-setup.md#4-verify-and-recover).
 Select an approved chart with an existing dedicated namespace. Stop on a
 missing chart, failed check or unexpected owner.
@@ -350,11 +357,11 @@ Empty directories are reserved for planned work. Git retains them via `.gitkeep`
 | `infrastructure/local/` | Define the Colima Docker host and local K3d cluster. |
 | `infrastructure/aws/` | Define AWS infrastructure for EKS with Terraform. |
 | `bootstrap/` | Install the minimum components needed to start GitOps on a new cluster. |
-| [`environments/local/`](environments/local/) | Define Argo CD access, project policy and applications for the local K3d cluster. |
+| [`environments/local/`](environments/local/) | Define namespace governance, Argo CD access, project policy and applications for the local K3d cluster. |
 | `environments/development/`, `environments/staging/`, `environments/production/` | Reserve configuration for future deployment environments. These folders provision no infrastructure. |
 | `platform/` | Reserve space for cert-manager, external-secrets and ingress configuration. K3s currently manages Traefik. |
 | `observability/` | Reserve space for Prometheus metrics and Grafana dashboards. |
-| `applications/` | Own [application charts and versioned values](#helm-packaging) when a workload requires a release. |
+| `applications/` | Package workloads with Kustomize or [Helm](#helm-packaging), including their Service and Ingress. |
 | `scripts/` | Automate repeatable setup, inspection and maintenance tasks. |
 | `tests/` | Simulate infrastructure operations offline and keep manual Kubernetes exercises separate from platform services. |
 | `docs/architecture/` | Explain system boundaries, dependencies and data flows. |

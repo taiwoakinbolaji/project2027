@@ -7,7 +7,7 @@ change. All provisioning, writes, replacements and cleanup are manual.
 
 Run [Select the target](workload-basics.md#select-the-target) first. This
 defines `lab_api` for the dedicated kubeconfig and context, `workload` for
-`platform-lab` and `lesson` for shared inputs. Require a passing
+`platform-lab` and `governance` for shared policies. Require a passing
 `make status` on `colima-project2027`. Never switch the global context.
 
 ```sh
@@ -116,16 +116,9 @@ behaviour still need the manual exercises below.
 
 ## Prepare the shared namespace
 
-```sh
-lab_api get namespace platform-lab --ignore-not-found --show-labels
-```
-
-If absent, only when ready to provision, reuse the existing definition.
-Skip creation for your own retained namespace. Never adopt another lab.
-
-```sh
-lab_api create --save-config -f "$lesson/namespace.yaml"
-```
+Use [namespace preparation](argocd.md#prepare-namespace-governance) for
+the shared Namespace, ResourceQuota and LimitRange. Stop there. Storage
+does not require Nginx or an Argo CD installation.
 
 Inspect the shared policies, consumers and any storage left by an earlier
 run. A fresh setup can be empty. If any demo object or claim already
@@ -133,14 +126,6 @@ exists, stop and review its ownership and data before resuming.
 
 ```sh
 workload get resourcequota,limitrange,statefulset,pod,pvc,service
-```
-
-If **both policies are absent**, create only those two existing inputs
-with the explicit namespace from `workload`. This avoids starting Nginx.
-If the policy set is partial or unfamiliar, resolve ownership first.
-
-```sh
-workload create --save-config -f "$lesson/limitrange.yaml" -f "$lesson/resourcequota.yaml"
 ```
 
 ```sh

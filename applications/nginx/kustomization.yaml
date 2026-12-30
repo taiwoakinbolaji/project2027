@@ -1,0 +1,17 @@
+# Argo CD builds this directory on main. Preview with kubectl kustomize applications/nginx.
+# Keep shared namespace policy in environments/local/namespaces/platform-lab.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: platform-lab
+resources:
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+# Kustomize supplies matching Deployment and Service selectors and pod labels.
+# Keep the original workload-basics instance value. Changing it would require
+# replacing the Deployment and updating the Service and network client selectors.
+labels:
+  - pairs:
+      app.kubernetes.io/name: nginx
+      app.kubernetes.io/instance: workload-basics
+    includeSelectors: true

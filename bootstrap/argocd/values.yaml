@@ -122,8 +122,8 @@ server:
 
 # argocd-repo-server (Deployment) fetches the revision in the Application's
 # spec.source and generates the desired manifests for the controller.
-# For Nginx it runs Kustomize on tests/kubernetes/workload-basics. The patch
-# in environments/local/applications/nginx.yaml omits the shared Namespace.
+# For Nginx it runs Kustomize on applications/nginx. Namespace policy is
+# maintained separately by the operator under environments/local/namespaces.
 repoServer:
   replicas: 1
   # Rendering tools run inside this pod. If generation fails on larger charts,

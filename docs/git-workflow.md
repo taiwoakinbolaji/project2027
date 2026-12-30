@@ -35,10 +35,12 @@ from your current checkout before pulling. Avoid discarding existing work.
 
 ## Required CI checks
 
-Changes in `tests/kubernetes/workload-basics/` can deploy automatically
-when merged to `main`. Review `kubectl kustomize tests/kubernetes/workload-basics`
-before approval, including quota and defaults for all pods in `platform-lab`.
-The Application excludes the Namespace. Check [convergence](runbooks/argocd.md#verify-auto-sync)
+Changes in `applications/nginx/` can deploy automatically
+when merged to `main`. Review `kubectl kustomize applications/nginx`
+before approval. Expect only a Deployment, Service and Ingress. When moving
+the watched path, [pin the old revision](runbooks/argocd.md#move-an-existing-nginx-application)
+before merge. Review [namespace governance](../environments/local/namespaces/platform-lab/)
+independently because it affects all pods in the namespace. Check [convergence](runbooks/argocd.md#verify-auto-sync)
 after merge. Changes under `environments/local/` still need operator registration.
 
 Wait for **YAML lint** and **Kubernetes schemas** on the latest pull
@@ -46,7 +48,7 @@ request revision before merging. A push and an open PR can generate two
 runs. Inspect the PR run in Checks, including its merge result. For a
 failure, open the failing step, reproduce with the matching
 [Make target](../README.md#continuous-integration), fix the source and
-push again. Inspect `kubectl kustomize tests/kubernetes/workload-basics`
+push again. Inspect `kubectl kustomize applications/nginx`
 for fields supplied at render time. For schema fetch errors, check network
 access and the pinned version and registry before retrying. Never skip
 missing schemas.
@@ -116,7 +118,7 @@ Reserve directories named `templates/` for unrendered Helm templates. Both
 YAML checks skip those directories because Go template expressions can be
 invalid YAML before rendering. Keep plain YAML elsewhere. Other checks still
 apply. The [local checks](runbooks/infrastructure-automation.md#validation-scope)
-also validate the K3d schema and render the Nginx and storage exercises.
+also validate the K3d schema and render the Nginx application and storage exercise.
 `make validate` runs Yamllint once through `make validate-yaml`, so its
 pre-commit summary marks that hook as skipped. Standalone pre-commit runs
 and commits still lint selected YAML files.
