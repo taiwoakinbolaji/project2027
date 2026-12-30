@@ -27,6 +27,16 @@ implementation and the roadmap. Planned work requires its own request.
   needs before removing obsolete files in the same change.
 - Preserve tests, decisions, useful troubleshooting and explanations that
   help engineers learn. Retain unclear files and flag them for review.
+- Use Make as the operator interface. Keep `make help` focused on setup,
+  daily operations and `make validate`. Put targeted checks, previews and
+  recovery in `make help-all`. Group destructive actions separately.
+  Keep compatibility aliases out of help and delegate to the primary target.
+- Keep `make preflight` for local environment readiness. Repository checks
+  belong in `make validate` and must work without a running cluster.
+- Give each script one clear responsibility. Extend the existing owner
+  before adding a script. Share validation logic across local and CI checks.
+  When moving or consolidating scripts, check Make targets, CI consumers,
+  tests and documentation together and update all affected references.
 
 ## Protect credentials and environments
 

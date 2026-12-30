@@ -43,7 +43,7 @@ copy the [reviewed YAML](../../infrastructure/local/colima.yaml). The second
 
 ## Configuration drift
 
-Run `make doctor` to compare repository-managed settings with the profile.
+Run `make preflight` to compare repository-managed settings with the profile.
 For local inspection, `diff -u infrastructure/local/colima.yaml "$profile_file"`
 shows every difference, including comments and defaults added by Colima.
 Exit 1 means differences. Keep local configuration private. For a running
@@ -62,7 +62,7 @@ profile_backup=$(mktemp "$profile_file.backup.XXXXXXXX") &&
   vi "$profile_file"
 ```
 
-Edit only approved settings. Recheck the diff and `make doctor`, then
+Edit only approved settings. Recheck the diff and `make preflight`, then
 `make infra-up` and `make cluster-start` for a retained cluster. Verify
 with `make status`. For rollback with the VM stopped and no intervening
 edits, `cp "$profile_backup" "$profile_file"` restores the saved file.

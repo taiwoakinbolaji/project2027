@@ -12,18 +12,33 @@ and two agents on that single host. Both definitions live in
 for installation, Docker ownership checks and first provisioning.
 
 **Existing lab?** From the repository root, select the private client file
-in each new lab terminal and check the dedicated environment.
+in each new lab terminal. Run `make help` for everyday commands.
 
 ```sh
 export KUBECONFIG="$HOME/.kube/project2027.yaml"
-make doctor
-make status
+make help
 ```
 
-Expect Docker engine `colima-project2027`, context `k3d-project2027`, three
-Ready nodes, healthy system pods and local storage. Make uses the dedicated
+### Everyday commands
+
+Choose the command for your task. Use `make help-all` for targeted CI
+checks, Helm previews, advanced operations and recovery.
+
+| Command | When to use it |
+| --- | --- |
+| `make preflight` | Check tools, configuration and ownership before starting the lab. |
+| `make up` | Start the lab when you also authorise creating missing resources. For [resume only](docs/runbooks/infrastructure-setup.md#returning-to-a-known-cluster), use the retained cluster procedure. |
+| `make status` | Inspect a running lab without repairing or restarting it. |
+| `make validate` | Run the full repository checks before committing. No running cluster is needed. Review any formatter edits. |
+| `make down` | Stop the cluster and its VM when finished. The cluster is retained. |
+
+For a healthy `make status`, expect Docker engine `colima-project2027`,
+context `k3d-project2027`, three Ready nodes, healthy system pods and
+local storage. Make uses the dedicated
 file by default. The export also selects it for kubectl and Helm. The API
 listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
+
+### Guides
 
 | Guide | Responsibility |
 | --- | --- |
@@ -100,7 +115,7 @@ make ci
 ```
 
 Expect no lint errors, 16 valid resources across three summaries and an
-explicit no-charts message. The [schema check](scripts/validate-kubernetes.sh)
+explicit no-charts message. The [manifest validator](scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
 It renders the two Kustomize directories first, then checks standalone
 YAML including multi-document RBAC. Keep standalone resources directly
@@ -125,7 +140,7 @@ Do not operate those releases with the commands below.
 ### Install and validate
 
 Use one `helm` on PATH for Terminal, Make and release operations.
-The [installer](scripts/helm.sh) pins [Helm 4.3.3](https://github.com/helm/helm/releases/tag/v4.3.3)
+The [Helm CLI script](scripts/helm-cli.sh) pins [Helm 4.3.3](https://github.com/helm/helm/releases/tag/v4.3.3)
 for [Kubernetes 1.37](https://helm.sh/docs/topics/version_skew/).
 From the checkout root in zsh, inspect the existing installation.
 
@@ -158,7 +173,7 @@ stay in place. For a rollback, reinstall the previous verified release in
 the same location. Validation requires the version pinned in this checkout.
 
 Routine checks never install Helm. A missing or mismatched binary stops
-validation. GitHub Actions runs the installer separately in its temporary
+`make preflight` and Helm validation. GitHub Actions runs the installer separately in its temporary
 tools directory on Linux AMD64.
 
 Expect `v4.3.3` with build metadata. With no charts both targets report
@@ -278,10 +293,7 @@ python -m pip install pre-commit==4.7.0
 ```
 
 Activate that environment in new shells when using the virtual environment.
-Install the Git hook once per clone and run the checks. With the
-[full local toolchain](docs/runbooks/infrastructure-setup.md#1-install-tools-and-clone)
-installed, `make validate` includes `make ci`, script checks, the simulated
-lifecycle suite and hooks.
+Install and test the Git hook once per clone.
 
 ```sh
 pre-commit validate-config
@@ -293,6 +305,13 @@ The first setup needs network access. Pre-commit caches the tools from
 [pinned upstream revisions](.pre-commit-config.yaml), including yamllint and
 Gitleaks. Building Gitleaks can take a few minutes and may download Go.
 The hooks need no cluster or separate installation of either scanner.
+
+With the [full local toolchain](docs/runbooks/infrastructure-setup.md#1-install-tools-and-clone)
+installed, run `make validate` before committing. It includes `make ci`,
+script checks, simulated lifecycle tests and hooks. The Yamllint hook
+reports a skip here because the CI step already linted the checkout.
+It still runs on commit. Use `make ci` alone to reproduce just the
+[GitHub checks](#continuous-integration).
 
 Before committing, review new files and stage only the intended changes.
 Run `pre-commit run` to check the staged snapshot. The installed hook runs
