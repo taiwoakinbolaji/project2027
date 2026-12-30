@@ -30,6 +30,9 @@ case "$1" in
     work=$(mktemp -d)
     trap 'rm -rf -- "${work:?}"' EXIT
     fetch_argocd_chart "$work/chart.tgz"
+    lab_kubectl get crd ingressroutetcps.traefik.io -o json |
+      jq -e 'any(.spec.versions[]; .name=="v1alpha1" and .served)' >/dev/null ||
+      die "Check Traefik TCP routing support before changing Argo CD."
     argo_helm "$action" argocd "$work/chart.tgz" --create-namespace \
       --values bootstrap/argocd/values.yaml --wait --timeout 6m --hide-notes
     ;;
@@ -37,11 +40,13 @@ case "$1" in
     argo_helm list --filter '^argocd$'
     lab_kubectl -n argocd get deploy,sts,pods,svc
     lab_kubectl -n argocd get appprojects,applications
+    lab_kubectl -n argocd get ingressroutetcp argocd-server
     for component in deployment/argocd-{redis,repo-server,server} statefulset/argocd-application-controller; do
       lab_kubectl -n argocd rollout status "$component" --watch=false
     done
     ;;
   argocd-dashboard)
+    log "Fallback tunnel at https://argocd.localhost:${ARGOCD_PORT:-9090} (Ctrl-C to stop)"
     exec kubectl --kubeconfig="$CONFIG" --context="$KUBE_CONTEXT" -n argocd \
       port-forward --address 127.0.0.1 svc/argocd-server "${ARGOCD_PORT:-9090}:443"
     ;;

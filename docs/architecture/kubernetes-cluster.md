@@ -116,7 +116,7 @@ Mac, loopback only                 Colima and the K3d Docker bridge
 127.0.0.1:8443 ───► serverlb:443  ───► node:443 ───► Traefik websecure:8443
 127.0.0.1:8080 ───► serverlb:80   ───► node:80  ───► Traefik web:8000
                                                        │
-                       After manual deployment         │ Host nginx.lab.test
+                       Nginx HTTP route                │ Host nginx.lab.test
                                                        ▼
                                       Ingress / → nginx Service port 80
                                                        │ EndpointSlice lookup
@@ -152,6 +152,22 @@ client pod ───► nginx ClusterIP:80 ──► kube-proxy ──► Nginx 
    other queries via `/etc/resolv.conf`. The in-cluster API name resolved
    to `10.43.0.1` (443 → `172.18.0.2:6443`). Metrics Server also had
    a ready endpoint (`10.43.242.11:443` → `10.42.2.5:10250`).
+
+### Argo CD over local HTTPS
+
+```text
+Mac https://argocd.localhost:8443 → 127.0.0.1:8443 → K3d :443
+  → Traefik websecure → HostSNI(`argocd.localhost`) → argocd-server:443
+  → Argo CD server pod :8080 (TLS termination and authentication)
+```
+
+The browser sends the hostname using Server Name Indication (SNI) in the
+TLS handshake. Traefik's [TCP router](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/crd/tcp/ingressroutetcp/)
+passes the encrypted stream to the backend. An HTTP Host header alone does
+not select this route. The Mac resolves the hostname locally, independently
+of CoreDNS. The K3d loopback binding limits access from outside the host.
+Other pods can still reach cluster services. Keep authentication enabled.
+See [dashboard setup](../runbooks/argocd.md#local-dashboard-and-repository-access).
 
 ### K3d and Amazon EKS
 

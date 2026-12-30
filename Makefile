@@ -41,7 +41,7 @@ help-all: help
 	  '  make argocd-install       Install the pinned chart on the dedicated cluster' \
 	  '  make argocd-upgrade       Apply a reviewed chart or values change' \
 	  '  make argocd-status        Inspect components, projects and applications' \
-	  '  make argocd-dashboard     Forward HTTPS to 127.0.0.1:9090 (ARGOCD_PORT overrides)' \
+	  '  make argocd-dashboard     Fallback tunnel only. Normally open https://argocd.localhost:8443' \
 	  '' \
 	  'Advanced operations' \
 	  '  make infra-up             Initialise or start only the Colima VM' \

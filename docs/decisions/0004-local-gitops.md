@@ -22,6 +22,21 @@ Redis caches results. The API server serves the UI. The
 application controller watches the workload and its children. Bootstrap
 files require explicit application after review, including after a rebuild.
 
+## Dashboard access
+
+Helm owns one [Traefik TCP route](../../bootstrap/argocd/values.yaml) via
+the chart's `extraObjects`. An exact TLS hostname on the existing loopback
+port lets the dashboard and API share port 8443 with future routes.
+TLS passthrough keeps termination and authentication at Argo CD. We kept
+the internal ClusterIP and disabled the chart's separate HTTP Ingress.
+No new controller, node port, public DNS or VM port mapping is needed.
+
+The Mac resolves `argocd.localhost` directly, avoiding an administrator
+edit to the hosts file. A per-user, hostname-scoped trust entry limits
+trust to one server certificate. The trade-off is manual annual renewal
+and a separate trust step per client. The operator owns the TLS Secret
+outside Helm and Git. Keep port forwarding for [recovery](../runbooks/argocd.md#dashboard-recovery).
+
 ## Decision and alternatives
 
 Use the [upstream chart](https://github.com/argoproj/argo-helm/releases/tag/argo-cd-10.21.1)

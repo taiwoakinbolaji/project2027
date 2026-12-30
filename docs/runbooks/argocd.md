@@ -23,13 +23,16 @@ make preflight
 make status
 make validate-argocd
 release list -A
+lab get crd ingressroutetcps.traefik.io
+lab get ingressroutetcp -A
 lab get ns argocd platform-lab --ignore-not-found
 lab get crd applications.argoproj.io appprojects.argoproj.io applicationsets.argoproj.io --ignore-not-found
 ```
 
 Expect the dedicated engine, three Ready nodes, the pinned CLI, a verified
 chart checksum, successful lint and valid GitOps and RBAC resources. The
-last three commands check ownership. On first install, investigate any
+inventory commands check ownership. Require the Traefik TCP CRD and no
+conflicting route for `argocd.localhost`. On first install, investigate any
 existing Argo CD namespace, CRDs or release before proceeding. Never
 take over a foreign release. The three K3s releases stay under K3s.
 
@@ -43,21 +46,97 @@ downloads and verifies the pinned archive and waits up to six minutes.
 A deployed release is reused. Check that the controller StatefulSet and
 the server, repo server and Redis Deployments each have one Ready replica.
 ApplicationSet should read 0/0. A completed Redis init Job is normal.
-There should be no public Service or Ingress for the dashboard.
+Expect one Helm-owned IngressRouteTCP, an internal Service and no public
+dashboard endpoint. For an existing release without the route, install the
+certificate below and follow the [upgrade procedure](#upgrade-and-troubleshoot)
+once. The URL change can roll the server, repo server and controller.
 
 ## Local dashboard and repository access
 
+For daily use open **[https://argocd.localhost:8443](https://argocd.localhost:8443)**
+when the lab is running. No terminal or forward is required. The Mac resolves
+`.localhost` locally. The chart's [TCP route](../../bootstrap/argocd/values.yaml)
+selects the exact TLS hostname on Traefik's existing `websecure` listener.
+Keep the hostname even when testing in a terminal. A request to the IP alone
+will not select the route. See [traffic flow](../architecture/kubernetes-cluster.md#argo-cd-over-local-https).
+
+### Set up TLS once
+
+Use the dedicated helpers above. In each new terminal define the paths
+and check the host, loopback publication and existing Secret.
+
 ```sh
-lsof -nP -iTCP:9090 -sTCP:LISTEN
-make argocd-dashboard
+tlsdir="$HOME/.config/project2027/argocd"
+cert="$tlsdir/argocd.localhost.crt"
+key="$tlsdir/argocd.localhost.key"
+dscacheutil -q host -a name argocd.localhost
+docker --context colima-project2027 port k3d-project2027-serverlb 443/tcp
+argo get secret argocd-server-tls --ignore-not-found -o name
 ```
 
-No listener (exit 1) means the port is available. If occupied, choose a
-free port with `make argocd-dashboard ARGOCD_PORT=9091`. Keep the forward
-running and visit [local HTTPS](https://127.0.0.1:9090) on the selected
-port. Verify the forward is yours before trusting the lab certificate.
-Ctrl-C ends the tunnel. In another private terminal with the helpers above,
-copy the initial password to the Mac clipboard without logging it.
+Expect loopback addresses only and `127.0.0.1:8443`. No Secret name means
+the server uses its default certificate. For an existing Secret verify
+ownership before proceeding. If the matching files already exist, reuse
+them. Never print the key, add it to Git or include it in Helm values.
+
+On a new Mac generate a one-year server certificate for this hostname only.
+This block refuses an existing directory. Keep the two files in protected
+local storage for recovery.
+
+```sh
+issue_dashboard_cert() (
+  set -eu
+  umask 077
+  mkdir -p "$HOME/.config/project2027"
+  mkdir -m 700 "$1"
+  /usr/bin/openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 365 \
+    -subj '/CN=argocd.localhost' -addext 'subjectAltName=DNS:argocd.localhost' \
+    -addext 'basicConstraints=critical,CA:FALSE' \
+    -addext 'keyUsage=critical,digitalSignature,keyEncipherment' \
+    -addext 'extendedKeyUsage=serverAuth' \
+    -keyout "$1/argocd.localhost.key" -out "$1/argocd.localhost.crt"
+)
+issue_dashboard_cert "$tlsdir"
+```
+
+Inspect the public fingerprint and expiry. On initial setup or after cluster
+loss, create the [Argo CD TLS Secret](https://argo-cd.readthedocs.io/en/stable/operator-manual/tls/)
+**only when absent**. Creation does not overwrite an existing Secret.
+
+```sh
+openssl x509 -in "$cert" -noout -subject -dates -sha256 -fingerprint
+argo create secret tls argocd-server-tls --cert="$cert" --key="$key"
+```
+
+The server reloads the pair automatically. If upgrading an older installation,
+apply the chart upgrade now. Verify the route before trusting the certificate.
+
+```sh
+argo get ingressroutetcp argocd-server -o yaml
+curl --noproxy '*' --cacert "$cert" -fsS -o /dev/null -w '%{http_code} %{remote_ip}\n' https://argocd.localhost:8443/
+```
+
+Expect TLS passthrough to `argocd-server` port 443 and HTTP 200 on
+`127.0.0.1`. Never ignore a certificate warning or sign in through an
+unverified endpoint. If you want browser trust, approve this one-time
+macOS prompt for the verified public certificate. It targets SSL for
+this hostname in your login keychain. No system-wide CA is installed.
+
+```sh
+security add-trusted-cert -r trustRoot -p ssl -s argocd.localhost \
+  -k "$HOME/Library/Keychains/login.keychain-db" "$cert"
+security verify-cert -c "$cert" -p ssl -s argocd.localhost
+/usr/bin/curl --noproxy '*' -fsS -o /dev/null -w '%{http_code}\n' https://argocd.localhost:8443/
+```
+
+Expect successful verification and HTTP 200 without a CA override. If
+approval was cancelled the public certificate may already be present but
+untrusted. Run the trust step from an interactive Terminal when ready.
+Browsers with separate trust stores may require their own approval.
+
+### Sign in
+
+For the first login, copy the initial password to the Mac clipboard without logging it.
 
 ```sh
 argo get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -D | pbcopy
@@ -78,6 +157,65 @@ with Contents read-only. Verify Successful, refresh the app, then revoke
 any superseded token. Store credentials only through Argo CD's protected
 repository settings. Kubernetes Secrets require restricted RBAC and
 appropriate backup protection. Keep TLS verification enabled.
+
+### Dashboard recovery
+
+- **No route or wrong certificate.** Run `make status`, `argo get svc argocd-server`
+  and `argo get endpointslices -l kubernetes.io/service-name=argocd-server`.
+  Expect ClusterIP port 443 and ready endpoints. Check the exact SNI name,
+  TCP route and certificate expiry. A 401 from `/api/v1/applications`
+  without credentials is expected. Port 8080 has no dashboard route.
+- **Isolate Traefik.** Run `lsof -nP -iTCP:9090 -sTCP:LISTEN` to identify
+  conflicts. On a free port run `make argocd-dashboard` and open
+  `https://argocd.localhost:9090`. If busy, use
+  `make argocd-dashboard ARGOCD_PORT=19090` and the matching URL.
+  Ctrl-C stops only that tunnel. If this works, investigate the
+  [ingress path](../architecture/kubernetes-cluster.md#argo-cd-over-local-https).
+- **Rebuild.** Recreate the missing Secret from the same local pair after
+  installing the chart. The existing Mac trust remains valid until expiry.
+- **Rollback.** Use the [Helm recovery steps](#ownership-and-recovery)
+  with the previously reviewed revision. Reverting the route leaves the
+  TLS Secret intact. Verify fallback access. To revoke local trust use
+  `security remove-trusted-cert "$cert"` in the user domain. This removes
+  trust independently of the cluster.
+
+### Renew the certificate
+
+Check `openssl x509 -checkend 2592000 -noout -in "$cert"` periodically.
+A nonzero result means expiry within 30 days or an unreadable certificate.
+With approval, retain the old pair for recovery. Define the paths and
+`issue_dashboard_cert` from [TLS setup](#set-up-tls-once) without running
+the initial issuance again. Confirm the current Secret is still yours.
+The server-side apply below sends the key through a pipe without a
+last-applied annotation. Stop on ownership conflicts or generation errors.
+
+```sh
+next="$tlsdir-next"
+replace_dashboard_cert() (
+  set -eo pipefail
+  argo create secret tls argocd-server-tls --cert="$1/argocd.localhost.crt" \
+    --key="$1/argocd.localhost.key" --dry-run=client -o yaml |
+    argo apply --server-side --field-manager=kubectl-create -f -
+)
+issue_dashboard_cert "$next" && replace_dashboard_cert "$next"
+curl --noproxy '*' --cacert "$next/argocd.localhost.crt" -fsS -o /dev/null -w '%{http_code}\n' https://argocd.localhost:8443/
+```
+
+Allow time for reload and retry the curl command alone. Expect 200.
+If the server cannot use the new pair, restore the still-valid old pair
+with `replace_dashboard_cert "$tlsdir"` and recheck. Only after success,
+archive the old directory privately and put the new files in its place.
+
+```sh
+old="$tlsdir-$(date +%Y%m%d%H%M%S)"
+test ! -e "$old" && mv "$tlsdir" "$old" && mv "$next" "$tlsdir"
+openssl x509 -in "$cert" -noout -subject -dates -sha256 -fingerprint
+```
+
+Repeat the [trust and verification steps](#set-up-tls-once) for the new
+certificate. After verifying browser access, retire the old trust entry
+with `security remove-trusted-cert "$old/argocd.localhost.crt"` if you
+previously trusted it. Keep both pairs out of Git.
 
 ## Register the project and application
 
@@ -257,7 +395,9 @@ cannot guarantee CRD downgrade or data recovery. Never delete the namespace,
 CRDs, Applications or storage as a repair shortcut.
 
 The initial installation, repeated install, server dry-run of an upgrade,
-loopback dashboard, initial manual sync and HTTP checks were tested on the lab.
+initial manual sync and HTTP checks were tested on the lab. Revision 2
+verified the TCP route with the exact local certificate, anonymous API
+denial and fallback forwarding. User Keychain trust needs local approval.
 Verify the first automatic deployment on the next approved workload change.
-Live upgrade, rollback, private authentication and disaster recovery were
-not exercised.
+Certificate rotation, rollback, private authentication and disaster recovery
+were not exercised live.
