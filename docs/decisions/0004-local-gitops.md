@@ -55,9 +55,9 @@ Reuse the existing Nginx Kustomization. Its inline patch omits the Namespace
 from desired output **before** comparison. It issues no namespace deletion.
 [Annotation tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/)
 preserves the existing instance label and selectors. The
-[project](../../clusters/local/projects/lab.yaml) permits one repository,
+[project](../../environments/local/projects/lab.yaml) permits one repository,
 one local namespace and five namespaced kinds. The chart restricts cluster
-reads. The [local bindings](../../clusters/local/access.yaml) allow the UI
+reads. The [local bindings](../../environments/local/access.yaml) allow the UI
 to view lab resources and the controller to create, patch or update the
 five kinds there. No workload delete permission is granted. Treat access
 to the Argo control namespace and protected Git branch as privileged.

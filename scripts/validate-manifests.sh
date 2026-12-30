@@ -54,6 +54,10 @@ helm_charts() {
     chart=${chart%/}
     release=${chart##*/}
     if [[ "$mode" == render-helm && -n "${APP:-}" && "$release" != "$APP" ]]; then continue; fi
+    # Only a directory containing .gitkeep alone is a planned application.
+    if [[ -f "$chart/.gitkeep" && $(find "$chart" -mindepth 1 -maxdepth 1 -print) == "$chart/.gitkeep" ]]; then
+      continue
+    fi
     [[ -f "$chart/Chart.yaml" ]] || die "Missing $chart/Chart.yaml."
     metadata=$(yaml_json "$chart/Chart.yaml")
     if jq -e '(.dependencies // []) | length > 0' <<<"$metadata" >/dev/null; then
@@ -131,8 +135,8 @@ validate_argocd() (
         end
       end
     ' "$work"
-  projects=(clusters/local/projects/*.yaml clusters/local/projects/*.yml)
-  apps=(clusters/local/applications/*.yaml clusters/local/applications/*.yml)
+  projects=(environments/local/projects/*.yaml environments/local/projects/*.yml)
+  apps=(environments/local/applications/*.yaml environments/local/applications/*.yml)
   ((${#projects[@]} && ${#apps[@]})) || die "Missing AppProject or Application manifests."
   kubeconform -strict -summary -verbose -schema-location "$work/{{.ResourceKind}}-{{.ResourceAPIVersion}}.json" \
     "${projects[@]}" "${apps[@]}"
@@ -161,7 +165,7 @@ validate_argocd() (
       end)
     ' >/dev/null || die "Check project2027 source, destination and sync policy in $app. Only Nginx may auto-sync from main without pruning or self-healing."
   done
-  validate_resources clusters/local/access.yaml
+  validate_resources environments/local/access.yaml
 )
 
 shopt -s nullglob
