@@ -3,6 +3,8 @@ kind: ResourceQuota
 metadata:
   name: lab-budget
 spec:
+  # Admission counts declared resources across platform-lab, including temporary
+  # diagnostics and rollout pods. This budget does not reserve VM capacity.
   hard:
     requests.cpu: 500m
     limits.cpu: "2"

@@ -4,6 +4,7 @@ umask 077
 # shellcheck source=scripts/common.sh
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$ROOT"
+# Always use the dedicated file, even if the caller exported another KUBECONFIG.
 export KUBECONFIG="$HOME/.kube/$LAB.yaml"
 # Check the dedicated Colima socket, cluster, bindings and TLS endpoint first.
 make status >/dev/null
@@ -18,6 +19,8 @@ case "$1" in
     /bin/bash scripts/helm-cli.sh check
     require_tools curl shasum
     action=${1#argocd-}
+    # Repeating install should leave a deployed release alone. Only an explicit
+    # upgrade applies new chart pins or values to that release.
     releases=$(argo_helm list --filter '^argocd$' -o json)
     if jq -e 'length > 0' <<<"$releases" >/dev/null; then
       jq -e 'length == 1 and .[0].status == "deployed" and (.[0].chart | startswith("argo-cd-"))' <<<"$releases" >/dev/null ||
@@ -30,6 +33,7 @@ case "$1" in
     work=$(mktemp -d)
     trap 'rm -rf -- "${work:?}"' EXIT
     fetch_argocd_chart "$work/chart.tgz"
+    # The chart creates a TCP route. K3s supplies its API through Traefik.
     lab_kubectl get crd ingressroutetcps.traefik.io -o json |
       jq -e 'any(.spec.versions[]; .name=="v1alpha1" and .served)' >/dev/null ||
       die "Check Traefik TCP routing support before changing Argo CD."

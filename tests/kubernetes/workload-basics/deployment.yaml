@@ -4,6 +4,7 @@ metadata:
   name: nginx
 spec:
   replicas: 2
+  # Budget for one extra pod so a replacement can become Ready before an old pod exits.
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -19,6 +20,7 @@ spec:
         fsGroup: 101
         seccompProfile:
           type: RuntimeDefault
+        # Let UID 101 bind port 80 in this pod without granting NET_BIND_SERVICE.
         sysctls:
           - name: net.ipv4.ip_unprivileged_port_start
             value: "80"
@@ -40,6 +42,8 @@ spec:
             limits:
               cpu: 200m
               memory: 64Mi
+          # Startup must succeed before the other probes run. Readiness controls
+          # Service traffic. Repeated liveness failures trigger a container restart.
           startupProbe:
             httpGet:
               path: /
@@ -61,6 +65,8 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 2
             failureThreshold: 3
+          # The image filesystem stays read-only. Nginx still needs writable
+          # directories for temporary files and its process ID.
           volumeMounts:
             - name: cache
               mountPath: /var/cache/nginx

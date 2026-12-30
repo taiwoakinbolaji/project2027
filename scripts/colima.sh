@@ -43,6 +43,8 @@ check_profile() {
 
 connect_docker() {
   local status socket endpoint engine
+  # A context can outlive its VM. Match the live profile socket to the context,
+  # then check the daemon's own name before letting K3d use it.
   [[ "$VM_STATE" == Running ]] || die "Start the dedicated profile with make infra-up."
   status=$(colima status --profile "$LAB" --json) || die "Cannot read $LAB profile status."
   socket=$(jq -er 'select(.runtime=="docker") | .docker_socket' <<<"$status") ||
@@ -72,6 +74,7 @@ ensure_profile() {
     if grep -Fxq "$DOCKER_NAME" <<<"$contexts"; then
       die "Context $DOCKER_NAME already exists without a matching VM. Resolve ownership first."
     fi
+    # Seed a new profile once. check_profile reports later edits for manual review.
     if [[ ! -e "$PROFILE_DIR" ]]; then
       mkdir -p "$BASE"
       mkdir "$PROFILE_DIR"
@@ -89,6 +92,7 @@ ensure_profile() {
 
 stop_profile() {
   local others
+  # Stopping Colima also stops unrelated containers on this engine.
   others=$(docker ps --format '{{.Names}} {{.Label "k3d.cluster"}}' |
     awk -v lab="$LAB" 'NF && $2 != lab {print $1}')
   [[ -z "$others" ]] || die "Other containers are running in this VM. Inspect docker --context $DOCKER_NAME ps."

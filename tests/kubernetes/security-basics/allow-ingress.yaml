@@ -8,6 +8,8 @@ spec:
     matchLabels:
       exercise: policy-server
   policyTypes: [Ingress]
+  # Allowed traffic is the union of matching policies. This adds TCP 80 for
+  # clients in security-lab that match both labels, even with deny-ingress applied.
   ingress:
     - from:
         - podSelector:

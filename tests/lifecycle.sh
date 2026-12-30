@@ -7,6 +7,8 @@ trap 'rm -rf -- "${STATE:?}"' EXIT
 LOCAL_KUBECTL=$(command -v kubectl)
 export REPO STATE LOCAL_KUBECTL
 export HOME="$STATE/home" COLIMA_HOME="$STATE/custom home" KUBECONFIG="$STATE/client/config"
+# Deliberately inherit a wrong Docker target. The mocks reject calls unless
+# the lifecycle code clears these overrides and discovers the lab socket.
 export DOCKER_CONTEXT=wrong DOCKER_HOST=unix:///wrong DOCKER_TLS_VERIFY=1
 mkdir -p "$STATE/bin" "$HOME" "$STATE/client"
 export PATH="$STATE/bin:$PATH"
@@ -39,6 +41,8 @@ contains() { grep -Fq -- "$1" "$STATE/result" || fail "Missing diagnostic $1"; }
 called() { grep -Fq -- "$1" "$STATE/calls" || fail "Missing call $1"; }
 absent() { if grep -Fq -- "$1" "$STATE/calls"; then fail "Unexpected call $1"; fi; }
 
+# Scenarios share the mock VM and cluster state. Each run resets only the call
+# log, so the next invocation can test reuse, shutdown or recovery.
 echo Missing >vm
 echo missing >cluster
 mkdir minimal

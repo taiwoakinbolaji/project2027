@@ -1,4 +1,6 @@
+# Start with docs/runbooks/infrastructure-setup.md for a fresh Mac.
 SHELL := /bin/bash
+# Keep lifecycle operations sequential within a single Make invocation.
 .NOTPARALLEL:
 LIFECYCLE := preflight up status down infra-up cluster-create cluster-start cluster-stop kubeconfig cluster-delete
 MANIFESTS := validate-kubernetes validate-helm render-helm validate-argocd
@@ -57,9 +59,12 @@ help-all: help
 	  '  make help                 Return to the everyday command list' \
 	  '  docs/runbooks/infrastructure-automation.md'
 
+# $@ is the requested target. For example, "make up" runs scripts/infra.sh up.
+# This prepares Colima, K3d and kubectl access. Argo CD has its own release.
 $(LIFECYCLE):
 	@/bin/bash scripts/infra.sh $@
 
+# Helm manages Argo CD. Register environments/local/ separately after installation.
 $(ARGOCD):
 	@/bin/bash scripts/argocd.sh $@
 
@@ -76,6 +81,8 @@ validate-yaml:
 $(MANIFESTS):
 	@/bin/bash scripts/validate-manifests.sh $@
 
+# "make ci" runs the checks shared with GitHub Actions. "make validate" adds
+# local script checks, simulated lifecycle tests and hooks. Both work with the VM off.
 ci: validate-yaml validate-kubernetes validate-helm validate-argocd
 
 # validate-yaml already linted the checkout. Standalone Git hooks still run it.

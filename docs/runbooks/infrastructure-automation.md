@@ -93,6 +93,11 @@ Read the first diagnostic above Make's error.
 
 ## What the automation checks
 
+To trace `make up` without starting anything, run `make -n up` at the
+repository root. Expect `/bin/bash scripts/infra.sh up`. Make prints the
+entry point. Open [`main()`](../../scripts/infra.sh) and follow
+`ensure_profile`, `inspect_cluster` and `ensure_cluster` through the modules below.
+
 1. [Common settings](../../scripts/common.sh) parse both YAML files with
    Ruby safe loading and jq. The cluster name, loopback mappings, pinned
    image, topology and readiness options are checked before lifecycle actions.

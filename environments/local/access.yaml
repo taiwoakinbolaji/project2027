@@ -1,3 +1,5 @@
+# The controller runs in argocd. Bind its write permissions here in platform-lab
+# so they apply only to this namespace. No delete verb is granted by this Role.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
@@ -28,6 +30,7 @@ roleRef:
   kind: Role
   name: argocd-lab-writer
 ---
+# The dashboard server uses a different identity to display workload details.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:

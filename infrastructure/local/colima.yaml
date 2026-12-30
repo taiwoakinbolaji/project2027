@@ -1,7 +1,9 @@
 # Profile name comes from the project2027 directory and --profile flag.
+# All K3d nodes share this VM's CPU and memory. Disk and memory are in GiB.
 cpu: 4
 memory: 8
 disk: 100
+# Use native Apple Silicon virtualization and VirtioFS for host file sharing.
 arch: aarch64
 vmType: vz
 mountType: virtiofs
