@@ -9,7 +9,7 @@ implementation and the roadmap. Planned work requires its own request.
   existing changes and keep unrelated cleanup out of the diff.
 - Define one observable outcome for each change. Implement the smallest
   complete step, verify it and document the result before expanding scope.
-- Keep environment choices under `clusters/`, reusable services under
+- Keep environment choices under `environments/`, reusable services under
   `platform/` or `observability/`, and infrastructure under `infrastructure/`.
   Give each resource a single owner to prevent conflicting updates.
 - Prefer clear, repeatable commands. Make automation safe to rerun and fail

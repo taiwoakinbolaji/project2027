@@ -11,8 +11,9 @@ The Application, project, RBAC and Helm release are operator-managed.
 
 ## Check the target and install
 
-Complete [setup](infrastructure-setup.md) first. Repeat the shell setup
-in each new terminal. These helpers target only the dedicated client.
+Complete [setup](infrastructure-setup.md) first. Define these helpers in
+each new terminal before using `lab`, `argo` or `release`. The
+[sign-in instructions](#sign-in) work without them.
 
 ```sh
 export KUBECONFIG="$HOME/.kube/project2027.yaml"
@@ -136,17 +137,37 @@ Browsers with separate trust stores may require their own approval.
 
 ### Sign in
 
-For the first login, copy the initial password to the Mac clipboard without logging it.
+**First login.** With the cluster running and [TLS verified](#set-up-tls-once),
+open [Argo CD](https://argocd.localhost:8443). Run this from any directory
+in a fresh macOS Terminal. It selects the dedicated cluster and copies the
+initial password to your clipboard without printing it.
 
 ```sh
-argo get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -D | pbcopy
+kubectl --kubeconfig="$HOME/.kube/project2027.yaml" \
+  --context=k3d-project2027 \
+  -n argocd get secret argocd-initial-admin-secret \
+  -o jsonpath='{.data.password}' | base64 -D | pbcopy
 ```
 
-Sign in as `admin`, clear the clipboard with `pbcopy </dev/null` and change
-the password under User Info. Use a password manager. Never paste a
-credential into Git, chat or command arguments. After rotation use the
-new password. For lost access use the
-[upstream recovery procedure](https://argo-cd.readthedocs.io/en/stable/faq/).
+No output is expected on success. If you see an error, stop before pasting.
+Enter `admin` and press Command-V in the password field. After signing in,
+change the password under **User Info**, save it in your password manager
+and clear the clipboard with `pbcopy </dev/null`.
+
+**Later logins.** Use the password from your password manager. The Secret
+holds only the initial password and may have been removed after rotation.
+Never paste credentials into Git, chat or command arguments.
+
+**Password recovery.** For connection errors, run `make status` from the
+repository root. A `Forbidden` response means your Kubernetes identity
+lacks permission to read the Secret. Ask an authorised operator for help.
+If the Secret is missing or the initial password fails, check your password manager.
+If the current password is lost, an authorised operator can follow
+[Argo CD's admin reset procedure](https://argo-cd.readthedocs.io/en/stable/faq/#i-forgot-the-admin-password-how-do-i-reset-it).
+Confirm the dedicated kubeconfig, context and namespace before changing
+credentials. Verify the new login and update your password manager.
+
+### Repository access
 
 The public GitHub source uses anonymous read-only HTTPS. No repository
 Secret is needed. If it becomes private, apply the project first. In
@@ -228,13 +249,13 @@ pod here. Stop if the namespace is shared or the changes could disrupt users.
 lab -n platform-lab get deploy,sts,svc,ingress,resourcequota,limitrange,pvc,role,rolebinding
 lab get ingress -A
 argo get appprojects,applications
-lab apply --dry-run=server --validate=strict -f clusters/local/access.yaml -f clusters/local/projects/ -f clusters/local/applications/
-lab diff -f clusters/local/access.yaml -f clusters/local/projects/ -f clusters/local/applications/
+lab apply --dry-run=server --validate=strict -f environments/local/access.yaml -f environments/local/projects/ -f environments/local/applications/
+lab diff -f environments/local/access.yaml -f environments/local/projects/ -f environments/local/applications/
 ```
 
 Expect valid manifests. Diff exit 0 means unchanged, 1 means review the
-changes and higher values indicate an error. Review the [permissions](../../clusters/local/access.yaml)
-and [Application](../../clusters/local/applications/nginx.yaml). Stop for
+changes and higher values indicate an error. Review the [permissions](../../environments/local/access.yaml)
+and [Application](../../environments/local/applications/nginx.yaml). Stop for
 any deletion, replacement, competing owner or disruption pending approval.
 For an existing registered Nginx Application, skip the first-install commands
 and proceed to [activation](#activate-auto-sync). For a new registration,
@@ -244,8 +265,8 @@ The local patch only changes the manifest stream. Creation refuses to
 overwrite an existing Application.
 
 ```sh
-lab apply -f clusters/local/access.yaml -f clusters/local/projects/
-lab patch --local -f clusters/local/applications/nginx.yaml --type=merge \
+lab apply -f environments/local/access.yaml -f environments/local/projects/
+lab patch --local -f environments/local/applications/nginx.yaml --type=merge \
   -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}' -o yaml | argo create -f -
 argo get application nginx
 argo get application nginx -o json | jq '.status | {sync,health,conditions,resources}'
@@ -280,8 +301,8 @@ the server-side diff and apply just this file once. Do not reapply it for
 routine workload changes.
 
 ```sh
-argo diff -f clusters/local/applications/nginx.yaml
-argo apply --validate=strict -f clusters/local/applications/nginx.yaml
+argo diff -f environments/local/applications/nginx.yaml
+argo apply --validate=strict -f environments/local/applications/nginx.yaml
 argo get application nginx -o json | jq '.spec.syncPolicy'
 ```
 
@@ -375,7 +396,7 @@ For another application, inventory Helm releases, annotations, immutable
 selectors, ingress hosts and claims first. Choose one owner. Record a
 backup, restore test and approved handover plan before any Helm migration.
 Never uninstall to transfer ownership. Add a reviewed Application under
-`clusters/local/applications/` referencing existing Git content on `main`.
+`environments/local/applications/` referencing existing Git content on `main`.
 Review the project, cache, RBAC and CI policy if the scope changes. Validate
 and register it separately with manual sync. Only Nginx may opt into
 automation. Review each additional Application diff before syncing.

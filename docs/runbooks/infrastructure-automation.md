@@ -45,7 +45,7 @@ terminals. Stop at any unexpected result.
 | `make ci` | Run the four targeted validation checks below. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
 | `make validate-yaml` | Lint repository YAML with the [shared rules](../../.yamllint.yaml). | No errors. Unrendered templates are excluded. |
 | `make validate-kubernetes` | Render Kustomize directories and check those resources and standalone manifests. | Strict Kubeconform summaries show zero errors, invalid or skipped resources. |
-| `make validate-helm` | Verify Helm, check dependency pins and locks, lint and render charts, then check their schemas. | All charts pass or an empty application directory reports a skip. |
+| `make validate-helm` | Verify Helm, check dependency pins and locks, lint and render charts, then check their schemas. | All charts pass. Folders containing only `.gitkeep` are skipped. |
 | `make validate-argocd` | Verify the archive, lint the chart, check rendered dashboard routing and extract the two Argo CD CRD schemas. | The TLS route, GitOps policies, custom resources and namespace access pass without cluster access. |
 | `make render-helm` | Preview [application packages](../../README.md#helm-packaging) locally. Add `APP=name` to select one application directory. | YAML on stdout when present. Unknown names fail. Keep output private. |
 

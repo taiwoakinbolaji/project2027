@@ -123,8 +123,8 @@ make install-helm
 make ci
 ```
 
-Expect 16 standard resources, a skip for the empty application chart
-directory, two Argo CD resources and three namespace access objects.
+Expect 16 standard resources, a skip until the first application chart
+is added, two Argo CD resources and three namespace access objects.
 The [manifest validator](scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
 It renders the two Kustomize directories first, then checks standalone
@@ -140,7 +140,9 @@ validation cannot verify admission policy or runtime behaviour. See
 
 ## Helm packaging
 
-The [applications directory](applications/) is empty by design. The
+The [applications directory](applications/) reserves space for Kafka and
+inference. Helm checks skip folders containing only `.gitkeep`. Remove
+that file when adding a chart. The
 [Argo CD release](bootstrap/argocd/) has a separate bootstrap lifecycle.
 Nginx and
 `storage-demo` teach Kustomize, scheduling and persistence. The temporary
@@ -348,9 +350,10 @@ Empty directories are reserved for planned work. Git retains them via `.gitkeep`
 | `infrastructure/local/` | Define the Colima Docker host and local K3d cluster. |
 | `infrastructure/aws/` | Define AWS infrastructure for EKS with Terraform. |
 | `bootstrap/` | Install the minimum components needed to start GitOps on a new cluster. |
-| `clusters/local/` | Select local components, versions and environment-specific settings for Argo CD. |
-| `platform/` | Maintain reusable cluster services such as ingress and certificate management. |
-| `observability/` | Define metrics, logging, dashboards and alerts. |
+| [`environments/local/`](environments/local/) | Define Argo CD access, project policy and applications for the local K3d cluster. |
+| `environments/development/`, `environments/staging/`, `environments/production/` | Reserve configuration for future deployment environments. These folders provision no infrastructure. |
+| `platform/` | Reserve space for cert-manager, external-secrets and ingress configuration. K3s currently manages Traefik. |
+| `observability/` | Reserve space for Prometheus metrics and Grafana dashboards. |
 | `applications/` | Own [application charts and versioned values](#helm-packaging) when a workload requires a release. |
 | `scripts/` | Automate repeatable setup, inspection and maintenance tasks. |
 | `tests/` | Simulate infrastructure operations offline and keep manual Kubernetes exercises separate from platform services. |
