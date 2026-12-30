@@ -6,6 +6,8 @@ metadata:
   name: project2027
   namespace: argocd
 spec:
+  # Restrict which repository Applications can use. Each Application selects
+  # its own branch and directory within that repository.
   sourceRepos:
     - https://github.com/taiwoakinbolaji/project2027.git
   destinations:
@@ -13,6 +15,9 @@ spec:
       namespace: platform-lab
   # Keep cluster-wide resources, including the Namespace itself, operator-managed.
   clusterResourceWhitelist: []
+  # Permit only these kinds in the destination namespace. The Deployment
+  # controller creates ReplicaSets, which in turn create Pods, so the
+  # Application does not need permission to declare either kind directly.
   namespaceResourceWhitelist:
     - group: apps
       kind: Deployment

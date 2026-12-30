@@ -1,20 +1,38 @@
+# Run `make validate-yaml` from the repository root to check YAML across the project.
+# Inherit yamllint's default checks, including duplicate keys and trailing spaces.
+# The rules below override only the settings we customise for this lab.
 extends: default
 
+# The | keeps each ignore pattern on its own line. Skip Git's internal files and
+# Helm templates at any depth. The Helm checks validate the rendered resources.
 ignore: |
   .git/
   **/templates/
 
 rules:
+  # A single manifest can start directly with apiVersion. Use --- between
+  # documents when a file contains several resources, as in environments/local/access.yaml.
   document-start: disable
+
+  # Use two spaces per nesting level. List dashes may align with the parent key
+  # or sit one level deeper. Pick one style throughout the file.
   indentation:
     spaces: 2
     indent-sequences: consistent
+
+  # Long lines produce a warning. Our normal lint command fails on errors only.
   line-length:
     max: 120
     level: warning
+    # Allow a long unbroken value such as a URL or image digest, including when
+    # it appears on the same line as its key (for example, image: registry/path@sha256:...).
     allow-non-breakable-words: true
     allow-non-breakable-inline-mappings: true
+
+  # Use lowercase true and false for booleans. Quote strings such as "yes" or
+  # "off" so YAML parsers agree on their type. Violations fail validation.
   truthy:
     allowed-values: ['true', 'false']
+    # Check values only. GitHub Actions uses the unquoted key on for workflow triggers.
     check-keys: false
     level: error

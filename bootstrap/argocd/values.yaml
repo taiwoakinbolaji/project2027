@@ -1,16 +1,36 @@
 # Local overrides for the upstream chart. Apply reviewed changes with
 # make argocd-upgrade. The Nginx Application watches a different Git path.
+#
+# Read alongside "make argocd-status" to match these keys to running components.
+# One replica per active component keeps the lab small. All share one Colima VM.
+# In each resources block, the scheduler uses requests to place the pod.
+# CPU limits can slow a busy container. Exceeding a memory limit can cause
+# the kernel to terminate it (reported as OOMKilled).
+# 100m is one tenth of a CPU core. 256Mi is 256 mebibytes of memory.
+
 global:
+  # Helm reuses this hostname in the dashboard URL and Traefik's TLS match.
   domain: argocd.localhost
   image:
+    # The tag identifies the Argo CD release. The digest pins its exact image
+    # index. Redis has a separate image below. chart.yaml pins the Helm package.
     tag: v3.6.7@sha256:a7a33ec4006a976e962585ba7333777e5c065ba92e7860b4d5f8a91f6e826910
 
 configs:
+  # These settings populate the argocd-cm ConfigMap. ConfigMap data is text,
+  # so "false" below is quoted while Helm feature switches use booleans.
   cm:
+    # Argo CD uses this address in links. K3d publishes HTTPS on Mac port 8443.
     url: 'https://{{ .Values.global.domain }}:8443'
+    # Track ownership with an annotation so Argo CD leaves the existing
+    # app.kubernetes.io/instance label used by Nginx selectors intact.
     application.resourceTrackingMethod: annotation
+    # Even on loopback, require a login to view application data.
     users.anonymous.enabled: "false"
-    # Limit the local cluster cache to the workload and its children.
+    # The | stores the following YAML list as one ConfigMap string. Cache the
+    # managed kinds plus ReplicaSets and Pods so the UI can show rollout health.
+    # An empty API group means core resources such as Services and Pods.
+    # This filter controls discovery. RBAC below controls API permissions.
     resource.inclusions: |
       - apiGroups: [""]
         kinds: [Service, ResourceQuota, LimitRange, Pod]
@@ -19,21 +39,31 @@ configs:
       - apiGroups: [networking.k8s.io]
         kinds: [Ingress]
 
-# The lab uses local login and one explicitly registered Application.
-# Disable Dex and notifications and scale ApplicationSet to zero to save VM memory.
+# Dex connects external identity providers for single sign-on. Local admin
+# login works without running this extra service.
 dex:
   enabled: false
+
+# No notification controller is needed until we configure alerts to a destination.
 notifications:
   enabled: false
+
+# ApplicationSet generates Applications from inputs such as Git directories.
+# We register nginx.yaml directly, so this Deployment stays at 0/0 by design.
 applicationSet:
   replicas: 0
 
+# argocd-application-controller (StatefulSet) compares the manifests from
+# repoServer with live Kubernetes objects. When the Application's sync policy
+# permits a sync, this controller sends the changes to the Kubernetes API.
 controller:
   replicas: 1
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {cpu: 750m, memory: 768Mi}
-  # The controller watches selected kinds. Writes use a separate namespaced Role.
+  # list reads the initial set and watch streams later changes. Keep these
+  # cluster-wide reads aligned with resource.inclusions plus namespace discovery.
+  # environments/local/access.yaml grants writes only inside platform-lab.
   clusterRoleRules:
     enabled: true
     rules:
@@ -47,12 +77,16 @@ controller:
         resources: [ingresses]
         verbs: [get, list, watch]
 
-# Traefik selects the TLS hostname. Argo CD terminates TLS with argocd-server-tls.
+# extraObjects lets Helm own the Traefik route alongside the Argo CD release.
+# The browser sends the hostname during the TLS handshake (SNI). Traefik passes
+# that encrypted connection to the Service on 443 when the hostname matches.
+# Argo CD terminates TLS using the separately managed argocd-server-tls Secret.
 extraObjects:
   - apiVersion: traefik.io/v1alpha1
     kind: IngressRouteTCP
     metadata:
       name: argocd-server
+      # Helm fills in the release namespace so the route and Service share it.
       namespace: '{{ .Release.Namespace }}'
     spec:
       entryPoints: [websecure]
@@ -64,6 +98,8 @@ extraObjects:
       tls:
         passthrough: true
 
+# argocd-server (Deployment) serves the dashboard and API, authenticates users
+# and accepts sync requests. The application controller executes the sync.
 server:
   replicas: 1
   # Traefik reaches this internal Service through the TCP route above.
@@ -75,6 +111,8 @@ server:
   resources:
     requests: {cpu: 50m, memory: 96Mi}
     limits: {cpu: 500m, memory: 384Mi}
+  # The server can discover namespace names. A separate RoleBinding in
+  # environments/local/access.yaml grants it the view role within platform-lab.
   clusterRoleRules:
     enabled: true
     rules:
@@ -82,18 +120,34 @@ server:
         resources: [namespaces]
         verbs: [get, list]
 
+# argocd-repo-server (Deployment) fetches the revision in the Application's
+# spec.source and generates the desired manifests for the controller.
+# For Nginx it runs Kustomize on tests/kubernetes/workload-basics. The patch
+# in environments/local/applications/nginx.yaml omits the shared Namespace.
 repoServer:
   replicas: 1
+  # Rendering tools run inside this pod. If generation fails on larger charts,
+  # check the repo-server logs and memory use before increasing the limit.
   resources:
     requests: {cpu: 50m, memory: 128Mi}
     limits: {cpu: 500m, memory: 512Mi}
 
+# argocd-redis (Deployment) caches results such as generated manifests so
+# repeated comparisons can reuse them. Argo CD can rebuild the cache from Git
+# and Kubernetes. Back up the source configuration and required Secrets separately.
 redis:
   image:
+    # Redis follows its own release cycle. Review this digest independently
+    # when upgrading the Argo CD chart.
     tag: 8.6.4-alpine@sha256:2cc044fc5a07c9b701f8f1255a309ae9ad7856e694ac03513bf3648c01e40763
   resources:
     requests: {cpu: 25m, memory: 32Mi}
     limits: {cpu: 200m, memory: 128Mi}
+
+# argocd-redis-secret-init is a Helm hook Job. Before install and upgrade it
+# ensures the internal Redis password exists, generating one only if needed.
+# Dashboard login uses a separate credential. Keep both out of this file.
+# A Completed Job is expected. Its resource budget applies only while it runs.
 redisSecretInit:
   resources:
     requests: {cpu: 25m, memory: 64Mi}
