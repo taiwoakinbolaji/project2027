@@ -46,11 +46,20 @@ The [installer](../../scripts/argocd.sh) verifies the dedicated environment,
 downloads and verifies the pinned archive and waits up to six minutes.
 A deployed release is reused. Check that the controller StatefulSet and
 the server, repo server and Redis Deployments each have one Ready replica.
-ApplicationSet should read 0/0. A completed Redis init Job is normal.
+ApplicationSet should read 0/0. A completed Redis setup Job is normal.
+Match the names in the status output
+to the comments in [the Helm values](../../bootstrap/argocd/values.yaml).
 Expect one Helm-owned IngressRouteTCP, an internal Service and no public
 dashboard endpoint. For an existing release without the route, install the
 certificate below and follow the [upgrade procedure](#upgrade-and-troubleshoot)
 once. The URL change can roll the server, repo server and controller.
+
+To trace an Nginx sync, start with the [Application](../../environments/local/applications/nginx.yaml).
+Find its branch, path and patch, then follow `repoServer` (render) and
+`controller` (compare and apply) in the values file. The dashboard shows
+the result through `server`. [Redis caches results](https://argo-cd.readthedocs.io/en/stable/operator-manual/high_availability/).
+The [Redis credential job](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_admin_redis-initial-password/)
+runs during Helm operations, independently of Nginx syncs.
 
 ## Local dashboard and repository access
 

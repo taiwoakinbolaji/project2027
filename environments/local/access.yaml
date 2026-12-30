@@ -16,6 +16,8 @@ rules:
     resources: [ingresses]
     verbs: [create, patch, update]
 ---
+# A Role describes allowed actions. This binding gives those actions to the
+# controller's ServiceAccount, even though it lives in a different namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
@@ -31,6 +33,7 @@ roleRef:
   name: argocd-lab-writer
 ---
 # The dashboard server uses a different identity to display workload details.
+# A RoleBinding limits the built-in view ClusterRole to this namespace.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:

@@ -1,3 +1,5 @@
+# Other exercises share platform-lab. Deleting it also removes their namespaced
+# objects, including any PVCs retained after a StatefulSet was removed.
 apiVersion: v1
 kind: Namespace
 metadata:

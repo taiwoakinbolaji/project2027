@@ -2,10 +2,15 @@ apiVersion: v1
 kind: Namespace
 metadata:
   name: security-lab
+  # Keep this admission exercise separate from platform-lab and kube-system.
+  # Pin the policy version so a Kubernetes upgrade cannot silently change the lesson.
   labels:
+    # Enforce rejects pods that violate the Restricted standard.
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: v1.37
+    # Audit marks violations in audit events. Viewing them requires audit logging.
     pod-security.kubernetes.io/audit: restricted
     pod-security.kubernetes.io/audit-version: v1.37
+    # Warn sends feedback to the client submitting a workload.
     pod-security.kubernetes.io/warn: restricted
     pod-security.kubernetes.io/warn-version: v1.37

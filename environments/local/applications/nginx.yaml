@@ -9,11 +9,13 @@ spec:
   project: project2027
   source:
     repoURL: https://github.com/taiwoakinbolaji/project2027.git
+    # Track the protected branch so feature branches can be reviewed before sync.
     targetRevision: main
     # This directory under tests/ supplies the running lab's desired state.
     path: tests/kubernetes/workload-basics
     kustomize:
-      # Leave namespace ownership with the operator, including any unrelated PVCs.
+      # $patch removes the Namespace from the generated YAML before comparison.
+      # The live namespace and unrelated PVCs stay under operator control.
       patches:
         - patch: |-
             apiVersion: v1
@@ -22,16 +24,23 @@ spec:
               name: platform-lab
             $patch: delete
   destination:
+    # The Application lives in argocd. Its workload runs in platform-lab on
+    # the same cluster, reached through Kubernetes' internal API address.
     server: https://kubernetes.default.svc
     namespace: platform-lab
   syncPolicy:
-    # Sync changed Git revisions. Leave live drift at the same revision and
-    # resources removed from Git for the operator to review.
+    # A new Git revision triggers a sync only when the desired and live states differ.
     automated:
       enabled: true
+      # A manual edit can appear as OutOfSync until another sync reconciles it.
       selfHeal: false
+      # Keep objects removed from Git. If automatic pruning is ever enabled,
+      # allowEmpty also guards against accidentally rendering zero resources.
       prune: false
       allowEmpty: false
     syncOptions:
+      # Fail if another Argo CD Application already manages a target resource.
+      # Check Helm ownership separately before bringing existing resources under GitOps.
       - FailOnSharedResource=true
+      # Also suppress pruning during a manual sync.
       - Prune=false

@@ -1,19 +1,40 @@
+# Install once per clone with `pre-commit install --install-hooks` (see README.md).
+# Run `pre-commit run` to check staged changes before committing.
+# If a hook edits a file, review the diff, stage the fix and rerun the checks.
+
+# Each repo supplies hooks. The full commit SHA in rev pins their implementation.
+# The frozen tag beside it tells reviewers which upstream release was selected.
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
     hooks:
+      # Parse YAML and allow several Kubernetes objects separated by --- in one file.
+      # Kubernetes schema validation runs separately via make validate-kubernetes.
       - id: check-yaml
         args: [--allow-multiple-documents]
-        # Helm templates contain Go expressions until rendered.
+        # Match templates/ at any depth. Helm must render Go expressions first.
         exclude: '(^|/)templates/'
+
+      # Parse JSON files to catch errors such as trailing commas and missing quotes.
       - id: check-json
+
+      # Remove spaces and tabs at line ends to keep reviews free of whitespace noise.
       - id: trailing-whitespace
+
+      # Give non-empty text files one final newline and remove extra blank lines at EOF.
       - id: end-of-file-fixer
+
+      # Catch leftover Git conflict markers even after a merge or rebase has ended.
       - id: check-merge-conflict
         args: [--assume-in-merge]
+
+      # Reject files larger than 1 MiB (1024 KiB). --enforce-all also checks
+      # existing files passed to the hook, so a tracked file cannot silently grow past the limit.
       - id: check-added-large-files
         args: [--maxkb=1024, --enforce-all]
 
+  # Apply the same style rules as `make validate-yaml` and GitHub Actions.
+  # -c selects the repository config. Keep the Helm exclusion aligned with check-yaml.
   - repo: https://github.com/adrienverge/yamllint
     rev: cba56bcde1fdd01c1deb3f945e69764c291a6530  # frozen: v1.38.0
     hooks:
@@ -21,6 +42,9 @@ repos:
         args: [-c, .yamllint.yaml]
         exclude: '(^|/)templates/'
 
+  # Gitleaks scans the staged Git diff for possible credentials, even when
+  # pre-commit runs with --all-files. For a separate working-tree scan, see
+  # `gitleaks dir --redact .` in README.md. Never paste a finding into a PR.
   - repo: https://github.com/gitleaks/gitleaks
     rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
     hooks:

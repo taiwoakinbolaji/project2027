@@ -1,9 +1,12 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+# Run this exercise separately in the existing lab namespace. Keeping it
+# outside the Nginx source directory leaves storage under manual control.
 namespace: platform-lab
 resources:
   - service.yaml
   - statefulset.yaml
+# Supply matching selectors for the StatefulSet and its headless Service.
 labels:
   - pairs:
       app.kubernetes.io/name: storage-demo

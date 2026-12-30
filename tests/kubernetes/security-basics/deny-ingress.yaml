@@ -4,8 +4,11 @@ metadata:
   name: deny-server-ingress
   namespace: security-lab
 spec:
+  # Isolate only the exercise server pods. Other pods keep their existing policies.
   podSelector:
     matchLabels:
       exercise: policy-server
   policyTypes: [Ingress]
+  # This policy allows no incoming traffic itself. Applying allow-ingress.yaml
+  # alongside it adds the matching clients without replacing this policy.
   ingress: []
