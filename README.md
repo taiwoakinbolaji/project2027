@@ -69,9 +69,11 @@ The [GitOps decision](docs/decisions/0004-local-gitops.md) describes how
 Argo CD automatically applies changes from protected `main` to Nginx,
 its route, Service, ResourceQuota and LimitRange. Self-healing and pruning
 are off. Changes to the Application itself require [explicit registration](docs/runbooks/argocd.md#register-the-project-and-application).
-Use `make argocd-status` to inspect the installation and
-`make argocd-dashboard` for local HTTPS on port 9090. Follow the
-[runbook](docs/runbooks/argocd.md) for first installation and access.
+Open [Argo CD on this Mac](https://argocd.localhost:8443) whenever the lab
+is running. Follow the [one-time TLS setup](docs/runbooks/argocd.md#local-dashboard-and-repository-access)
+before signing in. Traefik routes the dashboard through the existing
+loopback port. Use `make argocd-status` to inspect the installation.
+`make argocd-dashboard` starts a fallback tunnel only for troubleshooting.
 Nginx includes an HTTP route for `nginx.lab.test` on local port 8080.
 The temporary network client and stateful lab each run separately.
 The [security exercises](tests/kubernetes/security-basics/) use staged

@@ -88,6 +88,26 @@ validate_argocd() (
   fetch_argocd_chart "$work/chart.tgz"
   options=(--namespace argocd --kube-version "$version" -f bootstrap/argocd/values.yaml)
   helm lint "$work/chart.tgz" --strict "${options[@]}"
+  # Validate the route after Helm expands the hostname and release namespace.
+  # The live Traefik CRD is checked separately before installation or upgrade.
+  helm template argocd "$work/chart.tgz" "${options[@]}" \
+    --show-only templates/extra-manifests.yaml --show-only templates/argocd-server/service.yaml \
+    --show-only templates/argocd-configs/argocd-cm.yaml --show-only templates/argocd-configs/argocd-cmd-params-cm.yaml |
+    ruby -ryaml -rjson -e 'puts JSON.generate(YAML.load_stream(STDIN.read))' |
+    jq -e --argjson cluster "$(yaml_json "$CLUSTER_YAML")" '
+      any($cluster.ports[]; .port=="127.0.0.1:8443:443/tcp" and .nodeFilters==["loadbalancer"]) and
+      all(.[]; .metadata.namespace=="argocd") and
+      any(.[]; .metadata.name=="argocd-cm" and .data.url=="https://argocd.localhost:8443" and
+        .data["users.anonymous.enabled"]=="false") and
+      any(.[]; .metadata.name=="argocd-cmd-params-cm" and (.data["server.insecure"] // "false")=="false") and
+      any(.[]; .kind=="Service" and .metadata.name=="argocd-server" and .spec.type=="ClusterIP" and
+        (.spec.externalIPs | length)==0 and any(.spec.ports[]; .name=="https" and .port==443)) and
+      ([.[] | select(.kind=="IngressRouteTCP")] | length==1 and
+        .[0].apiVersion=="traefik.io/v1alpha1" and .[0].metadata.name=="argocd-server" and
+        .[0].spec=={"entryPoints":["websecure"],"tls":{"passthrough":true},
+          "routes":[{"match":"HostSNI(`argocd.localhost`)","services":[{"name":"argocd-server","port":443}]}]})
+    ' >/dev/null || die "Check the rendered Argo CD TLS route, private Service, dashboard URL and K3d loopback binding."
+  log "Argo CD dashboard route and TLS settings passed."
   # Extract schemas from the exact CRDs installed by this chart. Close typed
   # objects to catch unknown fields while preserving open maps and extensions.
   helm template argocd "$work/chart.tgz" "${options[@]}" \
