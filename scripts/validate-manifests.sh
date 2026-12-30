@@ -27,8 +27,10 @@ manifest_array() {
 check_nginx() {
   manifest_array |
     jq -e 'all(.[]; .metadata.namespace=="platform-lab" and .metadata.name=="nginx") and
+      all(.[]; .metadata.annotations["argocd.argoproj.io/sync-options"]==null and
+        .metadata.annotations["argocd.argoproj.io/hook"]==null) and
       (map(.kind) | sort)==["Deployment","Ingress","Service"]' >/dev/null ||
-    die "Expected only the nginx Deployment, Service and Ingress in platform-lab."
+    die "Expected only the nginx Deployment, Service and Ingress without hooks or sync overrides."
 }
 
 validate_kubernetes() {
@@ -193,13 +195,15 @@ validate_argocd() (
       .operation==null and
       (if .metadata.name=="nginx" then
         .spec.source.path=="applications/nginx" and .spec.source.kustomize==null and
+        (.metadata.finalizers | length)==0 and (.spec.ignoreDifferences | length)==0 and
         (.spec.syncPolicy.syncOptions | sort)==["FailOnSharedResource=true","Prune=false"] and
+        .spec.syncPolicy.retry=={"limit":3,"backoff":{"duration":"5s","factor":2,"maxDuration":"20s"}} and
         (.spec.syncPolicy.automated |
-          (.enabled | type)=="boolean" and .selfHeal==false and .prune==false and .allowEmpty==false)
+          (.enabled | type)=="boolean" and .selfHeal==true and .prune==false and .allowEmpty==false)
       else
         .spec.syncPolicy.automated==null
       end)
-    ' >/dev/null || die "Check project2027 source, destination and sync policy in $app. Only Nginx may auto-sync from main without pruning or self-healing."
+    ' >/dev/null || die "Check $app. Only Nginx may auto-sync and self-heal from main with bounded retries and no pruning."
   done
   validate_resources environments/local/access.yaml
   # The project limits what Argo CD may sync. Kubernetes must independently

@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .NOTPARALLEL:
 LIFECYCLE := preflight up status down infra-up cluster-create cluster-start cluster-stop kubeconfig cluster-delete
 MANIFESTS := validate-kubernetes validate-helm render-helm validate-argocd
-ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard
+ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard argocd-diff argocd-verify argocd-diagnose
 .PHONY: $(ARGOCD)
 .PHONY: help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
 
@@ -43,6 +43,9 @@ help-all: help
 	  '  make argocd-install       Install the pinned chart on the dedicated cluster' \
 	  '  make argocd-upgrade       Apply a reviewed chart or values change' \
 	  '  make argocd-status        Inspect components, projects and applications' \
+	  '  make argocd-diff          Compare live Nginx with the revision Argo CD evaluated' \
+	  '  make argocd-verify        Require Synced and Healthy (optional REVISION=full-SHA)' \
+	  '  make argocd-diagnose      Inspect Nginx sync, rollout, endpoints and events' \
 	  '  make argocd-dashboard     Fallback tunnel only. Normally open https://argocd.localhost:8443' \
 	  '' \
 	  'Advanced operations' \

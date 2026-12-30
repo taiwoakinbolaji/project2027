@@ -61,6 +61,9 @@ These targets always use the dedicated client, even if the shell selects a diffe
 | `make argocd-install` | Bootstrap the verified Helm chart. | Install once or reuse the deployed release. No workload sync. |
 | `make argocd-upgrade` | Apply reviewed chart and values changes through Helm. | A new release revision after a successful upgrade. |
 | `make argocd-status` | Inspect release, rollouts, projects and applications. | Four active components Ready. Check sync and health columns separately. |
+| `make argocd-diff` | Compare Nginx at the SHA evaluated by Argo CD with live objects via dry runs. | No changes. For a diff, review live minus lines and proposed plus lines. Fetch main if the SHA is missing. |
+| `make argocd-verify` | Check sync, health, inventory and rollout. Optionally pass `REVISION=full-SHA`. | Exit zero for a converged snapshot at the requested comparison revision. Inspect the policy separately during a pause. |
+| `make argocd-diagnose` | Show current policy, operation, conditions, resources, endpoints and Deployment events. | Two Ready pods and two endpoints. Review failures in the [runbook](argocd.md#upgrade-and-troubleshoot). |
 | `make argocd-dashboard` | Bypass Traefik for troubleshooting with a temporary forward. | Open `https://argocd.localhost:9090` until Ctrl-C. Override with `ARGOCD_PORT`. |
 
 ### Advanced operations

@@ -22,12 +22,19 @@ spec:
     # A new Git revision triggers a sync only when the desired and live states differ.
     automated:
       enabled: true
-      # A manual edit can appear as OutOfSync until another sync reconciles it.
-      selfHeal: false
+      # Repair drift at the same revision. Git owns replicas until an HPA takes over.
+      selfHeal: true
       # Keep objects removed from Git. If automatic pruning is ever enabled,
       # allowEmpty also guards against accidentally rendering zero resources.
       prune: false
       allowEmpty: false
+    # Three retries per failed operation, after 5, 10 and 20 seconds.
+    retry:
+      limit: 3
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 20s
     syncOptions:
       # Fail if another Argo CD Application already manages a target resource.
       # Check Helm ownership separately before bringing existing resources under GitOps.

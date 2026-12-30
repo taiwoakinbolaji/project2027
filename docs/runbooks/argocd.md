@@ -5,8 +5,8 @@ onboarding. Use one macOS zsh terminal at the repository root. Stop on
 unexpected output. Nginx tracks protected `main` with
 [automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
 A merge can update the Nginx Deployment, Service and Ingress. Review all
-three before merging. The controller does not prune
-removed objects or continuously repair live drift at the same revision.
+three before merging. After activation, self-healing repairs managed fields even at the same
+revision. Removing a manifest leaves the live resource in place.
 The operator manages the namespace, quota, defaults, Application, project,
 RBAC and Helm release. **Moving a registered five-resource Application?**
 [Start the handover before merging](#move-an-existing-nginx-application).
@@ -517,7 +517,9 @@ argo apply --validate=strict -f environments/local/applications/nginx.yaml
 argo get application nginx -o json | jq '.spec.syncPolicy'
 ```
 
-Expect `enabled: true`, with `selfHeal`, `prune` and `allowEmpty` false.
+Require `enabled` and `selfHeal` true, `prune` and `allowEmpty` false and
+three bounded retries (5s, 10s, 20s). A bootstrap diff must never include
+a requested operation or cascade finalizer.
 Keep shared-resource protection enabled and namespace policy outside the application.
 
 ## Verify auto-sync
@@ -534,12 +536,8 @@ rev=$(git rev-parse origin/main)
 argo wait application/nginx --for=jsonpath='{.status.sync.revision}'="$rev" --timeout=300s
 argo wait application/nginx --for=jsonpath='{.status.sync.status}'=Synced --timeout=180s
 argo wait application/nginx --for=jsonpath='{.status.health.status}'=Healthy --timeout=180s
-lab -n platform-lab rollout status deployment/nginx --timeout=120s
-argo get application nginx -o json | jq '{
-  compared: .status.sync.revision, lastApplied: .status.operationState.syncResult.revision,
-  phase: .status.operationState.phase, automated: .status.operationState.operation.initiatedBy.automated,
-  conditions: .status.conditions}'
-make argocd-status
+make argocd-verify REVISION="$rev"
+make argocd-diff
 curl --noproxy '*' --resolve nginx.lab.test:8080:127.0.0.1 -sS -o /dev/null -w '%{http_code}\n' http://nginx.lab.test:8080/
 ```
 
@@ -550,10 +548,103 @@ polls every 120 seconds with up to 60 seconds of jitter. A brief OutOfSync
 period is normal. If it persists, inspect App Diff, conditions and the last
 operation. A failed sync may need a corrected commit or reviewed retry.
 
-A manual edit to an already-synced revision can remain OutOfSync. With
-self-healing off, a later sync can still overwrite it. Do not edit managed
-workloads directly. Removing a resource from Git leaves it live and may
-keep the app OutOfSync. Review ownership before any separate cleanup.
+The diff command renders the compared commit from local Git, adds the
+expected tracking annotations in memory and previews changes via Kubernetes
+dry runs. A reported difference makes Make exit nonzero. Check errors
+separately and confirm the dashboard App Diff, especially for extra
+resources absent from Git. To inspect the operator-managed policy itself
+use `argo diff -f environments/local/applications/nginx.yaml` from the
+reviewed checkout. Neither command deploys anything.
+
+For a delivery drill, use a separate commit with a temporary annotation
+only on Deployment metadata, outside `spec.template`. Record that commit
+and review the rendered diff. After merge, check the actual value with
+`lab -n platform-lab get deployment nginx -o json | jq '.metadata.annotations["project2027.dev/delivery-check"]'`.
+Require the expected value and a successful automated operation at the
+merge SHA. Revert only the drill commit on a fresh branch from updated
+main with `git revert --no-commit "$drill_commit"` (set `drill_commit` to
+the recorded SHA). Review, validate, commit and merge through the same PR
+process. Repeat verification at the new SHA and require a null annotation.
+Do not restore it with a live patch.
+
+## Controlled drift and recovery
+
+Only on the dedicated, idle lab with approval, freeze merges and manual
+syncs. Use the [helpers above](#check-the-target-and-install), verify the
+current main SHA as above and record the operation time and pod UIDs.
+Require two Ready pods, no HPA, no active operation, a clean diff and
+`maxSurge: 1` on main. This field controls extra pods during a rollout.
+Changing it on a stable Deployment leaves the pod template untouched.
+
+```sh
+pods() { lab -n platform-lab get pods -l app.kubernetes.io/name=nginx -o custom-columns=NAME:.metadata.name,UID:.metadata.uid; }
+pods
+lab -n platform-lab get hpa
+git show "$rev":applications/nginx/deployment.yaml | grep maxSurge
+argo patch application nginx --type=merge -p '{"spec":{"syncPolicy":{"automated":{"enabled":false,"selfHeal":false}}}}'
+argo get application nginx -o json | jq -e '.operation==null and .spec.syncPolicy.automated.enabled==false and .spec.syncPolicy.automated.selfHeal==false'
+```
+
+Require true before changing the field. The controller still compares
+live objects with Git while automatic operations are paused.
+
+```sh
+change_surge() {
+  lab -n platform-lab patch deployment nginx --type=json -p "$(jq -nc --argjson old "$1" --argjson new "$2" '
+    "/spec/strategy/rollingUpdate/maxSurge" as $field |
+    [{op:"test",path:$field,value:$old},{op:"replace",path:$field,value:$new}]')"
+}
+change_surge 1 2
+argo wait application/nginx --for=jsonpath='{.status.sync.status}'=OutOfSync --timeout=90s
+make argocd-diagnose
+make argocd-diff
+```
+
+Expect only the Deployment OutOfSync, health Healthy, live 2 versus
+desired 1, and a nonzero diff. On the initial paused drill at `5b57f18`
+both replicas stayed Ready. Stop for any unrelated changes. To abort
+while paused, run `change_surge 2 1`, confirm a clean diff and restore
+the previously reviewed policy. Never overwrite an unexpected value.
+
+To test self-healing, confirm main is unchanged and the reviewed policy
+has both flags enabled. Review the **policy** diff below. Resume only for
+this known single-field deviation. Do not click Sync.
+
+```sh
+git fetch origin main
+test "$(git rev-parse origin/main)" = "$rev" && git diff --exit-code origin/main -- environments/local/applications/nginx.yaml
+argo diff -f environments/local/applications/nginx.yaml
+```
+
+Expect the two switches to change back. After review run the following commands.
+
+```sh
+argo apply --validate=strict -f environments/local/applications/nginx.yaml
+argo wait application/nginx --for=jsonpath='{.status.sync.status}'=Synced --timeout=180s
+make argocd-verify REVISION="$rev"
+make argocd-diff
+lab -n platform-lab get deployment nginx -o jsonpath='{.spec.strategy.rollingUpdate.maxSurge}{"\n"}'
+pods
+```
+
+Require a **new** successful automated operation at the same SHA, the
+value 1, no diff and unchanged UIDs. If recovery stalls, diagnose before
+any correction. Pause again if necessary and use the abort path above.
+
+## Resource protection
+
+Self-healing can recreate a missing desired object. Pruning removes a
+tracked object absent from Git. `allowEmpty: false` guards an empty render
+when automatic pruning is enabled. It cannot protect a partial removal.
+Application deletion is separate. Avoid cascade finalizers and dashboard
+cascade actions. The Nginx writer has no workload delete verb. The project
+excludes namespaces, claims and databases. Keep shared resources separate.
+Before adopting any critical object, review backups, reclaim policy and
+restore tests. Require explicit approval and per-resource
+[`Prune=false,Delete=false`](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
+on the `argocd.argoproj.io/sync-options` annotation for retained data.
+These controls cannot recover lost storage or prevent Kubernetes namespace
+deletion. No critical object needs adoption in this lab.
 
 ## Pause and resume
 
@@ -598,6 +689,9 @@ to projects or applications require the separate registration review above.
 | Chart or schema validation fails | Check the version and archive checksum together. Re-run `make validate-argocd`. Never bypass a missing schema. |
 | Pods Pending or restarting | Run `argo get events --sort-by=.lastTimestamp` and `argo top pods`. Check image support, VM pressure and limits. Verify recovery with `make argocd-status`. |
 | ComparisonError or Unknown | Check `argo describe application nginx` locally. Verify Git access, path, project permissions and the pinned revision. Refresh in the UI. Redact diagnostics before sharing. |
+| Failed or exhausted retries | Run `make argocd-diagnose`. Inspect operation phase, retry count, conditions and events. Correct bad desired state via PR. After a transient issue clears, review the SHA and diff before a manual retry with pruning disabled. |
+| SharedResourceWarning or conflict | Inspect tracking annotations and `release list -A`. Resolve competing ownership first. Never force or replace. |
+| Synced but unhealthy | Inspect the ReplicaSet, pod readiness and EndpointSlices via `make argocd-diagnose`. A successful apply alone does not prove availability. |
 | Sync denied | Check `lab auth can-i create deployments -n platform-lab --as=system:serviceaccount:argocd:argocd-application-controller`. Expect yes here and no in kube-system. Compare Role, bindings and project allowlist. Avoid widening cluster access. |
 | Unhealthy or HTTP failure | Check `lab -n platform-lab get pods,ingress,endpointslices` and the [networking runbook](workload-basics.md#networking-and-ingress). Recheck rollout and HTTP. |
 
@@ -632,6 +726,5 @@ handover. The initial installation, repeated install, server dry-run of an upgra
 initial manual sync and HTTP checks were tested on the lab. Revision 2
 verified the TCP route with the exact local certificate, anonymous API
 denial and fallback forwarding. User Keychain trust needs local approval.
-Verify the first automatic deployment on the next approved workload change.
 Certificate rotation, rollback, private authentication and disaster recovery
 were not exercised live.
