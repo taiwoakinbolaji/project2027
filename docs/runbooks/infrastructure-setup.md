@@ -165,7 +165,7 @@ If the API points to port 6443 or authentication fails, check
 [client selection](k3d.md#missing-kubernetes-context) before provisioning.
 
 To reproduce GitOps on a healthy cluster, follow the [Argo CD runbook](argocd.md)
-through installation, access review, registration and manual sync.
+through installation, access review, paused registration and Nginx auto-sync activation.
 `make up` provisions the cluster only. After onboarding, use Argo CD as
 the sole owner of Nginx and its quota and defaults. The manual
 [workload exercises](workload-basics.md) require a separate ownership review.

@@ -35,6 +35,12 @@ from your current checkout before pulling. Avoid discarding existing work.
 
 ## Required CI checks
 
+Changes in `tests/kubernetes/workload-basics/` can deploy automatically
+when merged to `main`. Review `kubectl kustomize tests/kubernetes/workload-basics`
+before approval, including quota and defaults for all pods in `platform-lab`.
+The Application excludes the Namespace. Check [convergence](runbooks/argocd.md#verify-auto-sync)
+after merge. Changes under `clusters/local/` still need operator registration.
+
 Wait for **YAML lint** and **Kubernetes schemas** on the latest pull
 request revision before merging. A push and an open PR can generate two
 runs. Inspect the PR run in Checks, including its merge result. For a

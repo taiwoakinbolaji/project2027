@@ -22,6 +22,11 @@ spec:
     server: https://kubernetes.default.svc
     namespace: platform-lab
   syncPolicy:
+    automated:
+      enabled: true
+      selfHeal: false
+      prune: false
+      allowEmpty: false
     syncOptions:
       - FailOnSharedResource=true
       - Prune=false

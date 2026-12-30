@@ -51,7 +51,7 @@ terminals. Stop at any unexpected result.
 
 ### GitOps
 
-See the [Argo CD runbook](argocd.md) for ownership checks and manual sync.
+See the [Argo CD runbook](argocd.md) for ownership checks and Nginx auto-sync.
 These targets always use the dedicated client, even if the shell selects a different file.
 
 | Example | Underlying operation | Expected result |
