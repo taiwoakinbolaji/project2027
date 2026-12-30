@@ -207,7 +207,9 @@ were distributed as follows.
 
 K3s reported 14 AddOns and three HelmChart objects. The Gateway API CRDs,
 Traefik CRDs and Traefik installation Jobs all completed. Helm reported
-three deployed releases and there were no HelmChartConfig overrides.
+three deployed releases at this baseline and there were no HelmChartConfig overrides.
+The later [Argo CD bootstrap](../decisions/0004-local-gitops.md) adds a
+separate operator-managed Helm release outside the K3s add-ons.
 The live Traefik image was 3.8.1 while the chart advertised app version
 3.7.19. Use the running image for the binary inventory. Chart metadata
 alone does not tell you which image is running.

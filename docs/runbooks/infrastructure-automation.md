@@ -42,11 +42,24 @@ terminals. Stop at any unexpected result.
 
 | Example | Underlying operation | Expected result |
 | --- | --- | --- |
-| `make ci` | Run the three targeted validation checks below. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
+| `make ci` | Run the four targeted validation checks below. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
 | `make validate-yaml` | Lint repository YAML with the [shared rules](../../.yamllint.yaml). | No errors. Unrendered templates are excluded. |
 | `make validate-kubernetes` | Render Kustomize directories and check those resources and standalone manifests. | Strict Kubeconform summaries show zero errors, invalid or skipped resources. |
 | `make validate-helm` | Verify Helm, check dependency pins and locks, lint and render charts, then check their schemas. | All charts pass or an empty application directory reports a skip. |
+| `make validate-argocd` | Verify the chart archive, lint it and extract the two CRD schemas for strict validation. | GitOps policies, custom resources and namespace access pass without cluster access. |
 | `make render-helm` | Preview [application packages](../../README.md#helm-packaging) locally. Add `APP=name` to select one application directory. | YAML on stdout when present. Unknown names fail. Keep output private. |
+
+### GitOps
+
+See the [Argo CD runbook](argocd.md) for ownership checks and manual sync.
+These targets always use the dedicated client, even if the shell selects a different file.
+
+| Example | Underlying operation | Expected result |
+| --- | --- | --- |
+| `make argocd-install` | Bootstrap the verified Helm chart. | Install once or reuse the deployed release. No workload sync. |
+| `make argocd-upgrade` | Apply reviewed chart and values changes through Helm. | A new release revision after a successful upgrade. |
+| `make argocd-status` | Inspect release, rollouts, projects and applications. | Four active components Ready. Check sync and health columns separately. |
+| `make argocd-dashboard` | Forward the internal HTTPS Service to loopback. | Local port 9090 until Ctrl-C. Override with `ARGOCD_PORT`. |
 
 ### Advanced operations
 

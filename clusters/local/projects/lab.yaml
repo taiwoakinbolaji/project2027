@@ -1,0 +1,23 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: project2027
+  namespace: argocd
+spec:
+  sourceRepos:
+    - https://github.com/taiwoakinbolaji/project2027.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: platform-lab
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+    - group: ""
+      kind: Service
+    - group: networking.k8s.io
+      kind: Ingress
+    - group: ""
+      kind: ResourceQuota
+    - group: ""
+      kind: LimitRange

@@ -1,7 +1,11 @@
 # Workload basics on project2027
 
 This optional exercise uses `platform-lab` on the dedicated cluster.
-Nginx has no persistent data, public endpoint or GitOps controller.
+Nginx has no persistent data or public endpoint. Check `make argocd-status`
+first if GitOps is installed. When the `nginx` Application exists, use
+[manual GitOps sync](argocd.md#review-and-sync-manually) for deployment and
+restoration. Limit this guide to read-only inspection and connectivity checks
+until a deliberate ownership handover. Skip direct apply, mutation and cleanup.
 The [storage lab](storage-basics.md) can leave persistent claims here.
 If you ran [security basics](security-basics.md), [revoke the reader](security-basics.md#revoke-the-reader)
 before a namespace reset.
@@ -984,6 +988,9 @@ The [production design notes](../architecture/kubernetes-cluster.md#placement-an
 explain where permanent labels and scheduling policies would belong.
 
 ## Clean up safely
+
+Stop here if Argo CD owns Nginx or the namespace policies. Never delete
+the namespace under a registered Application.
 
 Stop port forwarding and watches. Finish [network cleanup](#remove-network-diagnostics).
 Check names, ownership and labels

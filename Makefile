@@ -1,7 +1,9 @@
 SHELL := /bin/bash
 .NOTPARALLEL:
 LIFECYCLE := preflight up status down infra-up cluster-create cluster-start cluster-stop kubeconfig cluster-delete
-MANIFESTS := validate-kubernetes validate-helm render-helm
+MANIFESTS := validate-kubernetes validate-helm render-helm validate-argocd
+ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard
+.PHONY: $(ARGOCD)
 .PHONY: help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
 
 help:
@@ -32,7 +34,14 @@ help-all: help
 	  '  make validate-yaml        Lint repository YAML' \
 	  '  make validate-kubernetes  Render Kustomize and check standard manifests' \
 	  '  make validate-helm        Lint, render and schema-check application charts' \
+	  '  make validate-argocd      Check the bootstrap chart and GitOps resources' \
 	  '  make render-helm          Print rendered YAML (optional APP=name)' \
+	  '' \
+	  'GitOps (manual sync)' \
+	  '  make argocd-install       Install the pinned chart on the dedicated cluster' \
+	  '  make argocd-upgrade       Apply a reviewed chart or values change' \
+	  '  make argocd-status        Inspect components, projects and applications' \
+	  '  make argocd-dashboard     Forward HTTPS to 127.0.0.1:9090 (ARGOCD_PORT overrides)' \
 	  '' \
 	  'Advanced operations' \
 	  '  make infra-up             Initialise or start only the Colima VM' \
@@ -51,6 +60,9 @@ help-all: help
 $(LIFECYCLE):
 	@/bin/bash scripts/infra.sh $@
 
+$(ARGOCD):
+	@/bin/bash scripts/argocd.sh $@
+
 # Compatibility aliases for older callers.
 doctor: preflight
 infra-down: down
@@ -64,7 +76,7 @@ validate-yaml:
 $(MANIFESTS):
 	@/bin/bash scripts/validate-manifests.sh $@
 
-ci: validate-yaml validate-kubernetes validate-helm
+ci: validate-yaml validate-kubernetes validate-helm validate-argocd
 
 # validate-yaml already linted the checkout. Standalone Git hooks still run it.
 validate: ci

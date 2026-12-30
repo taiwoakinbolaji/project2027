@@ -78,3 +78,13 @@ lab_k3d() {
 lab_kubectl() {
   kubectl --kubeconfig="$CONFIG" --context="$KUBE_CONTEXT" --request-timeout=5s "$@"
 }
+
+# Installation and offline rendering use the same upstream archive.
+fetch_argocd_chart() {
+  local pin version checksum
+  pin=$(yaml_json "$ROOT/bootstrap/argocd/chart.yaml")
+  version=$(jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' <<<"$pin")
+  checksum=$(jq -er '.sha256 | select(test("^[0-9a-f]{64}$"))' <<<"$pin")
+  curl -fsSL --retry 3 "https://github.com/argoproj/argo-helm/releases/download/argo-cd-$version/argo-cd-$version.tgz" -o "$1"
+  echo "$checksum  $1" | shasum -a 256 -c -
+}

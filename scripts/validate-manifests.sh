@@ -80,9 +80,66 @@ helm_charts() {
   fi
 }
 
+validate_argocd() (
+  require_tools curl shasum kubeconform
+  /bin/bash "$ROOT/scripts/helm-cli.sh" check
+  work=$(mktemp -d)
+  trap 'rm -rf -- "${work:?}"' EXIT
+  fetch_argocd_chart "$work/chart.tgz"
+  options=(--namespace argocd --kube-version "$version" -f bootstrap/argocd/values.yaml)
+  helm lint "$work/chart.tgz" --strict "${options[@]}"
+  # Extract schemas from the exact CRDs installed by this chart. Close typed
+  # objects to catch unknown fields while preserving open maps and extensions.
+  helm template argocd "$work/chart.tgz" "${options[@]}" \
+    --show-only templates/crds/crd-application.yaml --show-only templates/crds/crd-appproject.yaml |
+    ruby -ryaml -rjson -e '
+      def strict(schema)
+        if schema["properties"] && !schema["x-kubernetes-preserve-unknown-fields"]
+          schema["additionalProperties"] = false unless schema.key?("additionalProperties")
+          schema["properties"].each_value { |field| strict(field) }
+        end
+        strict(schema["items"]) if schema["items"]
+      end
+      YAML.load_stream(STDIN.read).each do |doc|
+        crd = doc.fetch("spec")
+        crd.fetch("versions").select { |v| v["served"] }.each do |v|
+          schema = v.fetch("schema").fetch("openAPIV3Schema")
+          strict(schema)
+          kind = crd.fetch("names").fetch("kind").downcase
+          abort "Unexpected CRD" unless %w[application appproject].include?(kind) && v.fetch("name") == "v1alpha1"
+          File.write("#{ARGV[0]}/#{kind}-v1alpha1.json", JSON.generate(schema))
+        end
+      end
+    ' "$work"
+  projects=(clusters/local/projects/*.yaml clusters/local/projects/*.yml)
+  apps=(clusters/local/applications/*.yaml clusters/local/applications/*.yml)
+  ((${#projects[@]} && ${#apps[@]})) || die "Missing AppProject or Application manifests."
+  kubeconform -strict -summary -verbose -schema-location "$work/{{.ResourceKind}}-{{.ResourceAPIVersion}}.json" \
+    "${projects[@]}" "${apps[@]}"
+  for project in "${projects[@]}"; do
+    yaml_json "$project" | jq -e '
+      .apiVersion=="argoproj.io/v1alpha1" and .kind=="AppProject" and .metadata.namespace=="argocd" and
+      .metadata.name=="project2027" and .spec.sourceRepos==["https://github.com/taiwoakinbolaji/project2027.git"] and
+      .spec.destinations==[{"server":"https://kubernetes.default.svc","namespace":"platform-lab"}] and
+      (.spec.clusterResourceWhitelist | length==0) and (.spec.namespaceResourceWhitelist | length>0 and
+        all(.[]; .group!="*" and .kind!="*"))
+    ' >/dev/null || die "Expected a restricted local AppProject in $project."
+  done
+  for app in "${apps[@]}"; do
+    yaml_json "$app" | jq -e --argjson policy "$(yaml_json "${projects[0]}")" '
+      .apiVersion=="argoproj.io/v1alpha1" and .kind=="Application" and .metadata.namespace=="argocd" and
+      .spec.source.repoURL==$policy.spec.sourceRepos[0] and .spec.destination==$policy.spec.destinations[0] and
+      .spec.project=="project2027" and .spec.source.targetRevision=="main" and .spec.sources==null and
+      .spec.syncPolicy.automated==null and .operation==null
+    ' >/dev/null || die "Expected a manual project2027 Application tracking main in $app."
+  done
+  validate_resources clusters/local/access.yaml
+)
+
 shopt -s nullglob
 case "${1:-}" in
   validate-kubernetes) validate_kubernetes ;;
+  validate-argocd) validate_argocd ;;
   validate-helm | render-helm) helm_charts "$1" ;;
-  *) die "Expected validate-kubernetes, validate-helm or render-helm." ;;
+  *) die "Unknown manifest target. Run make help-all." ;;
 esac

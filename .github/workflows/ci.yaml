@@ -53,3 +53,5 @@ jobs:
         run: HELM_BIN_DIR="$RUNNER_TEMP/tools" make install-helm
       - name: Lint Helm charts and validate rendered Kubernetes resources
         run: make validate-helm
+      - name: Check Argo CD bootstrap and validate GitOps manifests against its CRDs
+        run: make validate-argocd
