@@ -1,14 +1,13 @@
 #!/bin/bash
 # Sourced by validate-kubernetes.sh to share its Kubernetes version and strict schemas.
 
-project_helm() { /bin/bash "$ROOT/scripts/helm.sh" "$@"; }
-
 helm_charts() {
   local mode=$1 version=$2 chart release metadata count=0
   local -a options
+  /bin/bash "$ROOT/scripts/helm.sh" check
   if [[ "$mode" == validate-helm ]]; then
     require_tools kubeconform
-    project_helm version --short
+    helm version --short
   fi
 
   for chart in applications/*/; do
@@ -21,17 +20,17 @@ helm_charts() {
       [[ -s "$chart/Chart.lock" ]] || die "Missing $chart/Chart.lock. Review and lock dependencies first."
       jq -e 'all(.dependencies[]; .version | test("^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?$"))' \
         <<<"$metadata" >/dev/null || die "Pin exact dependency versions in $chart/Chart.yaml."
-      project_helm dependency build "$chart" >&2
+      helm dependency build "$chart" >&2
     fi
 
     options=(--namespace "$release" --kube-version "$version")
     if [[ -f "$chart/values-local.yaml" ]]; then options+=(-f "$chart/values-local.yaml"); fi
     if [[ "$mode" == validate-helm ]]; then
       log "Checking $chart against Kubernetes $version (strict)"
-      project_helm lint "$chart" --strict --with-subcharts "${options[@]}"
-      project_helm template "$release" "$chart" --include-crds "${options[@]}" | validate_resources
+      helm lint "$chart" --strict --with-subcharts "${options[@]}"
+      helm template "$release" "$chart" --include-crds "${options[@]}" | validate_resources
     else
-      project_helm template "$release" "$chart" --include-crds "${options[@]}"
+      helm template "$release" "$chart" --include-crds "${options[@]}"
     fi
     count=$((count + 1))
   done

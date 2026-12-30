@@ -49,5 +49,7 @@ jobs:
           chmod +x kubectl kubeconform
           echo "$PWD" >> "$GITHUB_PATH"
       - run: make validate-kubernetes
+      - name: Install pinned Helm on the runner
+        run: HELM_BIN_DIR="$RUNNER_TEMP/tools" make install-helm
       - name: Lint Helm charts and validate rendered Kubernetes resources
         run: make validate-helm

@@ -25,6 +25,7 @@ terminals. Stop at any unexpected result.
 | `make infra-down` | Check running containers, stop the cluster, verify no containers remain running, then `colima stop --profile project2027`. | Dedicated VM reports stopped. A failed cluster stop or another running workload blocks VM shutdown. |
 | `make up` | Ensure the VM, then run the same logic as `cluster-create`. | A healthy cluster or a diagnostic at the failed step. Repeated runs reuse running resources. |
 | `make down` | Same ordered shutdown as `infra-down`. | Releases VM resources without deleting the cluster. Repeating is safe. |
+| `make install-helm` | [Install or upgrade the shared Helm CLI](../../README.md#install-and-validate) explicitly. | `helm version --short` reports the pinned version. No Kubernetes operations. |
 | `make ci` | Run [YAML and Kubernetes validation](../../README.md#continuous-integration), including `make validate-helm`. | Both checks pass using the pinned schema source. |
 | `make render-helm` | Preview [application packages](../../README.md#helm-packaging) locally. | YAML on stdout when present. An empty application directory reports a skip. |
 | `make validate` | Run `make ci` followed by `/bin/bash scripts/validate.sh`. | Static checks, mock tests, Git checks and hooks pass without a live cluster. Formatting hooks can edit working files. |
