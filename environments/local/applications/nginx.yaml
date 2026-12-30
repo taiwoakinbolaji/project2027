@@ -1,3 +1,5 @@
+# Follow docs/runbooks/argocd.md to register or update this Application manually.
+# Auto-sync watches the workload path below. It cannot update this file's settings.
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -8,6 +10,7 @@ spec:
   source:
     repoURL: https://github.com/taiwoakinbolaji/project2027.git
     targetRevision: main
+    # This directory under tests/ supplies the running lab's desired state.
     path: tests/kubernetes/workload-basics
     kustomize:
       # Leave namespace ownership with the operator, including any unrelated PVCs.
@@ -22,6 +25,8 @@ spec:
     server: https://kubernetes.default.svc
     namespace: platform-lab
   syncPolicy:
+    # Sync changed Git revisions. Leave live drift at the same revision and
+    # resources removed from Git for the operator to review.
     automated:
       enabled: true
       selfHeal: false

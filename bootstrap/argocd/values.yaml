@@ -1,3 +1,5 @@
+# Local overrides for the upstream chart. Apply reviewed changes with
+# make argocd-upgrade. The Nginx Application watches a different Git path.
 global:
   domain: argocd.localhost
   image:
@@ -17,6 +19,8 @@ configs:
       - apiGroups: [networking.k8s.io]
         kinds: [Ingress]
 
+# The lab uses local login and one explicitly registered Application.
+# Disable Dex and notifications and scale ApplicationSet to zero to save VM memory.
 dex:
   enabled: false
 notifications:
@@ -62,6 +66,8 @@ extraObjects:
 
 server:
   replicas: 1
+  # Traefik reaches this internal Service through the TCP route above.
+  # Enabling the chart's HTTP Ingress would add a second route to the dashboard.
   service:
     type: ClusterIP
   ingress:

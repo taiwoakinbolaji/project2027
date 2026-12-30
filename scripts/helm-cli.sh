@@ -34,6 +34,8 @@ esac
 
 bin=${HELM_BIN_DIR:-/usr/local/bin}
 if [[ "$actual" != "$version" ]]; then
+  # Avoid shadowing a package-managed Helm on the Mac. CI has a disposable
+  # bin directory at the front of PATH for the duration of the job.
   if [[ "${GITHUB_ACTIONS:-}" != true && -n "$current" && "$current" != "$bin/helm" ]]; then
     die "Helm already exists at $current. Upgrade it with its package manager."
   fi

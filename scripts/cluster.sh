@@ -50,6 +50,7 @@ check_host_ports() {
 check_ports() {
   local port guest
   local IFS=,
+  # A port can be free on the Mac but already in use inside the Colima VM.
   check_host_ports
   guest=$(colima ssh --profile "$LAB" -- ss -H -lnt) || die "Cannot inspect VM listeners."
   for port in $PORTS; do
@@ -62,6 +63,8 @@ check_ports() {
 
 check_creation() {
   local objects names
+  # A missing K3d inventory entry can still leave Docker volumes or client
+  # credentials behind. Reusing the name could hide a recovery problem.
   check_ports
   objects=$(docker ps -a --filter "name=k3d-$LAB-" --format '{{.Names}}')
   [[ -z "$objects" ]] || die "Existing lab containers found. Check the dedicated Docker inventory."
@@ -78,6 +81,8 @@ check_creation() {
 }
 
 ensure_cluster() {
+  # "up" and "cluster-create" may provision a missing cluster. "cluster-start"
+  # is for resuming one whose existing state and data the operator expects.
   case "$CLUSTER_STATE" in
     missing)
       [[ "$1" != cluster-start ]] || die "Cluster missing on $DOCKER_NAME. Check ownership before make cluster-create."
@@ -98,6 +103,7 @@ ensure_cluster() {
   [[ "$CLUSTER_STATE" == running ]] || die "K3d did not report a running cluster."
   check_topology
   register_context
+  # Running node containers can precede API readiness and add-on startup.
   wait_for_health
 }
 

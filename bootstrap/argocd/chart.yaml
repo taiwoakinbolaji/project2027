@@ -1,2 +1,4 @@
+# scripts/common.sh uses this pin to download and verify the upstream Helm archive.
+# Change both fields together. The Argo CD container image is pinned in values.yaml.
 version: 10.21.1
 sha256: 5b36dca3e68b202ee2ff379a1abed760599039d04715e2cf4d3d042e7abfcecc

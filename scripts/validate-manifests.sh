@@ -60,6 +60,8 @@ helm_charts() {
     fi
     [[ -f "$chart/Chart.yaml" ]] || die "Missing $chart/Chart.yaml."
     metadata=$(yaml_json "$chart/Chart.yaml")
+    # Build dependencies from the reviewed lock. Resolving new versions belongs
+    # in a deliberate chart update, outside validation.
     if jq -e '(.dependencies // []) | length > 0' <<<"$metadata" >/dev/null; then
       [[ -s "$chart/Chart.lock" ]] || die "Missing $chart/Chart.lock. Review and lock dependencies first."
       jq -e 'all(.dependencies[]; .version | test("^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?$"))' \
@@ -135,11 +137,15 @@ validate_argocd() (
         end
       end
     ' "$work"
+  # Only local has a registered GitOps configuration. Each future environment
+  # needs its own reviewed destinations and permissions before joining this check.
   projects=(environments/local/projects/*.yaml environments/local/projects/*.yml)
   apps=(environments/local/applications/*.yaml environments/local/applications/*.yml)
   ((${#projects[@]} && ${#apps[@]})) || die "Missing AppProject or Application manifests."
   kubeconform -strict -summary -verbose -schema-location "$work/{{.ResourceKind}}-{{.ResourceAPIVersion}}.json" \
     "${projects[@]}" "${apps[@]}"
+  # A schema-valid manifest can still grant wildcard access or target the wrong
+  # repository. Check the lab's policy separately from the upstream CRDs.
   for project in "${projects[@]}"; do
     yaml_json "$project" | jq -e '
       .apiVersion=="argoproj.io/v1alpha1" and .kind=="AppProject" and .metadata.namespace=="argocd" and

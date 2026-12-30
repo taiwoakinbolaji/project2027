@@ -1,13 +1,19 @@
+# Argo CD builds this directory from main. Review the full render with
+# kubectl kustomize tests/kubernetes/workload-basics before merging changes.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: platform-lab
 resources:
+  # Standalone setup creates the Namespace. Argo CD omits it from its render
+  # because other exercises share platform-lab and its lifecycle.
   - namespace.yaml
   - limitrange.yaml
   - resourcequota.yaml
   - deployment.yaml
   - service.yaml
   - ingress.yaml
+# Kustomize supplies matching Deployment and Service selectors and pod labels.
+# Changing these pairs also changes the immutable Deployment selector.
 labels:
   - pairs:
       app.kubernetes.io/name: nginx

@@ -2,11 +2,14 @@ apiVersion: k3d.io/v1alpha5
 kind: Simple
 metadata:
   name: project2027
+# The server runs the control plane. Two agents let us test cross-node scheduling.
 servers: 1
 agents: 2
 # K3s v1.37.4+k3s1, multi-platform index including linux/arm64.
 image: docker.io/rancher/k3s:v1.37.4-k3s1@sha256:df13d70f3ae9f8b4fc60516ef6c78d6f7da7367e41016611ed9a7f2e9b804f9a
 
+# Bind the API and ingress to Mac loopback. Only the load balancer publishes
+# ingress ports, so adding workers does not require more host ports.
 kubeAPI:
   host: "127.0.0.1"
   hostIP: "127.0.0.1"
@@ -21,6 +24,8 @@ options:
   k3d:
     wait: true
     timeout: 5m
+  # scripts/kubernetes-runtime.sh registers access after verifying the engine
+  # and port bindings. Leave the user's active kubectl context alone.
   kubeconfig:
     updateDefaultKubeconfig: false
     switchCurrentContext: false

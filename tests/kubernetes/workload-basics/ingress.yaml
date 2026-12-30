@@ -6,6 +6,8 @@ metadata:
     traefik.ingress.kubernetes.io/router.entrypoints: web
 spec:
   ingressClassName: traefik
+  # Test the host rule through K3d without editing /etc/hosts.
+  # curl --resolve nginx.lab.test:8080:127.0.0.1 http://nginx.lab.test:8080/
   rules:
     - host: nginx.lab.test
       http:

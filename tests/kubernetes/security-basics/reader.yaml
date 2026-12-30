@@ -11,6 +11,7 @@ metadata:
   name: pod-reader
   namespace: platform-lab
 rules:
+  # Pod logs use a separate pods/log subresource. This Role only reads pod objects.
   - apiGroups: [""]
     resources: [pods]
     verbs: [get, list, watch]

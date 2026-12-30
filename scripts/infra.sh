@@ -3,6 +3,8 @@ set -euo pipefail
 umask 077
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# These modules share the settings and inspection results of this one invocation.
+# Follow main() below to see which actions can change the VM or cluster.
 # shellcheck source=scripts/common.sh
 source "$HERE/common.sh"
 # shellcheck source=scripts/colima.sh
@@ -45,6 +47,7 @@ main() {
   require_tools colima docker k3d kubectl jq ruby lsof
   if [[ "$action" == preflight ]]; then require_tools make git shellcheck shfmt yamllint kubeconform pre-commit; fi
   [[ "$BASE" == /* ]] || die "Set COLIMA_HOME to an absolute directory."
+  # Ignore the caller's Docker target until connect_docker verifies the lab socket.
   unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_TLS COLIMA_PROFILE
   STAGE=""
   WORK=$(mktemp -d /private/tmp/project2027-infra.XXXXXXXX)
@@ -58,6 +61,8 @@ main() {
   esac
   if [[ "$action" == preflight ]]; then preflight; fi
   inspect_profile
+  # Configuration drift blocks startup. Keep diagnostics and shutdown available
+  # so an operator can investigate without first rewriting the profile.
   check_profile || drift=1
   if [[ "$VM_STATE" != Running && ("$action" == preflight || "$action" == up) ]]; then
     check_host_ports
@@ -85,6 +90,7 @@ main() {
     return 1
   fi
 
+  # Only query K3d once the dedicated Docker engine has been identified.
   inspect_cluster
   case "$action" in
     down) stop_profile ;;

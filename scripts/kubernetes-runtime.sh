@@ -1,5 +1,7 @@
 #!/bin/bash
 
+# A merged KUBECONFIG can read several files, but registration needs one
+# unambiguous destination for the update and its private backup.
 select_config() {
   CONFIG=${KUBECONFIG:-$HOME/.kube/$LAB.yaml}
   [[ "$CONFIG" != *:* ]] || die "Multiple KUBECONFIG paths. Select one file outside Git for this command."
@@ -41,6 +43,8 @@ register_context() {
   check_binding
   dir=$(dirname "$CONFIG")
   mkdir -p "$dir"
+  # Stage beside the destination so the final rename stays on one filesystem.
+  # Until the merge passes every check, the original file remains in place.
   STAGE=$(mktemp "$dir/.project2027.XXXXXXXX")
   if [[ -f "$CONFIG" ]]; then
     cp "$CONFIG" "$WORK/original"
@@ -58,6 +62,8 @@ register_context() {
   lab_k3d kubeconfig merge "$LAB" --output "$STAGE" --update=true --kubeconfig-switch-context=false >/dev/null
   CONFIG="$STAGE" verify_config || die "Generated kubeconfig did not match the lab. Original preserved."
   config_snapshot "$STAGE" "$WORK/after"
+  # Exclude only the lab entries. Compare by name because a merge can reorder
+  # the lists even when all other contexts and credentials are unchanged.
   jq -es --arg ctx "$KUBE_CONTEXT" '
     def others:
       [(.contexts // [] | map(select(.name!=$ctx)) | sort_by(.name)),
@@ -128,6 +134,8 @@ controllers_ready() {
   log "System controllers: packaged deployments available, Traefik ServiceLB Ready on $EXPECTED nodes"
 }
 
+# Startup retries transient failures. "make status" calls check_health once
+# so a diagnostic request returns the current failure immediately.
 wait_for_health() {
   local deadline=$((SECONDS + WAIT_SECONDS))
   log "Waiting up to $TIMEOUT for $API, $EXPECTED Ready nodes, system pods and storage."
@@ -159,6 +167,7 @@ check_health() {
   pods=$(lab_kubectl -n kube-system get pods -o json) || return 1
   log "System pods:"
   jq -r '.items[] | "  \(.metadata.name) \(.status.phase) \(if any(.status.conditions[]?; .type=="Ready" and .status=="True") then "Ready" else "" end)"' <<<"$pods"
+  # Completed K3s installation Jobs leave successful pods with no Ready containers.
   if ! jq -e '(.items|length)>0 and all(.items[]; .status.phase=="Succeeded" or
       (.status.phase=="Running" and any(.status.conditions[]?; .type=="Ready" and .status=="True")))' <<<"$pods" >/dev/null; then
     warn "System pods still converging or unhealthy. Inspect kube-system and rerun make status."

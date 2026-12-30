@@ -38,6 +38,8 @@ yaml_json() {
   ' "$1"
 }
 
+# Derive expected node counts, ports and timeouts from the same file K3d reads.
+# Reject unsafe settings here, before a lifecycle command can act on them.
 read_settings() {
   local cfg
   cfg=$(yaml_json "$CLUSTER_YAML")

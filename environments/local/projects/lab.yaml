@@ -1,3 +1,5 @@
+# Argo CD checks this policy when an Application requests a source and destination.
+# Kubernetes separately checks the controller's permissions from ../access.yaml.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
@@ -9,6 +11,7 @@ spec:
   destinations:
     - server: https://kubernetes.default.svc
       namespace: platform-lab
+  # Keep cluster-wide resources, including the Namespace itself, operator-managed.
   clusterResourceWhitelist: []
   namespaceResourceWhitelist:
     - group: apps

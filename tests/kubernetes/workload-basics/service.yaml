@@ -4,6 +4,8 @@ metadata:
   name: nginx
 spec:
   type: ClusterIP
+  # Ingress targets this Service port. targetPort resolves the named port
+  # on the pods selected by the labels in kustomization.yaml.
   ports:
     - name: http
       port: 80

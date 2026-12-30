@@ -5,6 +5,8 @@ metadata:
 spec:
   serviceName: storage-demo
   replicas: 1
+  # Retain the PVC on scale-down or StatefulSet deletion. The data still lives
+  # on one K3d node and needs a separate backup before cluster deletion.
   persistentVolumeClaimRetentionPolicy:
     whenDeleted: Retain
     whenScaled: Retain
@@ -43,6 +45,8 @@ spec:
             exec:
               command: ["sh", "-c", "test -w /data"]
             periodSeconds: 5
+  # Ordinal 0 reuses data-storage-demo-0 after pod replacement. The claim
+  # binds to local storage when the scheduler selects a node for its first pod.
   volumeClaimTemplates:
     - metadata:
         name: data

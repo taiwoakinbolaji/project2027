@@ -3,6 +3,8 @@ kind: LimitRange
 metadata:
   name: container-defaults
 spec:
+  # Admission fills missing container requests and limits before quota checks.
+  # The Nginx container declares its own values explicitly.
   limits:
     - type: Container
       defaultRequest:

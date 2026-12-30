@@ -8,6 +8,8 @@ a 100 GiB runtime disk, a separate root disk and sufficient host memory.
 Already installed? Start with [engine inventory](#2-identify-the-owner).
 For the rationale see [Colima](../architecture/local-infrastructure.md)
 and [K3s on K3d](../architecture/kubernetes-cluster.md).
+To follow the code while setting up, start with the
+[Make targets](../../Makefile) and [trace the startup checks](infrastructure-automation.md#what-the-automation-checks).
 
 ## 1. Install tools and clone
 

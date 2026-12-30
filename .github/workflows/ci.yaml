@@ -1,5 +1,7 @@
 name: CI
 
+# Branch pushes check the commit. Pull requests also check the proposed merge.
+# These jobs validate repository content without credentials for the local lab.
 on:
   push:
   pull_request:
@@ -9,6 +11,7 @@ on:
 permissions:
   contents: read
 
+# main requires both job names below. Coordinate any rename with branch protection.
 jobs:
   yaml:
     name: YAML lint
@@ -49,6 +52,7 @@ jobs:
           chmod +x kubectl kubeconform
           echo "$PWD" >> "$GITHUB_PATH"
       - run: make validate-kubernetes
+      # Use the same Helm pin as macOS, installed in this runner's temporary PATH.
       - name: Install pinned Helm on the runner
         run: HELM_BIN_DIR="$RUNNER_TEMP/tools" make install-helm
       - name: Lint Helm charts and validate rendered Kubernetes resources
