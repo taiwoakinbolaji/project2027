@@ -88,12 +88,14 @@ read-only jobs use no cluster credentials and deploy nothing.
 From the checkout root on macOS, install missing tools and check versions
 against the [tested baseline](docs/runbooks/infrastructure-setup.md#1-install-tools-and-clone).
 Make, Bash and Ruby with YAML and JSON support are also required.
+Read [Helm setup](#install-and-validate) before replacing a shared client.
 
 ```sh
 brew install yamllint kubeconform kubernetes-cli jq
 yamllint --version
 kubeconform -v
 kubectl version --client
+make install-helm
 make ci
 ```
 
@@ -122,18 +124,42 @@ Do not operate those releases with the commands below.
 
 ### Install and validate
 
-From the repository root in zsh, use the [project client](scripts/helm.sh).
-First use downloads the official [Helm 4.3.3 release](https://github.com/helm/helm/releases/tag/v4.3.3)
-for macOS ARM64 or Linux AMD64, checks its SHA-256 before extraction and
-caches it under `${XDG_CACHE_HOME:-$HOME/.cache}/project2027/helm/`.
-It leaves system Helm and PATH unchanged. This [Helm minor supports Kubernetes 1.37](https://helm.sh/docs/topics/version_skew/).
+Use one `helm` on PATH for Terminal, Make and release operations.
+The [installer](scripts/helm.sh) pins [Helm 4.3.3](https://github.com/helm/helm/releases/tag/v4.3.3)
+for [Kubernetes 1.37](https://helm.sh/docs/topics/version_skew/).
+From the checkout root in zsh, inspect the existing installation.
 
 ```sh
-lab_helm() { /bin/bash scripts/helm.sh "$@"; }
-lab_helm version --short
+type -a helm
+```
+
+No result is normal on a fresh Mac. On Apple Silicon, `make install-helm`
+installs into `/usr/local/bin/helm` or replaces a standalone binary there.
+This affects other projects. Check their Helm version and plugin requirements
+first. For a Homebrew or other package-managed client, use its manager to
+obtain the pinned version and avoid installing another copy. Stop if multiple
+paths appear and resolve ownership before upgrading.
+
+```sh
+make install-helm
+type -a helm
+helm version --short
 make validate-helm
 make render-helm
 ```
+
+The installer checks the downloaded archive against its pinned SHA-256
+and verifies the extracted version before installing. Only the system
+directory and binary installation may prompt for administrator access.
+Run Make as your own user. An existing matching client is reused. After
+verifying `/usr/local/bin/helm`, the installer removes only a byte-identical
+old project cache binary for this version. Helm settings, plugins and releases
+stay in place. For a rollback, reinstall the previous verified release in
+the same location. Validation requires the version pinned in this checkout.
+
+Routine checks never install Helm. A missing or mismatched binary stops
+validation. GitHub Actions runs the installer separately in its temporary
+tools directory on Linux AMD64.
 
 Expect `v4.3.3` with build metadata. With no charts both targets report
 the skip and render no YAML. With charts, validation requires strict lint,
@@ -152,7 +178,7 @@ as an exact dependency in `Chart.yaml` when packaging with a parent chart.
 Only add custom templates for requirements the upstream chart cannot meet.
 
 - `Chart.yaml` records package metadata and exact dependency versions.
-  After an intentional dependency change, run `lab_helm dependency update "$chart"`
+  After an intentional dependency change, run `helm dependency update "$chart"`
   in the selected chart below and review and commit `Chart.lock`. Routine
   validation uses `helm dependency build` with that lock. Downloaded
   dependency archives stay out of Git. Charts without dependencies need no lock.
@@ -177,7 +203,7 @@ if [[ -f "$chart/values-local.yaml" ]]; then overrides=(-f "$chart/values-local.
 target=(--kubeconfig "$HOME/.kube/project2027.yaml" --kube-context k3d-project2027 --namespace "$app")
 app_kubectl() { kubectl --kubeconfig "$HOME/.kube/project2027.yaml" --context k3d-project2027 -n "$app" "$@"; }
 app_kubectl get namespace "$app"
-lab_helm list "${target[@]}"
+helm list "${target[@]}"
 app_kubectl get deployment,statefulset,service,ingress,pvc
 ```
 
@@ -205,7 +231,7 @@ case "$action" in
   upgrade) operation=(upgrade --reset-values) ;;
   *) echo "Stop and select a valid operation"; unset operation ;;
 esac
-lab_helm "${operation[@]}" "$app" "$chart" "${target[@]}" "${overrides[@]}" --dry-run=server --hide-secret --hide-notes
+helm "${operation[@]}" "$app" "$chart" "${target[@]}" "${overrides[@]}" --dry-run=server --hide-secret --hide-notes
 make render-helm APP="$app" | app_kubectl apply --dry-run=server --validate=strict -f - -o name
 ```
 
@@ -214,9 +240,9 @@ Expect `deployed` and a new revision. Inspect status and history without
 dumping values or manifests.
 
 ```sh
-lab_helm "${operation[@]}" "$app" "$chart" "${target[@]}" "${overrides[@]}" --wait --timeout 5m --hide-notes
-lab_helm status "$app" "${target[@]}" -o json | jq '{name,namespace,version,status:.info.status}'
-lab_helm history "$app" "${target[@]}"
+helm "${operation[@]}" "$app" "$chart" "${target[@]}" "${overrides[@]}" --wait --timeout 5m --hide-notes
+helm status "$app" "${target[@]}" -o json | jq '{name,namespace,version,status:.info.status}'
+helm history "$app" "${target[@]}"
 ```
 
 On a failed upgrade, inspect events with `app_kubectl get events --sort-by=.lastTimestamp`.
@@ -227,14 +253,14 @@ revision. Investigate before any removal.
 
 ```sh
 read -r 'revision?Known-good revision > '
-lab_helm rollback "$app" "$revision" "${target[@]}" --dry-run=server
+helm rollback "$app" "$revision" "${target[@]}" --dry-run=server
 ```
 
 After rollback approval, expect a new deployed revision and healthy Pods.
 
 ```sh
-lab_helm rollback "$app" "$revision" "${target[@]}" --wait --timeout 5m
-lab_helm history "$app" "${target[@]}"
+helm rollback "$app" "$revision" "${target[@]}" --wait --timeout 5m
+helm history "$app" "${target[@]}"
 app_kubectl get pods,pvc
 ```
 

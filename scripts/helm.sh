@@ -1,7 +1,26 @@
 #!/bin/bash
-# Keep the project client separate from the operator's system Helm installation.
+# Routine validation only checks PATH. Installation requires make install-helm.
 set -euo pipefail
 version=v4.3.3
+
+fail() {
+  echo "$*" >&2
+  exit 1
+}
+
+current=$(type -P helm || true)
+actual=missing
+if [[ -n "$current" ]]; then actual=$("$current" version --template '{{.Version}}'); fi
+
+case "${1:-check}" in
+  check)
+    [[ "$actual" == "$version" ]] || fail "Expected Helm $version on PATH, found $actual. Run make install-helm."
+    exit 0
+    ;;
+  install) ;;
+  *) fail "Usage: /bin/bash scripts/helm.sh [check|install]" ;;
+esac
+
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64)
     platform=darwin-arm64
@@ -11,22 +30,42 @@ case "$(uname -s)-$(uname -m)" in
     platform=linux-amd64
     sha=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
     ;;
-  *)
-    echo "No verified Helm archive for this platform." >&2
-    exit 1
-    ;;
+  *) fail "No verified Helm archive for this platform." ;;
 esac
 
-bin="${XDG_CACHE_HOME:-$HOME/.cache}/project2027/helm/$version-$platform"
-install_client() (
-  umask 077
-  mkdir -p "$bin"
-  work=$(mktemp -d "$bin/download.XXXXXXXX")
+bin=${HELM_BIN_DIR:-/usr/local/bin}
+if [[ "$actual" != "$version" ]]; then
+  if [[ "${GITHUB_ACTIONS:-}" != true && -n "$current" && "$current" != "$bin/helm" ]]; then
+    fail "Helm already exists at $current. Upgrade it with its package manager."
+  fi
+  [[ ! -L "$bin/helm" ]] || fail "Refusing to replace a symlink. Use its package manager."
+  [[ ":$PATH:" == *":$bin:"* ]] || fail "Add $bin to PATH before installing."
+
+  work=$(mktemp -d)
   trap 'rm -rf -- "${work:?}"' EXIT
   curl -fsSL --retry 3 "https://get.helm.sh/helm-$version-$platform.tar.gz" -o "$work/helm.tgz"
-  (cd "$work" && echo "$sha  helm.tgz" | shasum -a 256 -c - >&2)
+  (cd "$work" && echo "$sha  helm.tgz" | shasum -a 256 -c -)
   tar -xzf "$work/helm.tgz" -C "$work" "$platform/helm"
-  mv "$work/$platform/helm" "$bin/helm"
-)
-if [[ ! -x "$bin/helm" ]]; then install_client; fi
-"$bin/helm" "$@"
+  [[ $("$work/$platform/helm" version --template '{{.Version}}') == "$version" ]] ||
+    fail "Unexpected Helm version in archive."
+
+  if [[ -w "$bin" ]]; then
+    install -m 0755 "$work/$platform/helm" "$bin/helm"
+  else
+    [[ "$bin" == /usr/local/bin ]] || fail "Not writable: $bin"
+    if [[ ! -d "$bin" ]]; then sudo mkdir -p "$bin"; fi
+    sudo install -m 0755 "$work/$platform/helm" "$bin/helm"
+  fi
+  hash -r
+  [[ $(type -P helm) == "$bin/helm" ]] || fail "Another helm takes precedence on PATH."
+fi
+
+[[ $(helm version --template '{{.Version}}') == "$version" ]] || fail "Helm version verification failed."
+echo "Using $(type -P helm) ($version)"
+
+# Retire only the identical binary from the previous project installer.
+cached="${XDG_CACHE_HOME:-$HOME/.cache}/project2027/helm/$version-$platform/helm"
+if [[ $(type -P helm) == /usr/local/bin/helm && -f "$cached" && ! -L "$cached" ]] &&
+  cmp -s "$cached" /usr/local/bin/helm; then
+  rm -- "$cached"
+fi
