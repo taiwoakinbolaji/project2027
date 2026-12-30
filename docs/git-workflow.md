@@ -115,6 +115,9 @@ also validate the K3d schema and render the Nginx and storage exercises.
 pre-commit summary marks that hook as skipped. Standalone pre-commit runs
 and commits still lint selected YAML files.
 The required Kubernetes schemas job includes [Helm validation](../README.md#helm-packaging).
+It also runs `make validate-argocd` against the CRDs in the pinned bootstrap
+chart. Review [GitOps ownership](runbooks/argocd.md#ownership-and-recovery)
+before changing the project or application. CI has no deployment credentials.
 For a chart failure, run `make validate-helm` and inspect the affected
 render locally. Resolve missing locks or schemas before merging.
 [Kubernetes API validation](runbooks/workload-basics.md#validate-without-deploying)

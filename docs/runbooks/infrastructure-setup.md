@@ -164,10 +164,14 @@ before adding workloads. Complete the
 If the API points to port 6443 or authentication fails, check
 [client selection](k3d.md#missing-kubernetes-context) before provisioning.
 
-Once healthy, optionally follow [workload basics](workload-basics.md).
+To reproduce GitOps on a healthy cluster, follow the [Argo CD runbook](argocd.md)
+through installation, access review, registration and manual sync.
+`make up` provisions the cluster only. After onboarding, use Argo CD as
+the sole owner of Nginx and its quota and defaults. The manual
+[workload exercises](workload-basics.md) require a separate ownership review.
 Capture fresh resource measurements before deploying the exercise.
 Its Kustomization includes namespace-wide defaults and a quota. Use
-only a dedicated, disposable `platform-lab`. Check [scheduling capacity](workload-basics.md#check-capacity-before-a-taint)
+only the dedicated `platform-lab`. Check [scheduling capacity](workload-basics.md#check-capacity-before-a-taint)
 again before the optional node exercise.
 For the [networking lesson](workload-basics.md#networking-and-ingress),
 confirm the existing loopback bindings and check quota before starting

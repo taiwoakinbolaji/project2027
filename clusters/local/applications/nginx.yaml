@@ -1,0 +1,27 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nginx
+  namespace: argocd
+spec:
+  project: project2027
+  source:
+    repoURL: https://github.com/taiwoakinbolaji/project2027.git
+    targetRevision: main
+    path: tests/kubernetes/workload-basics
+    kustomize:
+      # Leave namespace ownership with the operator, including any unrelated PVCs.
+      patches:
+        - patch: |-
+            apiVersion: v1
+            kind: Namespace
+            metadata:
+              name: platform-lab
+            $patch: delete
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: platform-lab
+  syncPolicy:
+    syncOptions:
+      - FailOnSharedResource=true
+      - Prune=false

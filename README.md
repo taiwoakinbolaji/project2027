@@ -45,6 +45,7 @@ listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
 | [Make and Bash](docs/runbooks/infrastructure-automation.md) | Targets, safety checks, diagnostics and validation |
 | [Colima](docs/runbooks/colima.md) | VM lifecycle, configuration drift and Docker connectivity |
 | [K3d](docs/runbooks/k3d.md) | Cluster operations, access recovery, verification and rebuilding |
+| [Argo CD](docs/runbooks/argocd.md) | Bootstrap GitOps, inspect the local dashboard and review manual syncs |
 | [Health baseline](docs/architecture/kubernetes-cluster.md#initial-health-baseline) | Interpret node capacity, system usage and startup warnings |
 | [Workload basics](docs/runbooks/workload-basics.md) | Run the Nginx lab and practise [quota admission](docs/runbooks/workload-basics.md#namespace-governance) and [pod scheduling](docs/runbooks/workload-basics.md#scheduling-lab) |
 | [Networking and ingress](docs/runbooks/workload-basics.md#networking-and-ingress) | Trace [traffic paths](docs/architecture/kubernetes-cluster.md#trace-a-request) through pod IPs, DNS, Services and the local Traefik route |
@@ -63,8 +64,12 @@ See the decisions on [VM isolation](docs/decisions/0001-local-platform.md),
 
 [Continuous integration](#continuous-integration) validates the existing
 Kubernetes exercises without a running cluster.
-[Helm tooling](#helm-packaging) is ready for future applications. The
-repository currently owns no Helm releases.
+[Helm](#helm-packaging) bootstraps Argo CD in its own namespace.
+The [GitOps decision](docs/decisions/0004-local-gitops.md) describes how
+the restricted project tracks protected `main` with manual sync only.
+Use `make argocd-status` to inspect the installation and
+`make argocd-dashboard` for local HTTPS on port 9090. Follow the
+[runbook](docs/runbooks/argocd.md) for first installation and access.
 Nginx includes an HTTP route for `nginx.lab.test` on local port 8080.
 The temporary network client and stateful lab each run separately.
 The [security exercises](tests/kubernetes/security-basics/) use staged
@@ -74,8 +79,8 @@ All deployments are manual. Preserve any claims before namespace cleanup.
 
 ## Planned work
 
-1. Bootstrap Argo CD once, then let it reconcile shared services and
-   workloads selected by `clusters/local/`.
+1. Evaluate automated reconciliation separately after reviewing drift
+   and recovery. Automatic sync, pruning and self-healing remain disabled.
 2. Add observability, measure resource usage and test restoring workload
    data after a rebuild.
 3. Evaluate reusable components on AWS EKS with Terraform. Keep cloud
@@ -98,7 +103,7 @@ read-only jobs use no cluster credentials and deploy nothing.
 | GitHub check | Local command | Scope |
 | --- | --- | --- |
 | YAML lint | `make validate-yaml` | Repository YAML using [our lint rules](.yamllint.yaml), including the workflow itself |
-| Kubernetes schemas | `make validate-kubernetes` then `make validate-helm` | Strict Kubeconform checks for [plain and Kustomize resources](tests/kubernetes/), then lint, render and check application charts |
+| Kubernetes schemas | `make validate-kubernetes`, `make validate-helm`, `make validate-argocd` | Check [standard resources](tests/kubernetes/), application charts, the bootstrap chart, version-matched GitOps CRDs and lab RBAC |
 
 From the checkout root on macOS, install missing tools and check versions
 against the [tested baseline](docs/runbooks/infrastructure-setup.md#1-install-tools-and-clone).
@@ -114,8 +119,9 @@ make install-helm
 make ci
 ```
 
-Expect no lint errors, 16 valid resources across three summaries and an
-explicit no-charts message. The [manifest validator](scripts/validate-manifests.sh)
+Expect 16 standard resources, a skip for the empty application chart
+directory, two Argo CD resources and three namespace access objects.
+The [manifest validator](scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
 It renders the two Kustomize directories first, then checks standalone
 YAML including multi-document RBAC. Keep standalone resources directly
@@ -130,7 +136,9 @@ validation cannot verify admission policy or runtime behaviour. See
 
 ## Helm packaging
 
-The [applications directory](applications/) is empty by design. Nginx and
+The [applications directory](applications/) is empty by design. The
+[Argo CD release](bootstrap/argocd/) has a separate bootstrap lifecycle.
+Nginx and
 `storage-demo` teach Kustomize, scheduling and persistence. The temporary
 network client and security exercises have separate lifetimes. Keep their
 manifests under `tests/kubernetes/`. K3s owns Traefik and both CRD releases
