@@ -49,3 +49,5 @@ jobs:
           chmod +x kubectl kubeconform
           echo "$PWD" >> "$GITHUB_PATH"
       - run: make validate-kubernetes
+      - name: Lint Helm charts and validate rendered Kubernetes resources
+        run: make validate-helm

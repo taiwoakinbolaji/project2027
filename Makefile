@@ -1,7 +1,8 @@
 SHELL := /bin/bash
 .NOTPARALLEL:
 .PHONY: help doctor infra-up infra-down cluster-create cluster-start cluster-stop \
-        cluster-delete kubeconfig status validate validate-yaml validate-kubernetes ci up down
+        cluster-delete kubeconfig status validate validate-yaml validate-kubernetes \
+        validate-helm render-helm ci up down
 
 help:
 	@printf '%s\n' \
@@ -17,7 +18,9 @@ help:
 	  'status           Check VM, Docker, K3d, API, nodes, pods and storage' \
 	  'validate-yaml    Lint repository YAML with Yamllint' \
 	  'validate-kubernetes  Render and strictly check Kubernetes manifests' \
-	  'ci               Run both GitHub Actions checks locally' \
+	  'validate-helm    Lint, render and schema-check application charts' \
+	  'render-helm      Print local Helm manifests (optional APP=name)' \
+	  'ci               Run the GitHub Actions checks locally' \
 	  'validate         Run CI checks, local checks, simulated tests and hooks' \
 	  'up               Ensure VM, cluster, credentials and health' \
 	  'down             Stop the cluster and VM without deleting them'
@@ -31,7 +34,10 @@ validate-yaml:
 validate-kubernetes:
 	@/bin/bash scripts/validate-kubernetes.sh
 
-ci: validate-yaml validate-kubernetes
+validate-helm render-helm:
+	@/bin/bash scripts/validate-kubernetes.sh $@
+
+ci: validate-yaml validate-kubernetes validate-helm
 
 validate: ci
 	@/bin/bash scripts/validate.sh

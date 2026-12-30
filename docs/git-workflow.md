@@ -111,5 +111,8 @@ YAML checks skip those directories because Go template expressions can be
 invalid YAML before rendering. Keep plain YAML elsewhere. Other checks still
 apply. The [local checks](runbooks/infrastructure-automation.md#validation-scope)
 also validate the K3d schema and render the Nginx and storage exercises.
+The required Kubernetes schemas job includes [Helm validation](../README.md#helm-packaging).
+For a chart failure, run `make validate-helm` and inspect the affected
+render locally. Resolve missing locks or schemas before merging.
 [Kubernetes API validation](runbooks/workload-basics.md#validate-without-deploying)
-is a separate manual check. Helm rendering remains future work.
+is a separate manual check.
