@@ -45,7 +45,7 @@ listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
 | [Make and Bash](docs/runbooks/infrastructure-automation.md) | Targets, safety checks, diagnostics and validation |
 | [Colima](docs/runbooks/colima.md) | VM lifecycle, configuration drift and Docker connectivity |
 | [K3d](docs/runbooks/k3d.md) | Cluster operations, access recovery, verification and rebuilding |
-| [Argo CD](docs/runbooks/argocd.md) | Bootstrap GitOps, inspect the local dashboard and review manual syncs |
+| [Argo CD](docs/runbooks/argocd.md) | Bootstrap GitOps, inspect Nginx auto-sync and pause or recover delivery |
 | [Health baseline](docs/architecture/kubernetes-cluster.md#initial-health-baseline) | Interpret node capacity, system usage and startup warnings |
 | [Workload basics](docs/runbooks/workload-basics.md) | Run the Nginx lab and practise [quota admission](docs/runbooks/workload-basics.md#namespace-governance) and [pod scheduling](docs/runbooks/workload-basics.md#scheduling-lab) |
 | [Networking and ingress](docs/runbooks/workload-basics.md#networking-and-ingress) | Trace [traffic paths](docs/architecture/kubernetes-cluster.md#trace-a-request) through pod IPs, DNS, Services and the local Traefik route |
@@ -66,7 +66,9 @@ See the decisions on [VM isolation](docs/decisions/0001-local-platform.md),
 Kubernetes exercises without a running cluster.
 [Helm](#helm-packaging) bootstraps Argo CD in its own namespace.
 The [GitOps decision](docs/decisions/0004-local-gitops.md) describes how
-the restricted project tracks protected `main` with manual sync only.
+Argo CD automatically applies changes from protected `main` to Nginx,
+its route, Service, ResourceQuota and LimitRange. Self-healing and pruning
+are off. Changes to the Application itself require [explicit registration](docs/runbooks/argocd.md#register-the-project-and-application).
 Use `make argocd-status` to inspect the installation and
 `make argocd-dashboard` for local HTTPS on port 9090. Follow the
 [runbook](docs/runbooks/argocd.md) for first installation and access.
@@ -75,12 +77,12 @@ The temporary network client and stateful lab each run separately.
 The [security exercises](tests/kubernetes/security-basics/) use staged
 manifests. Only the reader belongs in `platform-lab`. Admission and traffic
 tests use a disposable `security-lab`. Use dummy data only.
-All deployments are manual. Preserve any claims before namespace cleanup.
+The other learning exercises remain manual. Preserve any claims before namespace cleanup.
 
 ## Planned work
 
-1. Evaluate automated reconciliation separately after reviewing drift
-   and recovery. Automatic sync, pruning and self-healing remain disabled.
+1. Evaluate drift correction and ownership of namespace policies before
+   enabling self-healing. Review pruning separately.
 2. Add observability, measure resource usage and test restoring workload
    data after a rebuild.
 3. Evaluate reusable components on AWS EKS with Terraform. Keep cloud

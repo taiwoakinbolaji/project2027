@@ -130,8 +130,16 @@ validate_argocd() (
       .apiVersion=="argoproj.io/v1alpha1" and .kind=="Application" and .metadata.namespace=="argocd" and
       .spec.source.repoURL==$policy.spec.sourceRepos[0] and .spec.destination==$policy.spec.destinations[0] and
       .spec.project=="project2027" and .spec.source.targetRevision=="main" and .spec.sources==null and
-      .spec.syncPolicy.automated==null and .operation==null
-    ' >/dev/null || die "Expected a manual project2027 Application tracking main in $app."
+      .operation==null and
+      (if .metadata.name=="nginx" then
+        .spec.source.path=="tests/kubernetes/workload-basics" and
+        (.spec.syncPolicy.syncOptions | sort)==["FailOnSharedResource=true","Prune=false"] and
+        (.spec.syncPolicy.automated |
+          (.enabled | type)=="boolean" and .selfHeal==false and .prune==false and .allowEmpty==false)
+      else
+        .spec.syncPolicy.automated==null
+      end)
+    ' >/dev/null || die "Check project2027 source, destination and sync policy in $app. Only Nginx may auto-sync from main without pruning or self-healing."
   done
   validate_resources clusters/local/access.yaml
 )

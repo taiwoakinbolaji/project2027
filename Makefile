@@ -37,7 +37,7 @@ help-all: help
 	  '  make validate-argocd      Check the bootstrap chart and GitOps resources' \
 	  '  make render-helm          Print rendered YAML (optional APP=name)' \
 	  '' \
-	  'GitOps (manual sync)' \
+	  'GitOps (Nginx auto-sync)' \
 	  '  make argocd-install       Install the pinned chart on the dedicated cluster' \
 	  '  make argocd-upgrade       Apply a reviewed chart or values change' \
 	  '  make argocd-status        Inspect components, projects and applications' \

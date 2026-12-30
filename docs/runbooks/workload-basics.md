@@ -3,7 +3,7 @@
 This optional exercise uses `platform-lab` on the dedicated cluster.
 Nginx has no persistent data or public endpoint. Check `make argocd-status`
 first if GitOps is installed. When the `nginx` Application exists, use
-[manual GitOps sync](argocd.md#review-and-sync-manually) for deployment and
+[GitOps auto-sync](argocd.md#verify-auto-sync) for deployment and
 restoration. Limit this guide to read-only inspection and connectivity checks
 until a deliberate ownership handover. Skip direct apply, mutation and cleanup.
 The [storage lab](storage-basics.md) can leave persistent claims here.

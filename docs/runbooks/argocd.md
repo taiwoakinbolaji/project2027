@@ -2,8 +2,12 @@
 
 Read the [ownership decision](../decisions/0004-local-gitops.md) before
 onboarding. Use one macOS zsh terminal at the repository root. Stop on
-unexpected output. A Git merge changes the desired revision. It never
-starts a sync, enables self-healing or prunes resources in this setup.
+unexpected output. Nginx tracks protected `main` with
+[automated sync](https://argo-cd.readthedocs.io/en/stable/user-guide/auto_sync/).
+A merge can update the Deployment, Service, Ingress, ResourceQuota and
+LimitRange. Review all five before merging. The controller does not prune
+removed objects or continuously repair live drift at the same revision.
+The Application, project, RBAC and Helm release are operator-managed.
 
 ## Check the target and install
 
@@ -94,12 +98,17 @@ Expect valid manifests. Diff exit 0 means unchanged, 1 means review the
 changes and higher values indicate an error. Review the [permissions](../../clusters/local/access.yaml)
 and [Application](../../clusters/local/applications/nginx.yaml). Stop for
 any deletion, replacement, competing owner or disruption pending approval.
-Apply only the reviewed objects. For private access finish authentication
-between the first and second commands.
+For an existing registered Nginx Application, skip the first-install commands
+and proceed to [activation](#activate-auto-sync). For a new registration,
+apply the reviewed access and project, then finish any private authentication.
+Create the Application **paused** so you can review the actual diff first.
+The local patch only changes the manifest stream. Creation refuses to
+overwrite an existing Application.
 
 ```sh
 lab apply -f clusters/local/access.yaml -f clusters/local/projects/
-lab apply -f clusters/local/applications/
+lab patch --local -f clusters/local/applications/nginx.yaml --type=merge \
+  -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}' -o yaml | argo create -f -
 argo get application nginx
 argo get application nginx -o json | jq '.status | {sync,health,conditions,resources}'
 ```
@@ -110,7 +119,7 @@ and Ingress named `nginx`, ResourceQuota `lab-budget` and LimitRange
 `container-defaults`. No Namespace, Secret, persistent storage or Helm
 release belongs in this diff.
 
-## Review and sync manually
+## Activate auto-sync
 
 Fetch the protected branch and compare its SHA with Argo CD's resolved
 revision. Inspect the actual Git content and the dashboard's App Diff.
@@ -119,41 +128,78 @@ revision. Inspect the actual Git content and the dashboard's App Diff.
 git fetch origin main
 git rev-parse origin/main
 git diff origin/main -- tests/kubernetes/workload-basics
-argo get application nginx -o jsonpath='{.status.sync.revision}{"\\n"}'
+argo get application nginx -o jsonpath='{.status.sync.revision}{"\n"}'
 ```
 
-Require matching SHAs and no local source changes before using the local
-render for review. In the dashboard open `nginx`, refresh and review each
-resource. A fresh install should show five additions only. If already
-Synced, skip the sync. Otherwise select Sync and the reviewed commit.
-Leave prune, force, replace and automatic sync off. Cancel if the revision
-or changes differ. Alternatively, for the same reviewed SHA, use this
-one-time operation from the terminal **instead of** clicking Sync.
+Require matching SHAs and unchanged local workload inputs. In the dashboard
+refresh `nginx` and review App Diff. Expect five additions on a fresh install
+or no changes for a healthy existing installation. Resolve any unexpected
+drift before continuing. Enabling auto-sync can apply pending changes
+immediately. Stop if any resource would be replaced or disrupted.
+
+The Application does not manage itself. After reviewing the policy, inspect
+the server-side diff and apply just this file once. Do not reapply it for
+routine workload changes.
 
 ```sh
+argo diff -f clusters/local/applications/nginx.yaml
+argo apply --validate=strict -f clusters/local/applications/nginx.yaml
+argo get application nginx -o json | jq '.spec.syncPolicy'
+```
+
+Expect `enabled: true`, with `selfHeal`, `prune` and `allowEmpty` false.
+Keep shared-resource protection and the namespace exclusion in place.
+
+## Verify auto-sync
+
+For the next approved workload change, run `make validate`, review the
+rendered diff and merge through the [normal PR checks](../git-workflow.md#required-ci-checks).
+Leave the Sync button alone. To see a successful automated operation,
+choose a real change to a managed field. A documentation-only commit can
+advance the compared SHA without creating a new operation.
+
+```sh
+git fetch origin main
 rev=$(git rev-parse origin/main)
-argo get application nginx -o json | jq -e --arg rev "$rev" '
-  .status.sync.revision==$rev and .status.sync.status=="OutOfSync" and
-  .operation==null and .spec.syncPolicy.automated==null and
-  (.status.resources | length==5 and all(.[]; .namespace=="platform-lab" and .requiresPruning!=true))' &&
-  argo patch application nginx --type=merge -p "$(jq -cn --arg rev "$rev" \
-    '{operation:{sync:{revision:$rev,prune:false,syncOptions:["FailOnSharedResource=true"]}}}')"
-```
-
-The guard checks scope and current operation. It cannot replace human
-diff review. The following commands verify convergence and the local route.
-
-```sh
+argo wait application/nginx --for=jsonpath='{.status.sync.revision}'="$rev" --timeout=300s
 argo wait application/nginx --for=jsonpath='{.status.sync.status}'=Synced --timeout=180s
 argo wait application/nginx --for=jsonpath='{.status.health.status}'=Healthy --timeout=180s
 lab -n platform-lab rollout status deployment/nginx --timeout=120s
+argo get application nginx -o json | jq '{
+  compared: .status.sync.revision, lastApplied: .status.operationState.syncResult.revision,
+  phase: .status.operationState.phase, automated: .status.operationState.operation.initiatedBy.automated,
+  conditions: .status.conditions}'
 make argocd-status
-curl --noproxy '*' --resolve nginx.lab.test:8080:127.0.0.1 -sS -o /dev/null -w '%{http_code}\\n' http://nginx.lab.test:8080/
+curl --noproxy '*' --resolve nginx.lab.test:8080:127.0.0.1 -sS -o /dev/null -w '%{http_code}\n' http://nginx.lab.test:8080/
 ```
 
-Expect Synced, Healthy, two Ready replicas and HTTP 200. A changed Git
-revision can produce OutOfSync until the next approved manual operation.
-Never apply the workload directly while Argo CD owns it.
+Expect Synced, Healthy, the desired replica count (normally two) and HTTP
+200. After an automated deployment, expect `Succeeded`, `automated: true`
+and the reviewed revision in both SHA fields. The installed controller
+polls every 120 seconds with up to 60 seconds of jitter. A brief OutOfSync
+period is normal. If it persists, inspect App Diff, conditions and the last
+operation. A failed sync may need a corrected commit or reviewed retry.
+
+A manual edit to an already-synced revision can remain OutOfSync. With
+self-healing off, a later sync can still overwrite it. Do not edit managed
+workloads directly. Removing a resource from Git leaves it live and may
+keep the app OutOfSync. Review ownership before any separate cleanup.
+
+## Pause and resume
+
+If delivery must stop, use the dedicated helpers above. This pauses future
+automatic operations. It does not cancel an in-progress sync or undo changes.
+
+```sh
+argo patch application nginx --type=merge -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}'
+argo get application nginx -o json | jq '{policy:.spec.syncPolicy.automated, phase:.status.operationState.phase}'
+```
+
+Verify `enabled: false`. For a lasting pause, also set that field to false
+in Git through review. Before resuming, inspect all pending changes and
+follow [activation](#activate-auto-sync) with the reviewed enabled manifest.
+While paused, use a manual dashboard sync only after reviewing the revision
+and diff. Keep force, replace and prune off.
 
 ## Upgrade and troubleshoot
 
@@ -193,10 +239,13 @@ backup, restore test and approved handover plan before any Helm migration.
 Never uninstall to transfer ownership. Add a reviewed Application under
 `clusters/local/applications/` referencing existing Git content on `main`.
 Review the project, cache, RBAC and CI policy if the scope changes. Validate
-and register as above. Review its own diff and use the UI to sync.
+and register it separately with manual sync. Only Nginx may opt into
+automation. Review each additional Application diff before syncing.
 
 For a bad workload change, revert the source through a reviewed PR,
-wait for passing CI and merge, then review and sync the reverted revision.
+wait for passing CI and merge, then [verify the reverted revision](#verify-auto-sync).
+If paused, review the revert before resuming. Avoid dashboard rollback
+while automated sync is enabled.
 For an incorrect bootstrap change, restore the last reviewed files and
 repeat the registration diff. Removing a file from Git alone does not remove
 a live object. For a failed Helm upgrade, inspect `release history argocd`.
@@ -208,6 +257,7 @@ cannot guarantee CRD downgrade or data recovery. Never delete the namespace,
 CRDs, Applications or storage as a repair shortcut.
 
 The initial installation, repeated install, server dry-run of an upgrade,
-loopback dashboard, manual sync and HTTP checks were tested on the lab.
+loopback dashboard, initial manual sync and HTTP checks were tested on the lab.
+Verify the first automatic deployment on the next approved workload change.
 Live upgrade, rollback, private authentication and disaster recovery were
 not exercised.

@@ -1,4 +1,4 @@
-# ADR 0004 — Bootstrap Argo CD with Helm and sync manually
+# ADR 0004 — Bootstrap Argo CD with Helm and auto-sync Nginx
 
 Accepted for the dedicated K3d cluster.
 
@@ -7,16 +7,18 @@ Accepted for the dedicated K3d cluster.
 ```text
 operator ── Helm archive + local values ──> argocd namespace and CRDs
 operator ── kubectl ──> namespace access, AppProject and Application
-protected main ── HTTPS read ──> repo server ── Kustomize ──> controller
-                                                               │
-dashboard via loopback ── operator approves one revision ───────┘
-                                                               ↓
-                                        Kubernetes API → platform-lab
+reviewed PR → protected main → repo server → Kustomize → controller
+                                                            ↓
+                                   Kubernetes API → platform-lab
 ```
 
 GitHub Actions validates changes without cluster credentials. Argo CD
-compares Git with live state periodically. Only an explicit sync applies
-a revision. Redis caches results. The API server serves the UI. The
+compares Git with live state periodically. The initial manual sync established
+ownership. We now approve Nginx workload changes at PR review so the controller
+can apply an out-of-sync revision without a second approval in the dashboard.
+Self-healing stays off while we evaluate live drift and namespace policy
+ownership. Pruning stays off to protect resources removed from Git.
+Redis caches results. The API server serves the UI. The
 application controller watches the workload and its children. Bootstrap
 files require explicit application after review, including after a rebuild.
 

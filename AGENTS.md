@@ -33,6 +33,10 @@ implementation and the roadmap. Planned work requires its own request.
   Keep compatibility aliases out of help and delegate to the primary target.
 - Keep `make preflight` for local environment readiness. Repository checks
   belong in `make validate` and must work without a running cluster.
+- Treat changes to `tests/kubernetes/workload-basics/` as deployment changes.
+  Review the rendered resources, including namespace policies, before merge.
+  Keep Argo CD as the sole workload writer. Require explicit approval to
+  expand auto-sync, enable self-healing or allow pruning.
 - Give each script one clear responsibility. Extend the existing owner
   before adding a script. Share validation logic across local and CI checks.
   When moving or consolidating scripts, check Make targets, CI consumers,
