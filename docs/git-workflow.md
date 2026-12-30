@@ -33,8 +33,26 @@ from your current checkout before pulling. Avoid discarding existing work.
    Include evidence and a rollback plan. Use a conventional title so a
    squash merge can retain the change's intent.
 
-These are team conventions. Local hooks check content. Branch protection,
-commit message enforcement and GitHub Actions are outside this setup.
+## Required CI checks
+
+Wait for **YAML lint** and **Kubernetes schemas** on the latest pull
+request revision before merging. A push and an open PR can generate two
+runs. Inspect the PR run in Checks, including its merge result. For a
+failure, open the failing step, reproduce with the matching
+[Make target](../README.md#continuous-integration), fix the source and
+push again. Inspect `kubectl kustomize tests/kubernetes/workload-basics`
+for fields supplied at render time. For schema fetch errors, check network
+access and the pinned version and registry before retrying. Never skip
+missing schemas.
+
+To reproduce protection after both jobs have run, open repository
+**Settings → Branches**. Protect `main`, require a pull request and both
+status checks from GitHub Actions, and require an up-to-date branch.
+Keep force pushes and deletion disabled. Verify the next PR lists both
+checks as required. Repository settings live outside Git. When renaming
+a check, publish its replacement first, update the requirement and then
+retire the old job. For rollback, restore the previous working workflow
+through a PR and keep required job names available throughout.
 
 ## Conventional Commits
 

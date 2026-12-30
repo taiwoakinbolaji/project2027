@@ -29,6 +29,7 @@ doctor() {
   shellcheck --version | sed -n '2p'
   shfmt --version
   yamllint --version
+  kubeconform -v
   pre-commit --version
   yamllint "$VM_YAML" "$CLUSTER_YAML"
   lab_k3d config migrate "$CLUSTER_YAML" "$WORK/schema.yaml"
@@ -41,7 +42,7 @@ main() {
     *) die "Unknown action. Run make help." ;;
   esac
   require_tools colima docker k3d kubectl jq ruby lsof
-  if [[ "$action" == doctor ]]; then require_tools make git shellcheck shfmt yamllint pre-commit; fi
+  if [[ "$action" == doctor ]]; then require_tools make git shellcheck shfmt yamllint kubeconform pre-commit; fi
   [[ "$BASE" == /* ]] || die "Set COLIMA_HOME to an absolute directory."
   unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_TLS COLIMA_PROFILE
   STAGE=""

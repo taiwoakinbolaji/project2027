@@ -46,8 +46,8 @@ See the decisions on [VM isolation](docs/decisions/0001-local-platform.md),
 [node topology](docs/decisions/0002-cluster-topology.md) and
 [automation](docs/decisions/0003-infrastructure-automation.md).
 
-`make validate` renders the [Nginx](tests/kubernetes/workload-basics/)
-and [storage](tests/kubernetes/storage-basics/) exercises offline.
+[Continuous integration](#continuous-integration) validates the existing
+Kubernetes exercises without a running cluster.
 Nginx includes an HTTP route for `nginx.lab.test` on local port 8080.
 The temporary network client and stateful lab each run separately.
 The [security exercises](tests/kubernetes/security-basics/) use staged
@@ -57,12 +57,11 @@ All deployments are manual. Preserve any claims before namespace cleanup.
 
 ## Planned work
 
-1. Run repository checks in GitHub Actions without cluster credentials.
-2. Bootstrap Argo CD once, then let it reconcile shared services and
+1. Bootstrap Argo CD once, then let it reconcile shared services and
    workloads selected by `clusters/local/`.
-3. Add observability, measure resource usage and test restoring workload
+2. Add observability, measure resource usage and test restoring workload
    data after a rebuild.
-4. Evaluate reusable components on AWS EKS with Terraform. Keep cloud
+3. Evaluate reusable components on AWS EKS with Terraform. Keep cloud
    identity, networking and cost decisions separate from the local lab.
 
 ## What belongs in Git
@@ -72,6 +71,43 @@ The [ignore rules](.gitignore) cover common filenames. Use sanitized examples
 such as `.env.example` and `terraform.tfvars.example` to document required
 inputs. Commit `.terraform.lock.hcl` to reproduce Terraform provider selections.
 Review new files before staging because Git cannot detect secrets by content.
+
+## Continuous integration
+
+[CI](.github/workflows/ci.yaml) runs on every push, pull requests targeting
+`main` and manual runs from **Actions → CI → Run workflow**. The two
+read-only jobs use no cluster credentials and deploy nothing.
+
+| GitHub check | Local command | Scope |
+| --- | --- | --- |
+| YAML lint | `make validate-yaml` | Repository YAML using [our lint rules](.yamllint.yaml), including the workflow itself |
+| Kubernetes schemas | `make validate-kubernetes` | Strict Kubeconform validation of [Kubernetes resources](tests/kubernetes/) only |
+
+From the checkout root on macOS, install missing tools and check versions
+against the [tested baseline](docs/runbooks/infrastructure-setup.md#1-install-tools-and-clone).
+Make, Bash and Ruby with YAML and JSON support are also required.
+
+```sh
+brew install yamllint kubeconform kubernetes-cli jq
+yamllint --version
+kubeconform -v
+kubectl version --client
+make ci
+```
+
+Expect no lint errors and 16 valid resources across three summaries, with
+zero errors, invalid or skipped resources. The [schema check](scripts/validate-kubernetes.sh)
+derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
+It renders the two Kustomize directories first, then checks standalone
+YAML including multi-document RBAC. Keep standalone resources directly
+under `tests/kubernetes/` or in a direct child without a Kustomization.
+Colima, K3d and GitHub workflow files are outside Kubernetes schema scope.
+
+Internet access is required for schemas pinned to a registry commit.
+Before upgrading K3s, verify the new patch's strict schemas are available
+and update that commit if needed. Missing schemas fail the check. Schema
+validation cannot verify admission policy or runtime behaviour. See
+[review and recovery](docs/git-workflow.md#required-ci-checks).
 
 ## Local validation
 
@@ -87,7 +123,10 @@ python -m pip install pre-commit==4.7.0
 ```
 
 Activate that environment in new shells when using the virtual environment.
-Install the Git hook once per clone and run the checks.
+Install the Git hook once per clone and run the checks. With the
+[full local toolchain](docs/runbooks/infrastructure-setup.md#1-install-tools-and-clone)
+installed, `make validate` includes `make ci`, script checks, the simulated
+lifecycle suite and hooks.
 
 ```sh
 pre-commit validate-config

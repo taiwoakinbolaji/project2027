@@ -30,7 +30,7 @@ Install only missing tools. Docker CLI uses Colima's daemon. Docker Desktop,
 AWS credentials and a separate Kubernetes distribution are unnecessary.
 
 ```sh
-brew install colima docker k3d kubernetes-cli jq yamllint shellcheck shfmt
+brew install colima docker k3d kubernetes-cli jq yamllint kubeconform shellcheck shfmt
 command -v lsof
 ruby -ryaml -rjson -e 'puts RUBY_VERSION'
 python3 --version
@@ -53,7 +53,9 @@ ls infrastructure/local/colima.yaml infrastructure/local/k3d-config.yaml
 
 Install the [pinned Git hooks](../../README.md#local-validation) once per
 clone. Then run `make help` and `make validate`. Expect a target list and
-a successful offline test suite. First hook setup may download dependencies.
+a passing [CI and local suite](../../README.md#continuous-integration).
+Validation downloads pinned schemas without connecting to a cluster.
+First hook setup may download dependencies.
 Review `git status --short` for local formatter edits.
 
 Homebrew supplies current packages. Compare `make doctor` output in step 3
@@ -65,7 +67,7 @@ when upgrading. The cluster YAML pins the K3s image independently.
 | --- | --- |
 | Host utilities | GNU Make 3.81, Bash 3.2.57, Ruby 2.6.10, jq 1.7.1 |
 | Runtime and clients | Colima 0.10.3, Docker CLI 29.0.1, K3d 5.9.0, kubectl 1.38.0 |
-| Quality checks | ShellCheck 0.12.0, shfmt 3.15.0, yamllint 1.38.0, pre-commit 4.7.0 |
+| Quality checks | ShellCheck 0.12.0, shfmt 3.15.0, yamllint 1.38.0, Kubeconform 0.8.0, pre-commit 4.7.0 |
 
 ## 2. Identify the owner
 

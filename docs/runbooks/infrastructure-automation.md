@@ -25,7 +25,8 @@ terminals. Stop at any unexpected result.
 | `make infra-down` | Check running containers, stop the cluster, verify no containers remain running, then `colima stop --profile project2027`. | Dedicated VM reports stopped. A failed cluster stop or another running workload blocks VM shutdown. |
 | `make up` | Ensure the VM, then run the same logic as `cluster-create`. | A healthy cluster or a diagnostic at the failed step. Repeated runs reuse running resources. |
 | `make down` | Same ordered shutdown as `infra-down`. | Releases VM resources without deleting the cluster. Repeating is safe. |
-| `make validate` | Run `/bin/bash scripts/validate.sh`. | Static checks, mock tests, Git checks and hooks pass without a live cluster. Formatting hooks can edit working files. |
+| `make ci` | Run [YAML and Kubernetes validation](../../README.md#continuous-integration). | Both checks pass using the pinned schema source. |
+| `make validate` | Run `make ci` followed by `/bin/bash scripts/validate.sh`. | Static checks, mock tests, Git checks and hooks pass without a live cluster. Formatting hooks can edit working files. |
 | `make cluster-delete` | Only after [backup and confirmation](k3d.md#backup-and-rebuild), run `k3d cluster delete project2027` with an isolated kubeconfig. | Dedicated cluster disappears. User kubeconfigs remain. Data may be permanently lost. |
 
 The [Makefile](../../Makefile) delegates lifecycle commands to
@@ -81,10 +82,8 @@ Read the first diagnostic above Make's error.
 
 ## Validation scope
 
-`make validate` runs Bash syntax checks, ShellCheck, shfmt in diff mode,
-yamllint, YAML safety checks and K3d schema migration to a temporary file.
-The built-in kubectl Kustomize renders the [Nginx](workload-basics.md#validate-without-deploying)
-and [storage](storage-basics.md#validate-without-provisioning) labs offline.
+After CI checks, `make validate` runs Bash syntax checks, ShellCheck, shfmt
+in diff mode, YAML safety checks and K3d schema migration to a temporary file.
 It then runs [simulations](../../tests/lifecycle.sh), Git whitespace checks
 and [pinned hooks](../../.pre-commit-config.yaml) over tracked and nonignored
 new files. Gitleaks in the hook examines staged changes. See [working tree

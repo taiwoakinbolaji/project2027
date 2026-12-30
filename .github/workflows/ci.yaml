@@ -1,0 +1,51 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  yaml:
+    name: YAML lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Yamllint
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lint"
+          "$RUNNER_TEMP/lint/bin/pip" install --only-binary=:all: yamllint==1.38.0 pathspec==1.1.1 PyYAML==6.0.5
+          echo "$RUNNER_TEMP/lint/bin" >> "$GITHUB_PATH"
+      - run: make validate-yaml
+
+  kubernetes:
+    name: Kubernetes schemas
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install verified kubectl and Kubeconform binaries
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir tools
+          cd tools
+          curl -fsSL --retry 3 -o kubectl https://dl.k8s.io/release/v1.38.0/bin/linux/amd64/kubectl
+          curl -fsSL --retry 3 -o kubeconform.tar.gz \
+            https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          sha256sum --check <<'SHA256'
+          1926169e7cc6b4db41157ea544fb523ef2bf610602d2685839e5628fea9c6cdd  kubectl
+          9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  kubeconform.tar.gz
+          SHA256
+          tar -xzf kubeconform.tar.gz kubeconform
+          chmod +x kubectl kubeconform
+          echo "$PWD" >> "$GITHUB_PATH"
+      - run: make validate-kubernetes
