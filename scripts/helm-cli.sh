@@ -3,10 +3,8 @@
 set -euo pipefail
 version=v4.3.3
 
-fail() {
-  echo "$*" >&2
-  exit 1
-}
+# shellcheck source=scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 
 current=$(type -P helm || true)
 actual=missing
@@ -14,11 +12,12 @@ if [[ -n "$current" ]]; then actual=$("$current" version --template '{{.Version}
 
 case "${1:-check}" in
   check)
-    [[ "$actual" == "$version" ]] || fail "Expected Helm $version on PATH, found $actual. Run make install-helm."
+    [[ "$actual" == "$version" ]] || die "Expected Helm $version on PATH, found $actual. Run make install-helm."
+    echo "Helm $actual ($current)"
     exit 0
     ;;
   install) ;;
-  *) fail "Usage: /bin/bash scripts/helm.sh [check|install]" ;;
+  *) die "Usage: /bin/bash scripts/helm-cli.sh [check|install]" ;;
 esac
 
 case "$(uname -s)-$(uname -m)" in
@@ -30,16 +29,16 @@ case "$(uname -s)-$(uname -m)" in
     platform=linux-amd64
     sha=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
     ;;
-  *) fail "No verified Helm archive for this platform." ;;
+  *) die "No verified Helm archive for this platform." ;;
 esac
 
 bin=${HELM_BIN_DIR:-/usr/local/bin}
 if [[ "$actual" != "$version" ]]; then
   if [[ "${GITHUB_ACTIONS:-}" != true && -n "$current" && "$current" != "$bin/helm" ]]; then
-    fail "Helm already exists at $current. Upgrade it with its package manager."
+    die "Helm already exists at $current. Upgrade it with its package manager."
   fi
-  [[ ! -L "$bin/helm" ]] || fail "Refusing to replace a symlink. Use its package manager."
-  [[ ":$PATH:" == *":$bin:"* ]] || fail "Add $bin to PATH before installing."
+  [[ ! -L "$bin/helm" ]] || die "Refusing to replace a symlink. Use its package manager."
+  [[ ":$PATH:" == *":$bin:"* ]] || die "Add $bin to PATH before installing."
 
   work=$(mktemp -d)
   trap 'rm -rf -- "${work:?}"' EXIT
@@ -47,20 +46,20 @@ if [[ "$actual" != "$version" ]]; then
   (cd "$work" && echo "$sha  helm.tgz" | shasum -a 256 -c -)
   tar -xzf "$work/helm.tgz" -C "$work" "$platform/helm"
   [[ $("$work/$platform/helm" version --template '{{.Version}}') == "$version" ]] ||
-    fail "Unexpected Helm version in archive."
+    die "Unexpected Helm version in archive."
 
   if [[ -w "$bin" ]]; then
     install -m 0755 "$work/$platform/helm" "$bin/helm"
   else
-    [[ "$bin" == /usr/local/bin ]] || fail "Not writable: $bin"
+    [[ "$bin" == /usr/local/bin ]] || die "Not writable: $bin"
     if [[ ! -d "$bin" ]]; then sudo mkdir -p "$bin"; fi
     sudo install -m 0755 "$work/$platform/helm" "$bin/helm"
   fi
   hash -r
-  [[ $(type -P helm) == "$bin/helm" ]] || fail "Another helm takes precedence on PATH."
+  [[ $(type -P helm) == "$bin/helm" ]] || die "Another helm takes precedence on PATH."
 fi
 
-[[ $(helm version --template '{{.Version}}') == "$version" ]] || fail "Helm version verification failed."
+[[ $(helm version --template '{{.Version}}') == "$version" ]] || die "Helm version verification failed."
 echo "Using $(type -P helm) ($version)"
 
 # Retire only the identical binary from the previous project installer.

@@ -55,13 +55,15 @@ Install the [pinned Git hooks](../../README.md#local-validation) once per
 clone. Follow [Helm client setup](../../README.md#install-and-validate)
 to install or verify the single client on PATH. Installation uses `curl`,
 `shasum`, `tar` and internet access. Then run `make help` and `make validate`.
-Expect a target list and
-a passing [CI and local suite](../../README.md#continuous-integration).
+Expect a short list of everyday commands and a passing
+[full local suite](infrastructure-automation.md#validation-scope).
+Use `make help-all` to find the individual setup and recovery commands
+used below. Both help commands only print instructions.
 Validation downloads pinned schemas without connecting to a cluster.
 First hook setup may download dependencies.
 Review `git status --short` for local formatter edits.
 
-Homebrew supplies current packages. Compare `make doctor` output in step 3
+Homebrew supplies current packages. Compare `make preflight` output in step 3
 with this tested baseline before provisioning. Review flags and the
 [K3s compatibility decision](../architecture/kubernetes-cluster.md#release-selection)
 when upgrading. The cluster YAML pins the K3s image independently.
@@ -111,19 +113,24 @@ is ambiguous for writes and is refused.
 
 ```sh
 export KUBECONFIG="$HOME/.kube/project2027.yaml"
-make doctor
+make preflight
 ```
 
-Expect tool versions, valid YAML and the intended client path. A missing
+Expect tool versions including the pinned Helm client and its path, valid
+YAML and the intended client path. For a Helm mismatch, check
+[`type -a helm` and installation ownership](../../README.md#install-and-validate)
+before upgrading. Preflight never installs software. A missing
 or stopped VM limits preflight to local checks. A running VM must have
 matching settings and [verified Docker connectivity](colima.md#verify-docker-connectivity).
 Resolve drift, occupied ports or owner conflicts first.
 
-**First setup.** After authorising local provisioning, run these in order.
+### First provisioning
+
+After authorising local provisioning, run these in order.
 
 ```sh
 make infra-up
-make doctor
+make preflight
 make cluster-create
 ```
 
@@ -132,10 +139,17 @@ starts it and checks Docker. The next confirms the socket, guest ports and
 empty cluster inventory. Creation downloads the pinned image, starts one
 server and two agents, registers access and waits for readiness.
 
-**Returning to a known cluster.** If running, go straight to step 4.
-If stopped, use `make infra-up` followed by `make cluster-start`. This fails
-if the retained cluster is absent. Use `make up` when creation is also
-authorised. See the [target reference](infrastructure-automation.md#target-reference)
+### Returning to a known cluster
+
+After preflight, choose one path.
+
+| Situation | Action and expected result |
+| --- | --- |
+| Cluster already running | Continue to step 4 to check health. |
+| Resume only | Run `make infra-up`, then `make cluster-start`. The VM starts if needed. Startup fails if the cluster is missing. Investigate ownership before creating anything. |
+| Creation also authorised | Run `make up`. It reuses running resources, resumes stopped ones and provisions missing ones. |
+
+See the [target reference](infrastructure-automation.md#target-reference)
 for state transitions. For manual setup use the [VM steps](colima.md)
 followed by the [K3d procedure](k3d.md) instead of repeating creation.
 

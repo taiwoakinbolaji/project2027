@@ -11,7 +11,7 @@ export DOCKER_CONTEXT=wrong DOCKER_HOST=unix:///wrong DOCKER_TLS_VERIFY=1
 mkdir -p "$STATE/bin" "$HOME" "$STATE/client"
 export PATH="$STATE/bin:$PATH"
 [[ -x "$REPO/tests/mock.sh" ]] || exit 1
-for tool in colima docker k3d kubectl lsof; do
+for tool in colima docker k3d kubectl lsof helm; do
   ln -s "$REPO/tests/mock.sh" "$STATE/bin/$tool"
   [[ "$(command -v "$tool")" == "$STATE/bin/$tool" ]] || exit 1
 done
@@ -46,6 +46,14 @@ ln -s /usr/bin/dirname minimal/dirname
 ln -s /usr/bin/grep minimal/grep
 PATH="$STATE/minimal" run 1 status 'missing dependencies'
 contains 'Missing tools'
+run 1 preflight 'preflight refuses a mismatched Helm client without installation'
+contains 'Run make install-helm'
+called 'helm version'
+absent 'colima '
+# The old Make target must run the same preflight and propagate its failure.
+if make -C "$REPO" doctor >"$STATE/result" 2>&1; then fail 'doctor ignored the Helm mismatch'; fi
+contains 'Run make install-helm'
+absent 'colima '
 run 1 status 'missing profile is reported'
 absent 'colima start'
 run 0 infra-up 'new VM from repository configuration in a custom home'

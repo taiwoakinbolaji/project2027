@@ -9,15 +9,16 @@ source "$HERE/common.sh"
 source "$HERE/colima.sh"
 # shellcheck source=scripts/cluster.sh
 source "$HERE/cluster.sh"
-# shellcheck source=scripts/kubernetes.sh
-source "$HERE/kubernetes.sh"
+# shellcheck source=scripts/kubernetes-runtime.sh
+source "$HERE/kubernetes-runtime.sh"
 
 cleanup() {
   if [[ -n "$STAGE" ]]; then rm -f -- "$STAGE"; fi
   rm -rf -- "${WORK:?}"
 }
 
-doctor() {
+preflight() {
+  /bin/bash "$HERE/helm-cli.sh" check
   log "Bash $BASH_VERSION"
   make --version | sed -n '1p'
   colima --version
@@ -38,11 +39,11 @@ doctor() {
 main() {
   local action=${1:-} drift=0
   case "$action" in
-    doctor | infra-up | infra-down | cluster-create | cluster-start | cluster-stop | cluster-delete | kubeconfig | status | up | down) ;;
-    *) die "Unknown action. Run make help." ;;
+    preflight | infra-up | cluster-create | cluster-start | cluster-stop | cluster-delete | kubeconfig | status | up | down) ;;
+    *) die "Unknown action. Run make help-all." ;;
   esac
   require_tools colima docker k3d kubectl jq ruby lsof
-  if [[ "$action" == doctor ]]; then require_tools make git shellcheck shfmt yamllint kubeconform pre-commit; fi
+  if [[ "$action" == preflight ]]; then require_tools make git shellcheck shfmt yamllint kubeconform pre-commit; fi
   [[ "$BASE" == /* ]] || die "Set COLIMA_HOME to an absolute directory."
   unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_TLS COLIMA_PROFILE
   STAGE=""
@@ -50,26 +51,26 @@ main() {
   trap cleanup EXIT
   read_settings
   case "$action" in
-    doctor | up | cluster-create | cluster-start | kubeconfig | status)
+    preflight | up | cluster-create | cluster-start | kubeconfig | status)
       select_config
       log "Kubernetes: $KUBE_CONTEXT via $CONFIG"
       ;;
   esac
-  if [[ "$action" == doctor ]]; then doctor; fi
+  if [[ "$action" == preflight ]]; then preflight; fi
   inspect_profile
   check_profile || drift=1
-  if [[ "$VM_STATE" != Running && ("$action" == doctor || "$action" == up) ]]; then
+  if [[ "$VM_STATE" != Running && ("$action" == preflight || "$action" == up) ]]; then
     check_host_ports
   fi
   case "$action" in
-    infra-down | down | cluster-stop | cluster-delete)
+    down | cluster-stop | cluster-delete)
       if [[ "$VM_STATE" != Running ]]; then
         [[ "$action" != cluster-delete ]] || die "Cannot verify deletion target while the VM is unavailable."
         log "Dedicated VM already inactive. Nothing stopped."
         return 0
       fi
       ;;
-    status | doctor) ;;
+    status | preflight) ;;
     *) ((drift == 0)) || die "Reconcile Colima drift before starting or registering the lab." ;;
   esac
 
@@ -80,16 +81,16 @@ main() {
     connect_docker || drift=1
   else
     log "Docker, K3d, Kubernetes API, nodes, pods and storage unavailable. Run make infra-up when ready."
-    if [[ "$action" == doctor ]]; then return "$drift"; fi
+    if [[ "$action" == preflight ]]; then return "$drift"; fi
     return 1
   fi
 
   inspect_cluster
   case "$action" in
-    infra-down | down) stop_profile ;;
+    down) stop_profile ;;
     cluster-stop) stop_cluster ;;
     cluster-delete) delete_cluster ;;
-    doctor)
+    preflight)
       case "$CLUSTER_STATE" in
         missing) check_creation ;;
         stopped)

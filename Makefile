@@ -1,47 +1,71 @@
 SHELL := /bin/bash
 .NOTPARALLEL:
-.PHONY: help doctor infra-up infra-down cluster-create cluster-start cluster-stop \
-        cluster-delete kubeconfig status validate validate-yaml validate-kubernetes \
-        install-helm validate-helm render-helm ci up down
+LIFECYCLE := preflight up status down infra-up cluster-create cluster-start cluster-stop kubeconfig cluster-delete
+MANIFESTS := validate-kubernetes validate-helm render-helm
+.PHONY: help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
 
 help:
 	@printf '%s\n' \
-	  'help             List local lab commands (default)' \
-	  'doctor           Check prerequisites, configuration and target ownership' \
-	  'infra-up         Initialise or start the dedicated Colima VM' \
-	  'infra-down       Stop the lab cluster before stopping its VM' \
-	  'cluster-create   Create or resume the lab and wait for readiness' \
-	  'cluster-start    Resume an existing cluster and wait for readiness' \
-	  'cluster-stop     Stop only the lab cluster, retaining its data' \
-	  'cluster-delete   Permanently delete the lab after explicit confirmation' \
-	  'kubeconfig       Register or repair access without switching contexts' \
-	  'status           Check VM, Docker, K3d, API, nodes, pods and storage' \
-	  'validate-yaml    Lint repository YAML with Yamllint' \
-	  'validate-kubernetes  Render and strictly check Kubernetes manifests' \
-	  'install-helm     Install or upgrade the pinned Helm CLI on PATH' \
-	  'validate-helm    Lint, render and schema-check application charts' \
-	  'render-helm      Print local Helm manifests (optional APP=name)' \
-	  'ci               Run the GitHub Actions checks locally' \
-	  'validate         Run CI checks, local checks, simulated tests and hooks' \
-	  'up               Ensure VM, cluster, credentials and health' \
-	  'down             Stop the cluster and VM without deleting them'
+	  'project2027 | local Kubernetes lab' \
+	  'First checkout? Follow docs/runbooks/infrastructure-setup.md' \
+	  '' \
+	  'Getting started' \
+	  '  make preflight            Check tools, configuration and target ownership' \
+	  '  make install-helm         Install or upgrade the shared Helm CLI' \
+	  '' \
+	  'Daily operations' \
+	  '  make up                   Start the lab, creating missing resources' \
+	  '  make status               Check VM, Docker, cluster, API, nodes, pods and storage' \
+	  '  make down                 Stop the cluster and VM, retaining data' \
+	  '' \
+	  'Validation' \
+	  '  make validate             Run all repository checks before committing' \
+	  '' \
+	  'Advanced' \
+	  '  make help-all             Show all commands, including recovery and targeted checks'
 
-doctor infra-up infra-down cluster-create cluster-start cluster-stop cluster-delete kubeconfig status up down:
+help-all: help
+	@printf '%s\n' \
+	  '' \
+	  'Targeted checks and previews' \
+	  '  make ci                   Run just the GitHub Actions checks locally' \
+	  '  make validate-yaml        Lint repository YAML' \
+	  '  make validate-kubernetes  Render Kustomize and check standard manifests' \
+	  '  make validate-helm        Lint, render and schema-check application charts' \
+	  '  make render-helm          Print rendered YAML (optional APP=name)' \
+	  '' \
+	  'Advanced operations' \
+	  '  make infra-up             Initialise or start only the Colima VM' \
+	  '  make cluster-create       Create or resume the cluster on a running VM' \
+	  '  make cluster-start        Resume an existing cluster only' \
+	  '  make cluster-stop         Stop the cluster and leave the VM running' \
+	  '  make kubeconfig           Register or repair access without switching contexts' \
+	  '' \
+	  'Destructive operations' \
+	  '  make cluster-delete       Permanently delete the cluster and local data after confirmation' \
+	  '' \
+	  'Help and documentation' \
+	  '  make help                 Return to the everyday command list' \
+	  '  docs/runbooks/infrastructure-automation.md'
+
+$(LIFECYCLE):
 	@/bin/bash scripts/infra.sh $@
+
+# Compatibility aliases for older callers.
+doctor: preflight
+infra-down: down
+
+install-helm:
+	@/bin/bash scripts/helm-cli.sh install
 
 validate-yaml:
 	@yamllint -c .yamllint.yaml .
 
-validate-kubernetes:
-	@/bin/bash scripts/validate-kubernetes.sh
-
-install-helm:
-	@/bin/bash scripts/helm.sh install
-
-validate-helm render-helm:
-	@/bin/bash scripts/validate-kubernetes.sh $@
+$(MANIFESTS):
+	@/bin/bash scripts/validate-manifests.sh $@
 
 ci: validate-yaml validate-kubernetes validate-helm
 
+# validate-yaml already linted the checkout. Standalone Git hooks still run it.
 validate: ci
-	@/bin/bash scripts/validate.sh
+	@SKIP=yamllint /bin/bash scripts/validate-repository.sh

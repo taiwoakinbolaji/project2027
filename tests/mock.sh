@@ -4,6 +4,10 @@ set -euo pipefail
 tool=${0##*/}
 printf '%s %s\n' "$tool" "$*" >>"$STATE/calls"
 case "$tool" in
+  helm)
+    [[ "$1" == version ]] || exit 95
+    echo v0.0.0
+    ;;
   colima)
     [[ "$1" == list || "$*" == *"--profile project2027"* ]] || exit 80
     case "$1" in

@@ -111,6 +111,9 @@ YAML checks skip those directories because Go template expressions can be
 invalid YAML before rendering. Keep plain YAML elsewhere. Other checks still
 apply. The [local checks](runbooks/infrastructure-automation.md#validation-scope)
 also validate the K3d schema and render the Nginx and storage exercises.
+`make validate` runs Yamllint once through `make validate-yaml`, so its
+pre-commit summary marks that hook as skipped. Standalone pre-commit runs
+and commits still lint selected YAML files.
 The required Kubernetes schemas job includes [Helm validation](../README.md#helm-packaging).
 For a chart failure, run `make validate-helm` and inspect the affected
 render locally. Resolve missing locks or schemas before merging.

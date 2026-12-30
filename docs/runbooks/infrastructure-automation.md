@@ -2,6 +2,9 @@
 
 Use the [setup guide](infrastructure-setup.md) for installation, inventory
 and choosing the client file. Start with `make help` in the checkout root.
+Use `make preflight` to check the machine before operating the lab.
+Use `make validate` to check a repository change, even when the VM is off.
+Run `make help-all` to find individual checks or recovery commands.
 The [automation decision](../decisions/0003-infrastructure-automation.md)
 explains why these targets wrap the native tools.
 
@@ -12,26 +15,61 @@ state-changing target. `make` with no arguments prints help. Make serialises
 targets within one invocation. Avoid concurrent lifecycle commands in other
 terminals. Stop at any unexpected result.
 
+### Getting started
+
 | Example | Underlying operation | Expected result |
 | --- | --- | --- |
-| `make help` | Make prints the target list using `printf`. | No dependencies beyond Make and Bash are checked. |
-| `make doctor` | Reports tool versions, runs `yamllint` and `k3d config migrate` into scratch space, then inspects configuration, ownership and relevant ports. | Preflight succeeds for a clean, unprovisioned machine or a consistent environment. A stopped VM limits inspection. Repeat after VM startup. |
+| `make help` | Show the short list of setup, daily and validation commands. | Same output as plain `make`. |
+| `make help-all` | Extend the short list with targeted checks, previews, advanced operations and a separate destructive section. | Only prints help. Neither help target contacts the lab. |
+| `make preflight` | Check the pinned Helm version, report tools, lint infrastructure YAML, parse the K3d config in scratch space and inspect ownership and ports. | A clean Mac with prerequisites or a consistent lab passes. Repeat after VM startup for engine checks. |
+| `make install-helm` | [Install or upgrade the shared Helm CLI](../../README.md#install-and-validate) explicitly. | `helm version --short` reports the pinned version. No Kubernetes operations. |
+
+### Daily operations
+
+| Example | Underlying operation | Expected result |
+| --- | --- | --- |
+| `make up` | Ensure the VM, then run the same logic as `cluster-create`. | A healthy cluster or a diagnostic at the failed step. Repeated runs reuse running resources. |
+| `make status` | Read the VM, Docker and K3d inventory, then query the API, nodes, system pods and storage. | Prints health immediately. Missing or unhealthy layers produce a nonzero exit. No automatic repair. |
+| `make down` | Check running containers, stop the cluster, verify no containers remain running, then `colima stop --profile project2027`. | Dedicated VM reports stopped. A failed cluster stop or another running workload blocks VM shutdown. |
+
+### Validation
+
+| Example | Underlying operation | Expected result |
+| --- | --- | --- |
+| `make validate` | Run `make ci` followed by the [local checks](#validation-scope). | Expect `Validation complete.` without a running lab. Review any formatting edits. |
+
+### Targeted checks and previews
+
+| Example | Underlying operation | Expected result |
+| --- | --- | --- |
+| `make ci` | Run the three targeted validation checks below. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
+| `make validate-yaml` | Lint repository YAML with the [shared rules](../../.yamllint.yaml). | No errors. Unrendered templates are excluded. |
+| `make validate-kubernetes` | Render Kustomize directories and check those resources and standalone manifests. | Strict Kubeconform summaries show zero errors, invalid or skipped resources. |
+| `make validate-helm` | Verify Helm, check dependency pins and locks, lint and render charts, then check their schemas. | All charts pass or an empty application directory reports a skip. |
+| `make render-helm` | Preview [application packages](../../README.md#helm-packaging) locally. Add `APP=name` to select one application directory. | YAML on stdout when present. Unknown names fail. Keep output private. |
+
+### Advanced operations
+
+| Example | Underlying operation | Expected result |
+| --- | --- | --- |
 | `make infra-up` | For a new profile, `mkdir` and `cp -n` initialise the YAML. If inactive, run `colima start --profile project2027 --activate=false --save-config=false`. | The dedicated VM runs and Docker answers on its verified socket. Existing files are retained. No cluster creation. |
 | `make cluster-create` | On the running VM, use `k3d cluster create --config infrastructure/local/k3d-config.yaml` only when absent. Otherwise follow the start or running path. | One server, two agents, registered access and passing health checks. |
 | `make cluster-start` | For an existing stopped cluster, run `k3d cluster start project2027 --wait --timeout 5m`. | Resumes or verifies the existing cluster, repairs access and waits for health. Missing cluster fails. |
-| `make kubeconfig` | On a running dedicated cluster, stage a `k3d kubeconfig merge` and verify the result as described below. | Adds or refreshes the project entry without switching an unrelated selection. No cluster restart. |
-| `make status` | Read the VM, Docker and K3d inventory, then query the API, nodes, system pods and storage. | Prints health immediately. Missing or unhealthy layers produce a nonzero exit. No automatic repair. |
 | `make cluster-stop` | Run `k3d cluster stop project2027` and recheck inventory. | Cluster retained, VM still available. Already stopped or absent is a no-op. |
-| `make infra-down` | Check running containers, stop the cluster, verify no containers remain running, then `colima stop --profile project2027`. | Dedicated VM reports stopped. A failed cluster stop or another running workload blocks VM shutdown. |
-| `make up` | Ensure the VM, then run the same logic as `cluster-create`. | A healthy cluster or a diagnostic at the failed step. Repeated runs reuse running resources. |
-| `make down` | Same ordered shutdown as `infra-down`. | Releases VM resources without deleting the cluster. Repeating is safe. |
-| `make install-helm` | [Install or upgrade the shared Helm CLI](../../README.md#install-and-validate) explicitly. | `helm version --short` reports the pinned version. No Kubernetes operations. |
-| `make ci` | Run [YAML and Kubernetes validation](../../README.md#continuous-integration), including `make validate-helm`. | Both checks pass using the pinned schema source. |
-| `make render-helm` | Preview [application packages](../../README.md#helm-packaging) locally. | YAML on stdout when present. An empty application directory reports a skip. |
-| `make validate` | Run `make ci` followed by `/bin/bash scripts/validate.sh`. | Static checks, mock tests, Git checks and hooks pass without a live cluster. Formatting hooks can edit working files. |
+| `make kubeconfig` | On a running dedicated cluster, stage a `k3d kubeconfig merge` and verify the result as described below. | Adds or refreshes the project entry without switching an unrelated selection. No cluster restart. |
+
+### Destructive operations
+
+| Example | Underlying operation | Expected result |
+| --- | --- | --- |
 | `make cluster-delete` | Only after [backup and confirmation](k3d.md#backup-and-rebuild), run `k3d cluster delete project2027` with an isolated kubeconfig. | Dedicated cluster disappears. User kubeconfigs remain. Data may be permanently lost. |
 
-The [Makefile](../../Makefile) delegates lifecycle commands to
+## How Make runs commands
+
+Older instructions may use `make doctor`. This temporary alias runs
+`make preflight` with the same checks. Use the new name in scripts.
+
+The [Makefile](../../Makefile) sends lifecycle commands to
 [infra.sh](../../scripts/infra.sh). From another directory, use
 `make -C "$repo" status` with `repo` set to the absolute checkout path.
 The dispatcher resolves its files from its own location. Successful
@@ -53,7 +91,7 @@ Read the first diagnostic above Make's error.
    cluster must publish the exact API and ingress bindings from YAML before
    the scripts use Kubernetes credentials. Changing the YAML does not upgrade
    an existing image or reconcile every cluster setting.
-4. [Client management](../../scripts/kubernetes.sh) uses one explicit file
+4. [Kubernetes access and health checks](../../scripts/kubernetes-runtime.sh) use one explicit file
    and context. K3d's implicit writes go to temporary storage. Registration
    stages a merge beside the destination and verifies the URL, TLS setting,
    unrelated entries and current selection. An unchanged file needs no write.
@@ -74,8 +112,9 @@ Read the first diagnostic above Make's error.
 
 | Symptom | Action and verification |
 | --- | --- |
-| Missing tool or unsupported flag | Compare `make doctor` with the [tested tools](infrastructure-setup.md#1-install-tools-and-clone). Activate the hook environment, then retry. |
-| Missing VM or conflicting settings | Review [Colima drift](colima.md#configuration-drift) and check the profile home. After correction rerun `make doctor`. |
+| Missing tool or unsupported flag | Compare `make preflight` with the [tested tools](infrastructure-setup.md#1-install-tools-and-clone). Activate the hook environment, then retry. |
+| Helm missing or wrong version | Check `type -a helm`, follow [Helm setup](../../README.md#install-and-validate), then rerun `make preflight`. |
+| Missing VM or conflicting settings | Review [Colima drift](colima.md#configuration-drift) and check the profile home. After correction rerun `make preflight`. |
 | Wrong engine or occupied ports | Check [ownership](k3d.md#wrong-engine-or-duplicate-cluster). Repeat inventory and socket checks before any change. |
 | K3d timeout or partial cluster | Inspect [node and pod diagnostics](k3d.md#other-symptoms). Check VM capacity and rerun `make status`. |
 | Missing context or certificate failure | Confirm the file and endpoint before [repairing access](k3d.md#missing-kubernetes-context). Expect `ok` from the readiness endpoint. |
@@ -84,12 +123,24 @@ Read the first diagnostic above Make's error.
 
 ## Validation scope
 
-After CI checks, `make validate` runs Bash syntax checks, ShellCheck, shfmt
+The [manifest validator](../../scripts/validate-manifests.sh) shares one
+Kubernetes version and strict schema policy across Kustomize, plain YAML
+and rendered charts. Both Helm targets use the same rendering function.
+The [Helm CLI script](../../scripts/helm-cli.sh) checks the version for
+preflight and chart operations. Only `make install-helm` selects installation.
+
+After CI checks, `make validate` calls the [repository validator](../../scripts/validate-repository.sh)
+for Bash syntax checks, ShellCheck, shfmt
 in diff mode, YAML safety checks and K3d schema migration to a temporary file.
 It then runs [simulations](../../tests/lifecycle.sh), Git whitespace checks
 and [pinned hooks](../../.pre-commit-config.yaml) over tracked and nonignored
-new files. Gitleaks in the hook examines staged changes. See [working tree
+new files. Make skips the second Yamllint pass only during this run.
+The separate YAML parser still runs. Gitleaks in the hook examines staged changes. See [working tree
 scanning](../../README.md#local-validation) for untracked files.
+
+The consolidated validator was checked without a cluster using an isolated
+copy of the network client manifest to exercise chart lint, local overrides,
+application selection and strict rendering checks. No chart was added.
 
 On 30 December 2026 the repository contained no application charts.
 An isolated copy of the bundled Traefik chart passed Helm 4.3.3 lint

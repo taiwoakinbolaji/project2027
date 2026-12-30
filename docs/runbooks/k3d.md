@@ -512,7 +512,7 @@ reused. Stop on any failure.
 ```sh
 rebuild_config=$(mktemp "$HOME/.kube/project2027-rebuild.XXXXXXXX") &&
   export KUBECONFIG="$rebuild_config" &&
-  make doctor && make cluster-create && make status
+  make preflight && make cluster-create && make status
 ```
 
 Record the new file path privately for future shells. Repeat [full
