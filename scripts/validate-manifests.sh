@@ -269,14 +269,21 @@ validate_monitoring() (
   validate_resources -schema-location "$work/{{.ResourceKind}}-{{.ResourceAPIVersion}}.json" \
     "$work/render.yaml" environments/local/monitoring/*.yaml
   manifest_array <environments/local/monitoring/access.yaml |
-    jq -e 'all(.[]; .metadata.name!="monitoring-writer" or
+    jq -e '
+      # The Operator checks status permissions before it creates any StatefulSets.
+      ([.[] | select(.kind=="Role" and .metadata.namespace=="monitoring" and .metadata.name=="lab-operator") |
+        .rules[] | select((.apiGroups|index("monitoring.coreos.com")) and (.verbs|index("update"))) |
+        .resources[] | select(endswith("/status"))] | sort) ==
+        ["alertmanagerconfigs/status","alertmanagers/status","podmonitors/status","probes/status",
+         "prometheuses/status","prometheusrules/status","servicemonitors/status"] and
+      all(.[]; .metadata.name!="monitoring-writer" or
       (.metadata.namespace=="monitoring" and
        (if .kind=="Role" then all(.rules[]; (.verbs|sort)==["create","patch","update"] and
           all(.resources[]; IN("services","configmaps","serviceaccounts","deployments","daemonsets","ingresses",
             "networkpolicies","middlewares","prometheuses","alertmanagers","servicemonitors","podmonitors","prometheusrules")))
         else .kind=="RoleBinding" and .roleRef.kind=="Role" and .roleRef.name=="monitoring-writer" and
           .subjects==[{kind:"ServiceAccount",name:"argocd-application-controller",namespace:"argocd"}] end)))' >/dev/null ||
-    die "Review the monitoring writer permissions."
+    die "Review Operator status and monitoring writer permissions."
   # Bind both sources and the allowed destination. No cluster objects,
   # Helm-generated Secrets, delete permissions or public Services.
   yaml_json environments/local/applications/monitoring.yaml |
