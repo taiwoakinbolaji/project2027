@@ -16,7 +16,12 @@ GitHub Actions validates changes without cluster credentials. Argo CD
 compares Git with live state periodically. The initial manual sync established
 ownership. We now approve Nginx workload changes at PR review so the controller
 can apply an out-of-sync revision without a second approval in the dashboard.
-Self-healing stays off while we evaluate live drift. Pruning stays off to protect resources removed from Git.
+Enable self-healing for the three Nginx objects. The paused test showed
+that changing only the rollout surge allowance produced OutOfSync while
+both pods stayed Ready. Health alone cannot establish agreement with Git.
+Bound retries per operation so transient failures can recover without
+retrying indefinitely. Keep pruning disabled. There is no ordered migration
+or prerequisite job between these three resources requiring hooks or waves.
 Redis caches results. The API server serves the UI. The
 application controller watches the workload and its children. Bootstrap
 files require explicit application after review, including after a rebuild.
@@ -76,3 +81,11 @@ three networking releases. Helm retains Argo CD. The storage StatefulSet,
 diagnostic clients and security exercises have independent data or cleanup
 requirements and remain manual. Avoid Helm and Argo CD writing the same
 object. See [migration and recovery](../runbooks/argocd.md#ownership-and-recovery).
+
+Git owns the replica count today. Before introducing an HPA, plan the
+handover of `spec.replicas` and remove the fixed count once safe. Where
+another controller must own a declared field, review a narrowly scoped
+`ignoreDifferences` rule with `RespectIgnoreDifferences=true` for sync.
+Update the CI guard explicitly and test both drift and a new revision.
+Avoid ignoring entire resources. Shared-resource detection only detects
+other Argo CD Applications, so review Helm and controller ownership separately.

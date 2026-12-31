@@ -168,7 +168,10 @@ If the API points to port 6443 or authentication fails, check
 
 To reproduce GitOps on a healthy cluster, follow the [Argo CD runbook](argocd.md)
 through installation, [local dashboard TLS](argocd.md#local-dashboard-and-repository-access),
-access review, paused registration and Nginx auto-sync activation.
+access review, paused registration and [activation](argocd.md#activate-auto-sync)
+of Nginx auto-sync and self-healing. Existing installations also require
+that activation step after a policy merge. Finish with
+[revision and health verification](argocd.md#verify-auto-sync).
 Use [the local environment](../../environments/local/) for registration.
 The development, staging and production directories are reserved for future use.
 On a rebuilt cluster restore the dashboard TLS Secret from the protected

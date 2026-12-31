@@ -2,6 +2,8 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: nginx
+  annotations:
+    project2027.dev/delivery-check: "lesson-4"
 spec:
   replicas: 2
   # Budget for one extra pod so a replacement can become Ready before an old pod exits.

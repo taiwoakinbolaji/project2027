@@ -71,7 +71,8 @@ Deployment, Service and Ingress sync automatically. The operator manages
 [platform-lab and its resource policies](environments/local/namespaces/platform-lab/)
 independently. Existing five-resource installations must start the
 [ownership handover](docs/runbooks/argocd.md#move-an-existing-nginx-application)
-**before merging the path change**. Self-healing and pruning are off.
+**before merging the path change**. See [continuous delivery](#continuous-delivery)
+for drift correction and recovery.
 Changes to the Application itself require [explicit registration](docs/runbooks/argocd.md#register-the-project-and-application).
 Open [Argo CD on this Mac](https://argocd.localhost:8443) whenever the lab
 is running. Follow the [one-time TLS setup](docs/runbooks/argocd.md#local-dashboard-and-repository-access)
@@ -87,11 +88,50 @@ The other learning exercises remain manual. Preserve any claims before namespace
 
 ## Planned work
 
-1. Evaluate drift correction before enabling self-healing. Review pruning separately.
+1. Review certificate management for local HTTPS.
 2. Add observability, measure resource usage and test restoring workload
    data after a rebuild.
 3. Evaluate reusable components on AWS EKS with Terraform. Keep cloud
    identity, networking and cost decisions separate from the local lab.
+
+## Continuous delivery
+
+GitHub Actions checks the PR without cluster credentials. After both required
+checks pass and the PR merges, Argo CD polls protected `main`, renders
+`applications/nginx` with Kustomize and compares that desired state with
+the live objects in `platform-lab`. Helm owns Argo CD. Only Argo CD deploys
+Nginx. The operator applies the [Application policy](environments/local/applications/nginx.yaml)
+[after review and merge](docs/runbooks/argocd.md#activate-auto-sync).
+Merging the policy alone cannot change a running Application.
+
+| Situation | Nginx behaviour after activation |
+| --- | --- |
+| Merged workload change | Automated sync applies differences. A README edit can advance the compared SHA without a deployment. |
+| Live drift at the same SHA | Self-healing restores Git-owned fields. A working Deployment can be Healthy and OutOfSync simultaneously. |
+| Failed operation | Up to three retries after 5, 10 and 20 seconds. Inspect the failure before retrying. Another Application claiming the same resource blocks sync. |
+| Manifest removed | Automatic pruning and `allowEmpty` are off. `Prune=false` also blocks ordinary manual pruning. Investigate extras instead of forcing deletion. |
+| Application deletion | Separate from pruning. Keep the Application free of cascade finalizers. A cascading delete can destroy children. Namespace, PVCs, databases and shared services stay outside this Application and its writer permissions. |
+
+Run these from the repository root after [setup](docs/runbooks/infrastructure-setup.md).
+
+```sh
+make argocd-status
+git fetch origin main
+make argocd-diff
+make argocd-verify REVISION="$(git rev-parse origin/main)"
+make argocd-diagnose
+```
+
+Expect Ready components, no workload diff, Synced, Healthy and two Ready
+replicas. Verification checks a snapshot. Allow up to three minutes for Git
+polling, then check the operation SHA and automated flag for a real delivery.
+For failed syncs, inspect conditions, events and endpoints. Check repository
+access, ownership and permissions [before retrying](docs/runbooks/argocd.md#upgrade-and-troubleshoot).
+During an incident [pause automatic operations](docs/runbooks/argocd.md#pause-and-resume)
+with `enabled: false`, check for an active operation and revert the bad
+change through a reviewed PR. Review the diff before resuming and
+[verify recovery](docs/runbooks/argocd.md#verify-auto-sync). A bootstrap
+rollback also requires reapplying the reviewed policy.
 
 ## What belongs in Git
 
