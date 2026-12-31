@@ -1,0 +1,143 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+# shellcheck source=scripts/common.sh
+source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
+cd "$ROOT"
+private="$HOME/.config/project2027/monitoring"
+
+# Printing the pinned CRDs is offline with respect to Kubernetes. The caller
+# explicitly reviews and applies them separately from the chart resources.
+if [[ $1 == monitoring-crds ]]; then
+  work=$(mktemp -d)
+  trap 'rm -rf -- "${work:?}"' EXIT
+  fetch_monitoring_chart "$work/stack.tgz"
+  helm show crds "$work/stack.tgz"
+  exit
+fi
+
+CONFIG="$HOME/.kube/$LAB.yaml"
+export KUBECONFIG="$CONFIG"
+make status >/dev/null
+mon() { lab_kubectl -n monitoring "$@"; }
+
+certificate() {
+  openssl req -x509 -newkey rsa:3072 -nodes -days 365 -sha256 \
+    -subj "/CN=$2" -addext "subjectAltName=$3" -addext basicConstraints=critical,CA:FALSE \
+    -addext extendedKeyUsage=serverAuth -keyout "$private/$1.key" -out "$private/$1.crt"
+}
+
+# No password in Git, shell arguments or command output. Create once. A
+# partial failure can be resumed with the same complete local directory.
+prepare_secrets() {
+  require_tools htpasswd openssl
+  [[ ! -L "$private" ]] || die "Refusing symlinked monitoring credentials."
+  if [[ ! -e "$private" ]]; then
+    for name in monitoring-tls node-metrics-tls metrics-auth grafana-admin; do
+      [[ -z $(mon get secret "$name" --ignore-not-found -o name) ]] ||
+        die "Existing Secret detected. Recover the original local files before proceeding."
+    done
+    mkdir -p "$private"
+    certificate monitoring prometheus.localhost DNS:prometheus.localhost,DNS:alertmanager.localhost,DNS:grafana.localhost
+    certificate node node-metrics.monitoring.svc DNS:node-metrics.monitoring.svc
+    openssl rand -hex 24 | tr -d '\n' >"$private/metrics"
+    openssl rand -hex 24 | tr -d '\n' >"$private/grafana"
+    openssl rand -hex 32 | tr -d '\n' >"$private/secret-key"
+    htpasswd -niB -C 10 observer <"$private/metrics" >"$private/users"
+    for app in prometheus alertmanager grafana; do
+      user=observer
+      file=metrics
+      if [[ $app == grafana ]]; then
+        user="admin"
+        file=grafana
+      fi
+      printf 'machine %s.localhost login %s password %s\n' "$app" "$user" "$(<"$private/$file")"
+    done >"$private/netrc"
+  fi
+  for file in monitoring.{key,crt} node.{key,crt} metrics grafana secret-key users netrc; do
+    [[ -s "$private/$file" && ! -L "$private/$file" ]] || die "Missing private input: $file. Recover before continuing."
+  done
+  create_if_missing monitoring-tls tls --cert="$private/monitoring.crt" --key="$private/monitoring.key"
+  create_if_missing node-metrics-tls tls --cert="$private/node.crt" --key="$private/node.key"
+  create_if_missing metrics-auth generic --from-file=users="$private/users"
+  create_if_missing grafana-admin generic --from-literal=admin-user=admin \
+    --from-file=admin-password="$private/grafana" --from-file=secret-key="$private/secret-key"
+  # Alertmanager needs a receiver even when notification routing is deferred.
+  create_if_missing alertmanager-lab-alertmanager generic \
+    --from-literal=alertmanager.yaml=$'route: {receiver: discard}\nreceivers: [{name: discard}]'
+}
+
+create_if_missing() {
+  local name=$1 kind=$2
+  shift 2
+  if [[ -z $(mon get secret "$name" --ignore-not-found -o name </dev/null) ]]; then
+    mon create secret "$kind" "$name" "$@"
+  else
+    log "Retained existing Secret $name."
+  fi
+}
+
+api() {
+  curl --noproxy '*' --netrc-file "$private/netrc" --cacert "$private/monitoring.crt" \
+    --max-time 15 -fsS "https://$1.localhost:8443$2"
+}
+
+case "$1" in
+  monitoring-init) prepare_secrets ;;
+  monitoring-status)
+    lab_kubectl -n argocd get application monitoring -o json |
+      jq '{sync:.status.sync.status,health:.status.health.status,revisions:.status.sync.revisions,conditions:.status.conditions}'
+    mon get deploy,sts,ds,pods,pvc,ingress
+    printf 'https://%s.localhost:8443/\n' prometheus grafana alertmanager
+    ;;
+  monitoring-targets)
+    api prometheus '/api/v1/targets?state=active' |
+      jq -er '.data.activeTargets | (sort_by(.labels.job)[] | [.labels.job,.labels.instance,.health,.lastError] | @tsv),
+        (if length>0 and all(.[]; .health=="up") then "\(length) targets up" else error("Inspect missing or down targets") end)'
+    api prometheus /api/v1/alertmanagers | jq -e '.data.activeAlertmanagers | select(length>0)'
+    api alertmanager /-/ready
+    api grafana /api/datasources/uid/prometheus/health | jq -e 'select(.status=="OK")'
+    ;;
+  monitoring-resources)
+    mon top pods --containers
+    mon get pvc
+    colima ssh --profile "$LAB" -- sh -c 'free -m; df -h /var/lib/docker'
+    # local-path uses a directory on the selected K3d node. Resolve the PV
+    # and node from each bound claim rather than guessing the host path.
+    mon get pvc -o json | jq -r '.items[] | select(.status.phase=="Bound") | .spec.volumeName' |
+      while read -r pv; do
+        volume=$(lab_kubectl get pv "$pv" -o json)
+        node=$(jq -er '.spec.nodeAffinity.required.nodeSelectorTerms[].matchExpressions[] |
+          select(.key=="kubernetes.io/hostname") | .values[0]' <<<"$volume")
+        dir=$(jq -er '.spec.local.path // .spec.hostPath.path' <<<"$volume")
+        [[ $node =~ ^k3d-project2027-(agent|server)-[0-9]+$ && $dir == /*/"$pv"_monitoring_* ]] ||
+          die "Review unexpected storage location for $pv."
+        docker --context "$DOCKER_NAME" exec "$node" du -sh "$dir"
+      done
+    ;;
+  monitoring-diagnose)
+    mon get prometheus,alertmanager,servicemonitor,podmonitor,svc,endpointslices
+    mon get events --sort-by=.lastTimestamp | tail -25
+    lab_kubectl -n argocd get application monitoring -o json | jq '.status | {conditions,resources:[.resources[]?|select(.status!="Synced")]}'
+    ;;
+  monitoring-forward)
+    case "${APP:-}" in
+      prometheus)
+        service=lab-prometheus
+        ports=19090:9090
+        ;;
+      alertmanager)
+        service=lab-alertmanager
+        ports=19093:9093
+        ;;
+      grafana)
+        service=monitoring-grafana
+        ports=13000:80
+        ;;
+      *) die "Set APP to prometheus, alertmanager or grafana." ;;
+    esac
+    exec kubectl --kubeconfig="$CONFIG" --context="$KUBE_CONTEXT" -n monitoring \
+      port-forward --address 127.0.0.1 "svc/$service" "$ports"
+    ;;
+  *) die "Unknown action. Run make help-all." ;;
+esac

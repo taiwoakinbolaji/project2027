@@ -1,0 +1,69 @@
+# Fail closed if the local bcrypt Secret or middleware is absent.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: metrics-auth
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  basicAuth:
+    secret: metrics-auth
+    removeHeader: true
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: metrics
+  namespace: monitoring
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.middlewares: monitoring-metrics-auth@kubernetescrd
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [prometheus.localhost, alertmanager.localhost]
+      secretName: monitoring-tls
+  rules:
+    - host: prometheus.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: lab-prometheus
+                port: {number: 9090}
+    - host: alertmanager.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: lab-alertmanager
+                port: {number: 9093}
+---
+# Grafana handles sessions and authentication itself.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: grafana
+  namespace: monitoring
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts: [grafana.localhost]
+      secretName: monitoring-tls
+  rules:
+    - host: grafana.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: monitoring-grafana
+                port: {number: 80}

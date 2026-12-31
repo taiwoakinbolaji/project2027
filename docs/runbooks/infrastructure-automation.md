@@ -184,3 +184,7 @@ client file, repeated startup, shutdown, stopped status and resume.
 The old cluster was retired with a separate source-only K3d command.
 Credential replacement and the dedicated `make cluster-delete` target
 were exercised only in simulation.
+
+The [monitoring runbook](monitoring.md) covers `make monitoring-*` operations.
+`make ci` also runs `make validate-monitoring` with the pinned upstream chart,
+matching Operator and Traefik schemas and checksum-verified promtool.

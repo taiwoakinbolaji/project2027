@@ -1,0 +1,205 @@
+# Argo CD renders the chart. The operator bootstrap owns CRDs and RBAC so
+# the Application controller needs no cluster writes or Secret access.
+fullnameOverride: lab
+crds:
+  enabled: false
+global:
+  rbac:
+    create: false
+# Keep the useful health and recording rules. The single-server K3s lab
+# has no etcd and cannot support multi-apiserver SLOs or proxy alerts.
+defaultRules:
+  rules:
+    etcd: false
+    kubeApiserverAvailability: false
+    kubeApiserverBurnrate: false
+    kubeApiserverHistogram: false
+    kubeApiserverSlos: false
+    kubeControllerManager: false
+    kubeProxy: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    windows: false
+kubeEtcd: {enabled: false}
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeProxy: {enabled: false}
+# CoreDNS already has a Service. Avoid creating another in kube-system.
+coreDns: {enabled: false}
+kubelet:
+  namespace: monitoring
+  serviceMonitor:
+    cAdvisorInterval: 30s
+    probes: false
+    tlsConfig:
+      insecureSkipVerify: false
+
+prometheusOperator:
+  # No admission webhook, certificate job or cluster-wide mutation authority.
+  admissionWebhooks: {enabled: false}
+  tls: {enabled: false}
+  namespaces: {releaseNamespace: true}
+  kubeletService:
+    namespace: monitoring
+  kubeletEndpointsEnabled: false
+  kubeletEndpointSliceEnabled: true
+  image:
+    sha: a723905fc35f36f63aad2cfbf2487d284fc0f5250ab64995581798a4750aabb0
+  resources:
+    requests: {cpu: 40m, memory: 64Mi}
+    limits: {cpu: 300m, memory: 256Mi}
+  prometheusConfigReloader:
+    image:
+      sha: 02d6d5a3370df886addab82bc6c117c7b103899964e886d919a12bdd3a775a2d
+    resources:
+      requests: {cpu: 10m, memory: 24Mi}
+      limits: {cpu: 100m, memory: 96Mi}
+
+prometheus:
+  # Use the projected, rotating token only for the API and kubelet.
+  serviceAccount: {createTokenSecret: false}
+  controlPlaneScrapeClass: {enabled: true}
+  prometheusSpec:
+    image:
+      sha: 733d21052814f68f8d65a336342f7f6e946a9c0575cf5a61da8a5f81dec9dba7
+    replicas: 1
+    externalUrl: https://prometheus.localhost:8443
+    serviceDiscoveryRole: EndpointSlice
+    scrapeInterval: 30s
+    evaluationInterval: 30s
+    # Select monitor definitions here. Their namespaceSelector selects targets.
+    serviceMonitorNamespaceSelector: &local
+      matchLabels: {kubernetes.io/metadata.name: monitoring}
+    podMonitorNamespaceSelector: *local
+    ruleNamespaceSelector: *local
+    probeNamespaceSelector: *local
+    scrapeConfigNamespaceSelector: *local
+    serviceMonitorSelector: &owned
+      matchLabels: {release: monitoring}
+    podMonitorSelector: *owned
+    ruleSelector: *owned
+    retention: 3d
+    # Leave room for head chunks, the write-ahead log and compaction.
+    retentionSize: 3GB
+    walCompression: true
+    persistentVolumeClaimRetentionPolicy: {whenDeleted: Retain, whenScaled: Retain}
+    storageSpec:
+      volumeClaimTemplate:
+        metadata:
+          annotations:
+            argocd.argoproj.io/sync-options: Prune=false,Delete=false
+        spec:
+          storageClassName: local-path
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests: {storage: 5Gi}
+    resources:
+      requests: {cpu: 200m, memory: 512Mi}
+      limits: {cpu: "1", memory: 1536Mi}
+
+alertmanager:
+  serviceAccount: {automountServiceAccountToken: false}
+  alertmanagerSpec:
+    image:
+      sha: 5d57a25a99ac084a36319709404298a93cfe6f04b676724828457059aeb82983
+    replicas: 1
+    externalUrl: https://alertmanager.localhost:8443
+    # An operator-created Secret supplies the no-notification receiver.
+    useExistingSecret: true
+    resources:
+      requests: {cpu: 20m, memory: 32Mi}
+      limits: {cpu: 200m, memory: 128Mi}
+
+grafana:
+  image:
+    sha: f7c88e29d25c4fa73c4fdce494830fa7141a7ade75d1afcb03df277590eddf4c
+  replicas: 1
+  rbac: {create: false}
+  automountServiceAccountToken: false
+  serviceAccount: {autoMount: false, automountServiceAccountToken: false}
+  testFramework: {enabled: false}
+  initChownData: {enabled: false}
+  # Use an existing protected claim. Recreate avoids concurrent SQLite writers.
+  deploymentStrategy: {type: Recreate}
+  persistence:
+    enabled: true
+    existingClaim: grafana-data
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  envValueFrom:
+    GF_SECURITY_SECRET_KEY:
+      secretKeyRef: {name: grafana-admin, key: secret-key}
+  grafana.ini:
+    server:
+      root_url: https://grafana.localhost:8443/
+    security:
+      cookie_secure: true
+    auth.anonymous:
+      enabled: false
+    users:
+      allow_sign_up: false
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+  # Provision one internal data source without cluster-wide discovery sidecars.
+  defaultDashboardsEnabled: false
+  sidecar:
+    dashboards: {enabled: false}
+    datasources: {enabled: false, defaultDatasourceEnabled: false}
+  datasources:
+    datasources.yaml:
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          uid: prometheus
+          type: prometheus
+          access: proxy
+          url: http://lab-prometheus.monitoring.svc:9090
+          isDefault: true
+          editable: false
+          jsonData: {timeInterval: 30s}
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: 400m, memory: 384Mi}
+
+kube-state-metrics:
+  image:
+    sha: f087de8d12aa88c73469aaec9e72371c299bab95ee662144ba7a31ce848b0b47
+  rbac: {create: false}
+  collectors: [nodes, namespaces, pods, deployments, replicasets, daemonsets, statefulsets,
+               persistentvolumeclaims, persistentvolumes]
+  resources:
+    requests: {cpu: 25m, memory: 48Mi}
+    limits: {cpu: 200m, memory: 192Mi}
+
+prometheus-node-exporter:
+  image:
+    digest: sha256:dbc46b5381ae47c5634a6ad16d7b4862191979b0ba4f4cfbdee85e5aa2fcd1e3
+  # Read /proc, /sys and the k3d node root. No host process access needed.
+  hostPID: false
+  resources:
+    requests: {cpu: 15m, memory: 24Mi}
+    limits: {cpu: 100m, memory: 96Mi}
+  # hostNetwork is necessary for node interface counters. Only the TLS
+  # proxy listens on node addresses. Exporter itself listens on loopback.
+  rbac: {create: false}
+  serviceAccount: {create: false, name: node-metrics}
+  kubeRBACProxy:
+    enabled: true
+    image:
+      sha: c280684dd23793fb2f287d1f4efc84b7800b3e01205d770b98694827bfe514cb
+    tls: {enabled: true}
+    resources:
+      requests: {cpu: 10m, memory: 24Mi}
+      limits: {cpu: 100m, memory: 96Mi}
+  tlsSecret: {enabled: true, secretName: node-metrics-tls}
+  prometheus:
+    monitor:
+      scheme: https
+      bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+      tlsConfig:
+        serverName: node-metrics.monitoring.svc
+        ca:
+          secret: {name: node-metrics-tls, key: tls.crt}
