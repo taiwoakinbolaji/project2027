@@ -122,7 +122,9 @@ report container usage, and kube-state-metrics reports Kubernetes object
 state. In Grafana Explore, compare `count by (job) (up)` with
 `sum by (job) (up)` to distinguish discovery from availability. Compare
 `kube_deployment_spec_replicas` with `kube_deployment_status_replicas_available`
-to find a workload shortfall. See [nine queries](docs/runbooks/monitoring.md#verify-collection).
+to find a workload shortfall. See the [verified PromQL guide](docs/runbooks/monitoring.md#verify-collection)
+for recorded metrics, resource ratios, restart counters, latency percentiles
+and scrape costs.
 
 Single replicas plus three exporter pods request about 430m CPU and 976Mi
 memory including reloaders and proxies. All nodes share **one** 4 CPU,
