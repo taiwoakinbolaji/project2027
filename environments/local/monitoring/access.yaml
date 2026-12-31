@@ -1,0 +1,160 @@
+# Argo CD can apply only these namespaced types. No write access to RBAC,
+# credentials, claims, CRDs or the StatefulSets reconciled by the Operator.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: monitoring-writer, namespace: monitoring}
+rules:
+  - apiGroups: [""]
+    resources: [services, configmaps, serviceaccounts]
+    verbs: [create, patch, update]
+  - apiGroups: [apps]
+    resources: [deployments, daemonsets]
+    verbs: [create, patch, update]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses, networkpolicies]
+    verbs: [create, patch, update]
+  - apiGroups: [traefik.io]
+    resources: [middlewares]
+    verbs: [create, patch, update]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [prometheuses, alertmanagers, servicemonitors, podmonitors, prometheusrules]
+    verbs: [create, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: monitoring-writer, namespace: monitoring}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: monitoring-writer}
+subjects:
+  - {kind: ServiceAccount, name: argocd-application-controller, namespace: argocd}
+---
+# Scope the upstream Operator permissions for generated configuration,
+# StatefulSets and kubelet discovery objects to this namespace alone.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: lab-operator, namespace: monitoring}
+rules:
+  - apiGroups: [monitoring.coreos.com]
+    resources:
+      - alertmanagerconfigs
+      - alertmanagers
+      - prometheuses
+      - prometheusagents
+      - thanosrulers
+      - servicemonitors
+      - podmonitors
+      - prometheusrules
+      - probes
+      - scrapeconfigs
+    verbs: [get, list, watch]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [alertmanagers, prometheuses, alertmanagers/finalizers, prometheuses/finalizers]
+    verbs: [patch, update]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [alertmanagers/status, prometheuses/status, servicemonitors/status,
+                podmonitors/status, prometheusrules/status]
+    verbs: [patch, update]
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: [""]
+    resources: [configmaps, secrets, services, services/finalizers]
+    verbs: [get, list, watch, create, update, delete]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch, create, update, delete]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+  - apiGroups: ["", events.k8s.io]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: lab-operator, namespace: monitoring}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: lab-operator}
+subjects:
+  - {kind: ServiceAccount, name: lab-operator, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: project2027-monitoring-operator}
+rules:
+  - apiGroups: [""]
+    resources: [nodes, namespaces]
+    verbs: [get, list, watch]
+  - apiGroups: [storage.k8s.io]
+    resources: [storageclasses]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: project2027-monitoring-operator}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: project2027-monitoring-operator}
+subjects:
+  - {kind: ServiceAccount, name: lab-operator, namespace: monitoring}
+---
+# Prometheus discovers targets, reads metrics and authenticates to the
+# Node Exporter proxy. Never grant nodes/proxy or API Secret reads.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: project2027-prometheus}
+rules:
+  - apiGroups: [""]
+    resources: [nodes, pods, services]
+    verbs: [get, list, watch]
+  - apiGroups: [""]
+    resources: [nodes/metrics, services/monitoring-prometheus-node-exporter]
+    verbs: [get]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - nonResourceURLs: [/metrics]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: project2027-prometheus}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: project2027-prometheus}
+subjects:
+  - {kind: ServiceAccount, name: lab-prometheus, namespace: monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: project2027-node-metrics}
+rules:
+  - apiGroups: [authentication.k8s.io]
+    resources: [tokenreviews]
+    verbs: [create]
+  - apiGroups: [authorization.k8s.io]
+    resources: [subjectaccessreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: project2027-node-metrics}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: project2027-node-metrics}
+subjects:
+  - {kind: ServiceAccount, name: node-metrics, namespace: monitoring}
+---
+# Match the collector list in observability/prometheus/values.yaml.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: project2027-kube-state-metrics}
+rules:
+  - apiGroups: [""]
+    resources: [nodes, namespaces, pods, persistentvolumes, persistentvolumeclaims]
+    verbs: [list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, daemonsets, statefulsets]
+    verbs: [list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: project2027-kube-state-metrics}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: project2027-kube-state-metrics}
+subjects:
+  - {kind: ServiceAccount, name: monitoring-kube-state-metrics, namespace: monitoring}

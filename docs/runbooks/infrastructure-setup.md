@@ -200,3 +200,10 @@ the cluster. Resume using step 3. Closing this terminal discards its
 client override. For failures see [automation diagnostics](infrastructure-automation.md#diagnose-a-failed-target).
 For loss of infrastructure use the [backup and rebuild procedure](k3d.md#backup-and-rebuild).
 Git restores definitions. Workload data requires separate backups.
+
+## 5. Bootstrap monitoring
+
+After verifying Argo CD and Nginx, follow the [monitoring runbook](monitoring.md)
+from protected main. Install the matching Operator CRDs before registering
+the second Application. Never bulk-apply the Applications directory.
+Verify both Applications and the private routes after any rebuild.

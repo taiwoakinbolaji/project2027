@@ -89,3 +89,20 @@ another controller must own a declared field, review a narrowly scoped
 Update the CI guard explicitly and test both drift and a new revision.
 Avoid ignoring entire resources. Shared-resource detection only detects
 other Argo CD Applications, so review Helm and controller ownership separately.
+
+## Monitoring ownership
+
+Use a [separate project](../../environments/local/projects/monitoring.yaml)
+and a [two-source Application](../../environments/local/applications/monitoring.yaml).
+The first source pins the upstream chart. The second supplies local values and
+routes from main. This preserves the Nginx permissions and keeps the upstream
+chart out of our Git tree. CI checks the archive hash. At runtime Argo CD
+trusts the upstream HTTPS repository to keep the pinned version immutable.
+
+Keep cluster administration in the [reviewed bootstrap](../runbooks/monitoring.md).
+Letting a chart write ClusterRoleBindings or CRDs on each sync would expand
+its authority beyond monitoring. The cost is a separate CRD and RBAC review
+on upgrade. Argo CD writes the namespaced desired state. Prometheus Operator
+builds configuration and StatefulSets. Protect this source like administrator
+code because a pod template can mount credentials or host paths even without
+direct API read access to Secrets. No second Helm release owns these objects.

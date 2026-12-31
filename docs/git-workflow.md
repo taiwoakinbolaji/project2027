@@ -130,3 +130,7 @@ For a chart failure, run `make validate-helm` and inspect the affected
 render locally. Resolve missing locks or schemas before merging.
 [Kubernetes API validation](runbooks/workload-basics.md#validate-without-deploying)
 is a separate manual check.
+
+For [monitoring](runbooks/monitoring.md), run `make validate-monitoring`
+for the rendered stack, matching CRDs, access, routes and promtool checks.
+Review privileged bootstrap changes separately from auto-synced values.

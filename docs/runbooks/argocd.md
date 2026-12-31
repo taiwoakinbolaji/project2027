@@ -301,8 +301,8 @@ Application still watching the previous layout needs the
 lab -n platform-lab get deploy,sts,svc,ingress,resourcequota,limitrange,pvc,role,rolebinding
 lab get ingress -A
 argo get appprojects,applications
-lab apply --dry-run=server --validate=strict -f environments/local/access.yaml -f environments/local/projects/ -f environments/local/applications/
-lab diff -f environments/local/access.yaml -f environments/local/projects/ -f environments/local/applications/
+lab apply --dry-run=server --validate=strict -f environments/local/access.yaml -f environments/local/projects/lab.yaml -f environments/local/applications/nginx.yaml
+lab diff -f environments/local/access.yaml -f environments/local/projects/lab.yaml -f environments/local/applications/nginx.yaml
 ```
 
 Expect valid manifests. Diff exit 0 means unchanged, 1 means review the
@@ -317,7 +317,7 @@ The local patch only changes the manifest stream. Creation refuses to
 overwrite an existing Application.
 
 ```sh
-lab apply -f environments/local/access.yaml -f environments/local/projects/
+lab apply -f environments/local/access.yaml -f environments/local/projects/lab.yaml
 lab patch --local -f environments/local/applications/nginx.yaml --type=merge \
   -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}' -o yaml | argo create -f -
 argo get application nginx
@@ -400,7 +400,7 @@ policies=(-f "$governance/limitrange.yaml" -f "$governance/resourcequota.yaml")
 app=environments/local/applications/nginx.yaml
 kubectl kustomize applications/nginx
 lab diff "${policies[@]}"
-lab diff -f environments/local/access.yaml -f environments/local/projects/
+lab diff -f environments/local/access.yaml -f environments/local/projects/lab.yaml
 ```
 
 Expect the same resource names, specifications and labels. Only the two
@@ -439,7 +439,7 @@ Never select Prune. Leave the three Nginx objects untouched.
 
 ```sh
 lab apply --validate=strict "${policies[@]}"
-lab apply --validate=strict -f environments/local/access.yaml -f environments/local/projects/
+lab apply --validate=strict -f environments/local/access.yaml -f environments/local/projects/lab.yaml
 inventory
 test "$(inventory | cut -f1-3)" = "$(echo "$before" | cut -f1-3)" && echo "Original UIDs preserved"
 lab -n platform-lab describe resourcequota lab-budget
@@ -712,8 +712,8 @@ backup, restore test and approved handover plan before any Helm migration.
 Never uninstall to transfer ownership. Add a reviewed Application under
 `environments/local/applications/` referencing existing Git content on `main`.
 Review the project, cache, RBAC and CI policy if the scope changes. Validate
-and register it separately with manual sync. Only Nginx may opt into
-automation. Review each additional Application diff before syncing.
+and register it separately with manual sync. Nginx and [monitoring](monitoring.md) have
+separate approvals for automation. Review each additional Application diff before syncing.
 
 For a bad workload change, revert the source through a reviewed PR,
 wait for passing CI and merge, then [verify the reverted revision](#verify-auto-sync).

@@ -117,6 +117,30 @@ helm_charts() {
   fi
 }
 
+# Close typed CRD objects for Kubeconform. Only extract the kinds we use.
+crd_schemas() {
+  ruby -ryaml -rjson -e '
+      def strict(schema)
+        if schema["properties"] && !schema["x-kubernetes-preserve-unknown-fields"]
+          schema["additionalProperties"] = false unless schema.key?("additionalProperties")
+          schema["properties"].each_value { |field| strict(field) }
+        end
+        strict(schema["items"]) if schema["items"]
+      end
+      YAML.load_stream(STDIN.read).each do |doc|
+        next unless doc && doc["kind"] == "CustomResourceDefinition"
+        crd = doc.fetch("spec")
+        crd.fetch("versions").select { |v| v["served"] }.each do |v|
+          schema = v.fetch("schema").fetch("openAPIV3Schema")
+          strict(schema)
+          kind = crd.fetch("names").fetch("kind").downcase
+          next unless ARGV.drop(1).include?(kind)
+          File.write("#{ARGV[0]}/#{kind}-#{v.fetch("name")}.json", JSON.generate(schema))
+        end
+      end
+    ' "$work" "$@"
+}
+
 validate_argocd() (
   require_tools curl shasum kubeconform
   /bin/bash "$ROOT/scripts/helm-cli.sh" check
@@ -149,25 +173,7 @@ validate_argocd() (
   # objects to catch unknown fields while preserving open maps and extensions.
   helm template argocd "$work/chart.tgz" "${options[@]}" \
     --show-only templates/crds/crd-application.yaml --show-only templates/crds/crd-appproject.yaml |
-    ruby -ryaml -rjson -e '
-      def strict(schema)
-        if schema["properties"] && !schema["x-kubernetes-preserve-unknown-fields"]
-          schema["additionalProperties"] = false unless schema.key?("additionalProperties")
-          schema["properties"].each_value { |field| strict(field) }
-        end
-        strict(schema["items"]) if schema["items"]
-      end
-      YAML.load_stream(STDIN.read).each do |doc|
-        crd = doc.fetch("spec")
-        crd.fetch("versions").select { |v| v["served"] }.each do |v|
-          schema = v.fetch("schema").fetch("openAPIV3Schema")
-          strict(schema)
-          kind = crd.fetch("names").fetch("kind").downcase
-          abort "Unexpected CRD" unless %w[application appproject].include?(kind) && v.fetch("name") == "v1alpha1"
-          File.write("#{ARGV[0]}/#{kind}-v1alpha1.json", JSON.generate(schema))
-        end
-      end
-    ' "$work"
+    crd_schemas application appproject
   # Only local has a registered GitOps configuration. Each future environment
   # needs its own reviewed destinations and permissions before joining this check.
   projects=(environments/local/projects/*.yaml environments/local/projects/*.yml)
@@ -178,6 +184,7 @@ validate_argocd() (
   # A schema-valid manifest can still grant wildcard access or target the wrong
   # repository. Check the lab's policy separately from the upstream CRDs.
   for project in "${projects[@]}"; do
+    if [[ "$project" == environments/local/projects/monitoring.yaml ]]; then continue; fi
     yaml_json "$project" | jq -e '
       .apiVersion=="argoproj.io/v1alpha1" and .kind=="AppProject" and .metadata.namespace=="argocd" and
       .metadata.name=="project2027" and .spec.sourceRepos==["https://github.com/taiwoakinbolaji/project2027.git"] and
@@ -188,7 +195,9 @@ validate_argocd() (
     ' >/dev/null || die "Expected a restricted local AppProject in $project."
   done
   for app in "${apps[@]}"; do
-    yaml_json "$app" | jq -e --argjson policy "$(yaml_json "${projects[0]}")" '
+    # The two-source monitoring Application has its own policy check below.
+    if [[ "$app" == environments/local/applications/monitoring.yaml ]]; then continue; fi
+    yaml_json "$app" | jq -e --argjson policy "$(yaml_json environments/local/projects/lab.yaml)" '
       .apiVersion=="argoproj.io/v1alpha1" and .kind=="Application" and .metadata.namespace=="argocd" and
       .spec.source.repoURL==$policy.spec.sourceRepos[0] and .spec.destination==$policy.spec.destinations[0] and
       .spec.project=="project2027" and .spec.source.targetRevision=="main" and .spec.sources==null and
@@ -216,10 +225,110 @@ validate_argocd() (
     die "Check the platform-lab writer Role. Namespace policies are operator-managed."
 )
 
+# The runner and Mac use promtool from the same release as Prometheus.
+check_rules() {
+  local platform checksum archive release
+  case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64)
+      platform=darwin-arm64
+      checksum=9b104a44c145964e774e03a846a81a7021afc2647410a8d486119ca72e8523df
+      ;;
+    Linux-x86_64)
+      platform=linux-amd64
+      checksum=9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
+      ;;
+    *) die "Verify and pin a promtool archive for this platform first." ;;
+  esac
+  release=3.17.0
+  grep -q "prometheus/prometheus:v$release-" "$work/render.yaml" || die "Update promtool with the Prometheus image."
+  archive="prometheus-$release.$platform"
+  curl -fsSL --retry 3 "https://github.com/prometheus/prometheus/releases/download/v$release/$archive.tar.gz" -o "$work/tool.tgz"
+  echo "$checksum  $work/tool.tgz" | shasum -a 256 -c -
+  tar -xzf "$work/tool.tgz" -C "$work" "$archive/promtool"
+  "$work/$archive/promtool" check rules "$work/rules.yaml"
+}
+
+validate_monitoring() (
+  /bin/bash "$ROOT/scripts/helm-cli.sh" check
+  require_tools helm tar shasum curl kubeconform
+  work=$(mktemp -d)
+  trap 'rm -rf -- "${work:?}"' EXIT
+  local dir=observability/prometheus
+  fetch_monitoring_chart "$work/chart.tgz"
+  options=(--namespace monitoring --kube-version "$version" -f "$dir/values.yaml")
+  helm lint "$work/chart.tgz" --strict "${options[@]}"
+  helm template monitoring "$work/chart.tgz" "${options[@]}" --skip-crds >"$work/render.yaml"
+  helm show crds "$work/chart.tgz" | crd_schemas prometheus alertmanager podmonitor servicemonitor prometheusrule
+  curl -fsSL --retry 3 https://raw.githubusercontent.com/traefik/traefik/v3.8.1/docs/content/reference/dynamic-configuration/kubernetes-crd-definition-v1.yml -o "$work/routes.yaml"
+  echo "bd5d1fe7fd51d2c16c03fb102b13c83f6e0286d76ab5d0d6d097445c4133a483  $work/routes.yaml" | shasum -a 256 -c -
+  crd_schemas middleware <"$work/routes.yaml"
+  for file in "$dir"/resources/*.yaml; do
+    echo '---' >>"$work/render.yaml"
+    cat "$file" >>"$work/render.yaml"
+  done
+  validate_resources -schema-location "$work/{{.ResourceKind}}-{{.ResourceAPIVersion}}.json" \
+    "$work/render.yaml" environments/local/monitoring/*.yaml
+  manifest_array <environments/local/monitoring/access.yaml |
+    jq -e 'all(.[]; .metadata.name!="monitoring-writer" or
+      (.metadata.namespace=="monitoring" and
+       (if .kind=="Role" then all(.rules[]; (.verbs|sort)==["create","patch","update"] and
+          all(.resources[]; IN("services","configmaps","serviceaccounts","deployments","daemonsets","ingresses",
+            "networkpolicies","middlewares","prometheuses","alertmanagers","servicemonitors","podmonitors","prometheusrules")))
+        else .kind=="RoleBinding" and .roleRef.kind=="Role" and .roleRef.name=="monitoring-writer" and
+          .subjects==[{kind:"ServiceAccount",name:"argocd-application-controller",namespace:"argocd"}] end)))' >/dev/null ||
+    die "Review the monitoring writer permissions."
+  # Bind both sources and the allowed destination. No cluster objects,
+  # Helm-generated Secrets, delete permissions or public Services.
+  yaml_json environments/local/applications/monitoring.yaml |
+    jq -e --argjson project "$(yaml_json environments/local/projects/monitoring.yaml)" '
+      .metadata.name=="monitoring" and .metadata.namespace=="argocd" and
+      .operation==null and (.metadata.finalizers|length)==0 and .spec.project=="monitoring" and
+      .spec.source==null and (.spec.sources|length)==2 and
+      .spec.sources[0]=={repoURL:"https://prometheus-community.github.io/helm-charts",
+        chart:"kube-prometheus-stack", targetRevision:.spec.sources[0].targetRevision,
+        helm:{releaseName:"monitoring",skipCrds:true,valueFiles:["$values/observability/prometheus/values.yaml"]}} and
+      .spec.sources[1]=={repoURL:"https://github.com/taiwoakinbolaji/project2027.git",
+        targetRevision:"main",ref:"values",path:"observability/prometheus/resources"} and
+      .spec.destination=={server:"https://kubernetes.default.svc",namespace:"monitoring"} and
+      $project.metadata.namespace=="argocd" and $project.metadata.name=="monitoring" and
+      $project.spec.sourceRepos==[.spec.sources[].repoURL] and $project.spec.destinations==[.spec.destination] and
+      $project.spec.clusterResourceWhitelist==[] and
+      .spec.syncPolicy.automated=={enabled:true,selfHeal:true,prune:false,allowEmpty:false} and
+      .spec.syncPolicy.retry=={limit:3,backoff:{duration:"5s",factor:2,maxDuration:"20s"}} and
+      (.spec.syncPolicy.syncOptions|sort)==["Delete=false","FailOnSharedResource=true","Prune=false"]
+    ' >/dev/null || die "Check the monitoring project and delivery policy."
+  manifest_array <"$work/render.yaml" >"$work/resources.json"
+  jq -e --argjson project "$(yaml_json environments/local/projects/monitoring.yaml)" '
+    (map({group:(.apiVersion|split("/")|if length==1 then "" else .[0] end),kind:.kind})|unique)
+      == ($project.spec.namespaceResourceWhitelist|unique) and
+    all(.[]; .metadata.namespace=="monitoring" and
+      (.kind|IN("ConfigMap","ServiceAccount","Service","Deployment","DaemonSet","Ingress","NetworkPolicy",
+      "Middleware","Prometheus","Alertmanager","ServiceMonitor","PodMonitor","PrometheusRule")) and
+      (.metadata.annotations["argocd.argoproj.io/sync-options"]==null) and
+      (if .kind=="Service" then (.spec.type//"ClusterIP")=="ClusterIP" and (.spec.externalIPs|length)==0
+       elif .kind=="Ingress" then .spec.ingressClassName=="traefik" and .spec.tls[0].secretName=="monitoring-tls" and
+         .metadata.annotations["traefik.ingress.kubernetes.io/router.entrypoints"]=="websecure" and
+         (if .metadata.name=="metrics" then
+           .metadata.annotations["traefik.ingress.kubernetes.io/router.middlewares"]=="monitoring-metrics-auth@kubernetescrd"
+         else .metadata.name=="grafana" and [.spec.rules[].host]==["grafana.localhost"] end)
+       elif .kind=="Middleware" then .spec.basicAuth.secret=="metrics-auth"
+       elif .kind=="Prometheus" then .spec.retention=="3d" and .spec.retentionSize=="3GB" and
+         .spec.storage.volumeClaimTemplate.spec.storageClassName=="local-path" and .spec.scrapeInterval=="30s"
+       else true end)) and
+    ([.[]|select(.kind=="Ingress")|.spec.rules[].host]|sort)==["alertmanager.localhost","grafana.localhost","prometheus.localhost"] and
+    ([..|strings|select(startswith("--prometheus-config-reloader="))]|length==1 and all(.[];test("@sha256:[a-f0-9]{64}$"))) and
+    ([..|objects|.image? // empty]|length==7 and all(.[];test("@sha256:[a-f0-9]{64}$")))
+  ' "$work/resources.json" >/dev/null || die "Review rendered monitoring names, permissions, ingress, images and storage."
+  jq '{groups:[.[]|select(.kind=="PrometheusRule")|.spec.groups[]]} | select(.groups|length>0)' -e \
+    "$work/resources.json" >"$work/rules.yaml"
+  check_rules
+)
+
 shopt -s nullglob
 case "${1:-}" in
   validate-kubernetes) validate_kubernetes ;;
   validate-argocd) validate_argocd ;;
+  validate-monitoring) validate_monitoring ;;
   validate-helm | render-helm) helm_charts "$1" ;;
   *) die "Unknown manifest target. Run make help-all." ;;
 esac

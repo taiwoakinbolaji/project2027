@@ -33,11 +33,15 @@ configs:
     # This filter controls discovery. RBAC below controls API permissions.
     resource.inclusions: |
       - apiGroups: [""]
-        kinds: [Service, ResourceQuota, LimitRange, Pod]
+        kinds: [Service, ResourceQuota, LimitRange, Pod, ConfigMap, ServiceAccount, PersistentVolumeClaim]
       - apiGroups: [apps]
-        kinds: [Deployment, ReplicaSet]
+        kinds: [Deployment, ReplicaSet, DaemonSet, StatefulSet]
       - apiGroups: [networking.k8s.io]
-        kinds: [Ingress]
+        kinds: [Ingress, NetworkPolicy]
+      - apiGroups: [traefik.io]
+        kinds: [Middleware]
+      - apiGroups: [monitoring.coreos.com]
+        kinds: [Prometheus, Alertmanager, ServiceMonitor, PodMonitor, PrometheusRule]
 
 # Dex connects external identity providers for single sign-on. Local admin
 # login works without running this extra service.
@@ -63,18 +67,25 @@ controller:
     limits: {cpu: 750m, memory: 768Mi}
   # list reads the initial set and watch streams later changes. Keep these
   # cluster-wide reads aligned with resource.inclusions plus namespace discovery.
-  # environments/local/access.yaml grants writes only inside platform-lab.
+  # Separate Roles grant writes only in platform-lab and monitoring.
   clusterRoleRules:
     enabled: true
     rules:
       - apiGroups: [""]
-        resources: [services, resourcequotas, limitranges, pods, namespaces]
+        resources: [services, resourcequotas, limitranges, pods, namespaces, configmaps,
+                    serviceaccounts, persistentvolumeclaims]
         verbs: [get, list, watch]
       - apiGroups: [apps]
-        resources: [deployments, replicasets]
+        resources: [deployments, replicasets, daemonsets, statefulsets]
         verbs: [get, list, watch]
       - apiGroups: [networking.k8s.io]
-        resources: [ingresses]
+        resources: [ingresses, networkpolicies]
+        verbs: [get, list, watch]
+      - apiGroups: [traefik.io]
+        resources: [middlewares]
+        verbs: [get, list, watch]
+      - apiGroups: [monitoring.coreos.com]
+        resources: [prometheuses, alertmanagers, servicemonitors, podmonitors, prometheusrules]
         verbs: [get, list, watch]
 
 # extraObjects lets Helm own the Traefik route alongside the Argo CD release.

@@ -3,9 +3,10 @@ SHELL := /bin/bash
 # Keep lifecycle operations sequential within a single Make invocation.
 .NOTPARALLEL:
 LIFECYCLE := preflight up status down infra-up cluster-create cluster-start cluster-stop kubeconfig cluster-delete
-MANIFESTS := validate-kubernetes validate-helm render-helm validate-argocd
+MANIFESTS := validate-kubernetes validate-helm render-helm validate-argocd validate-monitoring
 ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard argocd-diff argocd-verify argocd-diagnose
-.PHONY: $(ARGOCD)
+MONITORING := monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-resources monitoring-diagnose monitoring-forward
+.PHONY: $(ARGOCD) $(MONITORING)
 .PHONY: help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
 
 help:
@@ -48,6 +49,16 @@ help-all: help
 	  '  make argocd-diagnose      Inspect Nginx sync, rollout, endpoints and events' \
 	  '  make argocd-dashboard     Fallback tunnel only. Normally open https://argocd.localhost:8443' \
 	  '' \
+	  'Monitoring' \
+	  '  make validate-monitoring  Check pinned charts, resources, access and rules' \
+	  '  make -s monitoring-crds   Print verified Operator CRDs for bootstrap review' \
+	  '  make monitoring-init      Create missing private monitoring Secrets' \
+	  '  make monitoring-status    Check all components, Git revisions, PVCs and URLs' \
+	  '  make monitoring-targets   List Prometheus targets and check internal connections' \
+	  '  make monitoring-resources Show CPU, memory and storage usage' \
+	  '  make monitoring-diagnose  Inspect discovery, workloads and recent events' \
+	  '  make monitoring-forward   Debug only (APP=grafana, prometheus or alertmanager)' \
+	  '' \
 	  'Advanced operations' \
 	  '  make infra-up             Initialise or start only the Colima VM' \
 	  '  make cluster-create       Create or resume the cluster on a running VM' \
@@ -67,7 +78,10 @@ help-all: help
 $(LIFECYCLE):
 	@/bin/bash scripts/infra.sh $@
 
-# Helm manages Argo CD. Register environments/local/ separately after installation.
+$(MONITORING):
+	@/bin/bash scripts/monitoring.sh $@
+
+# Helm manages Argo CD. Register each Application separately after installation.
 $(ARGOCD):
 	@/bin/bash scripts/argocd.sh $@
 
@@ -86,7 +100,7 @@ $(MANIFESTS):
 
 # "make ci" runs the checks shared with GitHub Actions. "make validate" adds
 # local script checks, simulated lifecycle tests and hooks. Both work with the VM off.
-ci: validate-yaml validate-kubernetes validate-helm validate-argocd
+ci: validate-yaml validate-kubernetes validate-helm validate-argocd validate-monitoring
 
 # validate-yaml already linted the checkout. Standalone Git hooks still run it.
 validate: ci

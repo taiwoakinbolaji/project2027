@@ -90,3 +90,13 @@ fetch_argocd_chart() {
   curl -fsSL --retry 3 "https://github.com/argoproj/argo-helm/releases/download/argo-cd-$version/argo-cd-$version.tgz" -o "$1"
   echo "$checksum  $1" | shasum -a 256 -c -
 }
+
+# Both bootstrap and CI use the chart revision recorded in the Application.
+fetch_monitoring_chart() {
+  local manifest version checksum
+  manifest=$(yaml_json "$ROOT/environments/local/applications/monitoring.yaml")
+  version=$(jq -er '.spec.sources[0].targetRevision | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' <<<"$manifest")
+  checksum=$(jq -er '.metadata.annotations["project2027.dev/chart-sha256"] | select(test("^[a-f0-9]{64}$"))' <<<"$manifest")
+  curl -fsSL --retry 3 "https://github.com/prometheus-community/helm-charts/releases/download/kube-prometheus-stack-$version/kube-prometheus-stack-$version.tgz" -o "$1"
+  echo "$checksum  $1" | shasum -a 256 -c - >&2
+}

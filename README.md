@@ -66,7 +66,7 @@ See the decisions on [VM isolation](docs/decisions/0001-local-platform.md),
 application manifests, namespace policies and exercises without a live cluster.
 [Helm](#helm-packaging) bootstraps Argo CD in its own namespace.
 The [GitOps decision](docs/decisions/0004-local-gitops.md) describes how
-Argo CD tracks [Nginx](applications/nginx/) on protected `main`. Only the
+Argo CD tracks [Nginx](applications/nginx/) on protected `main`. For Nginx, only the
 Deployment, Service and Ingress sync automatically. The operator manages
 [platform-lab and its resource policies](environments/local/namespaces/platform-lab/)
 independently. Existing five-resource installations must start the
@@ -86,11 +86,63 @@ manifests. Only the reader belongs in `platform-lab`. Admission and traffic
 tests use a disposable `security-lab`. Use dummy data only.
 The other learning exercises remain manual. Preserve any claims before namespace cleanup.
 
+## Local monitoring
+
+[Bootstrap and recovery](docs/runbooks/monitoring.md) covers first installation,
+login, checks and upgrades. The [monitoring Application](environments/local/applications/monitoring.yaml)
+pins **kube-prometheus-stack 96.14.0** (Operator 0.96.0). Argo CD combines it
+with [values](observability/prometheus/values.yaml) and
+[resources](observability/prometheus/resources/) from protected main. Automatic
+sync and self-healing are on. Pruning is off. Operators separately review
+CRDs, namespace access and private credentials.
+
+```text
+Mac browser → loopback 8443 → K3d → Traefik TLS → ClusterIP Services
+Grafana → Prometheus → Alertmanager (internal discovery, no notifications)
+               ↓ scrape every 30s
+API server · kubelets/cAdvisor · Node Exporter · kube-state-metrics · platform pods
+```
+
+| Local URL | Access |
+| --- | --- |
+| [Grafana](https://grafana.localhost:8443/) | Grafana login as admin, anonymous access disabled |
+| [Prometheus](https://prometheus.localhost:8443/) | Traefik BasicAuth as observer |
+| [Alertmanager](https://alertmanager.localhost:8443/) | Same middleware and observer credentials |
+
+The Mac resolves these names to loopback. Verify the local TLS certificate
+before trusting it. The [runbook](docs/runbooks/monitoring.md#private-access)
+uses explicit certificate trust and local credentials outside Git.
+
+Prometheus stores time series and evaluates rules. The Operator reconciles
+its configuration and StatefulSets. ServiceMonitors select Services and
+their endpoints. PodMonitors select the existing Argo CD and Traefik
+metrics ports directly. Definitions must be in monitoring with
+`release: monitoring`. Node Exporter measures each Linux node, kubelets
+report container usage, and kube-state-metrics reports Kubernetes object
+state. In Grafana Explore, compare `count by (job) (up)` with
+`sum by (job) (up)` to distinguish discovery from availability. Compare
+`kube_deployment_spec_replicas` with `kube_deployment_status_replicas_available`
+to find a workload shortfall. See [nine queries](docs/runbooks/monitoring.md#verify-collection).
+
+Single replicas plus three exporter pods request about 430m CPU and 976Mi
+memory including reloaders and proxies. All nodes share **one** 4 CPU,
+8 GiB VM. Prometheus has a 5Gi claim and expires blocks at 3d or 3GB,
+leaving room for the WAL and compaction. Grafana keeps SQLite on 1Gi.
+Claims survive normal workload replacement. Node loss or deletion of
+local-path claims can destroy data. Back up separately.
+
+Run `make monitoring-status` for both revisions, component readiness, PVCs
+and URLs. Use `make monitoring-targets` to find failed scrapes and check the
+two internal connections. If a job is missing check selectors and ports.
+For pod failures inspect `make monitoring-diagnose` and check pressure with
+`make monitoring-resources`. Before upgrading, back up both stores, check
+CRD compatibility, run `make validate-monitoring` and follow the
+[upgrade and recovery sequence](docs/runbooks/monitoring.md#upgrade-and-recover).
+
 ## Planned work
 
 1. Review certificate management for local HTTPS.
-2. Add observability, measure resource usage and test restoring workload
-   data after a rebuild.
+2. Add dashboard and notification design, then test restoring data after a rebuild.
 3. Evaluate reusable components on AWS EKS with Terraform. Keep cloud
    identity, networking and cost decisions separate from the local lab.
 
@@ -150,7 +202,7 @@ read-only jobs use no cluster credentials and deploy nothing.
 | GitHub check | Local command | Scope |
 | --- | --- | --- |
 | YAML lint | `make validate-yaml` | Repository YAML using [our lint rules](.yamllint.yaml), including the workflow itself |
-| Kubernetes schemas | `make validate-kubernetes`, `make validate-helm`, `make validate-argocd` | Check applications, namespace policies, [manual exercises](tests/kubernetes/), the bootstrap chart, version-matched GitOps CRDs and lab RBAC |
+| Kubernetes schemas | `make validate-kubernetes`, `make validate-helm`, `make validate-argocd`, `make validate-monitoring` | Check applications, namespace policies, [manual exercises](tests/kubernetes/), the bootstrap chart, version-matched CRD schemas, RBAC, monitoring routes and rules |
 
 From the checkout root on macOS, install missing tools and check versions
 against the [tested baseline](docs/runbooks/infrastructure-setup.md#1-install-tools-and-clone).
@@ -167,7 +219,8 @@ make ci
 ```
 
 Expect 16 standard resources, a skip until the first application chart
-is added, two Argo CD resources and three namespace access objects.
+is added, four GitOps resources, three lab access objects,
+77 monitoring and bootstrap resources and 187 Prometheus rules.
 The [manifest validator](scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
 It renders Kustomizations in `applications/*/` and `tests/kubernetes/*/`.
@@ -400,7 +453,7 @@ Empty directories are reserved for planned work. Git retains them via `.gitkeep`
 | [`environments/local/`](environments/local/) | Define namespace governance, Argo CD access, project policy and applications for the local K3d cluster. |
 | `environments/development/`, `environments/staging/`, `environments/production/` | Reserve configuration for future deployment environments. These folders provision no infrastructure. |
 | `platform/` | Reserve space for cert-manager, external-secrets and ingress configuration. K3s currently manages Traefik. |
-| `observability/` | Reserve space for Prometheus metrics and Grafana dashboards. |
+| `observability/` | Configure the monitoring stack, discovery, traffic policy and TLS routes. |
 | `applications/` | Package workloads with Kustomize or [Helm](#helm-packaging), including their Service and Ingress. |
 | `scripts/` | Automate repeatable setup, inspection and maintenance tasks. |
 | `tests/` | Simulate infrastructure operations offline and keep manual Kubernetes exercises separate from platform services. |
