@@ -26,9 +26,22 @@ kubeScheduler: {enabled: false}
 kubeProxy: {enabled: false}
 # CoreDNS already has a Service. Avoid creating another in kube-system.
 coreDns: {enabled: false}
+# K3s exposes overlapping metric families across its component endpoints.
+# Keep API traffic, certificate and availability signals used by our rules.
+kubeApiServer:
+  serviceMonitor:
+    metricRelabelings:
+      - action: keep
+        sourceLabels: [__name__]
+        regex: '(apiserver_(request_total|request_terminations_total|client_certificate_.*|current_.*|storage_objects)|aggregator_.*|rest_client_requests_total|kubernetes_build_info)'
 kubelet:
   namespace: monitoring
   serviceMonitor:
+    # Restrict /metrics only. /metrics/cadvisor keeps its separate container filters.
+    metricRelabelings:
+      - action: keep
+        sourceLabels: [__name__]
+        regex: '(kubelet|volume_manager|storage_operation|prober|kubernetes_build)_.*'
     cAdvisorInterval: 30s
     probes: false
     tlsConfig:
@@ -181,7 +194,8 @@ prometheus-node-exporter:
   hostPID: false
   resources:
     requests: {cpu: 15m, memory: 24Mi}
-    limits: {cpu: 100m, memory: 96Mi}
+    # Short collection bursts hit the original 100m limit on all three nodes.
+    limits: {cpu: 250m, memory: 96Mi}
   # hostNetwork is necessary for node interface counters. Only the TLS
   # proxy listens on node addresses. Exporter itself listens on loopback.
   rbac: {create: false}

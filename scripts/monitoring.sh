@@ -91,11 +91,24 @@ case "$1" in
     printf 'https://%s.localhost:8443/\n' prometheus grafana alertmanager
     ;;
   monitoring-targets)
+    # A completely missing job never appears as DOWN. Check expected
+    # coverage and distinguish kubelet /metrics from /metrics/cadvisor.
+    nodes=$(lab_kubectl get nodes -o json | jq '.items | length')
     api prometheus '/api/v1/targets?state=active' |
-      jq -er '.data.activeTargets | (sort_by(.labels.job)[] | [.labels.job,.labels.instance,.health,.lastError] | @tsv),
-        (if length>0 and all(.[]; .health=="up") then "\(length) targets up" else error("Inspect missing or down targets") end)'
+      jq -er --argjson nodes "$nodes" '
+        .data.activeTargets |
+        (sort_by(.labels.job)[] | [.labels.job,.scrapeUrl,.health,.lastError] | @tsv),
+        (group_by(.labels.job) | map({key:.[0].labels.job,value:length}) | from_entries) as $jobs |
+        if ($jobs | contains({"apiserver":1,"kube-state-metrics":1,"node-exporter":$nodes,
+          "kubelet":($nodes*2),"lab-prometheus":2,"lab-alertmanager":2,"lab-operator":1,
+          "monitoring-grafana":1,"monitoring/argocd":3,"monitoring/traefik":1}) | not)
+        then error("Check missing jobs or replica counts: \($jobs)")
+        elif (unique_by(.scrapeUrl)|length)!=length then error("Duplicate scrape URLs")
+        elif all(.[]; .health=="up") then "\(length) targets up"
+        else error("Wait for first scrapes or investigate down targets") end'
     api prometheus /api/v1/alertmanagers | jq -e '.data.activeAlertmanagers | select(length>0)'
     api alertmanager /-/ready
+    printf '\n'
     api grafana /api/datasources/uid/prometheus/health | jq -e 'select(.status=="OK")'
     ;;
   monitoring-resources)

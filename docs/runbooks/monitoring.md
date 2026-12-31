@@ -115,7 +115,7 @@ make monitoring-targets
 ```
 
 Expect loopback, two 401s and Grafana redirecting to login. The target
-check uses the local netrc and certificate, checks every discovered target,
+check uses the local netrc and certificate, checks job counts, unique URLs,
 Alertmanager discovery and readiness, and Grafana's Prometheus data source.
 For browser use verify the fingerprint and trust only the matching certificate
 for SSL in your login Keychain if appropriate. Never disable TLS verification.
@@ -165,7 +165,20 @@ Traefik and the three Argo CD components. K3s uses SQLite here. There is
 no etcd target. Controller manager, scheduler and proxy metrics are on
 node loopback. Keep them private. Skip a duplicate DNS Service and skip
 Nginx HTTP scraping because it serves HTML. Its pods and Deployment
-are visible through cAdvisor and kube-state-metrics. Metrics Server
+are visible through cAdvisor and kube-state-metrics.
+
+The first live check found 21 distinct scrape URLs but overlapping K3s
+metric families. The API and kubelet jobs together exposed over 130,000
+samples per interval, including API histograms on the server kubelet.
+The [filters](../../observability/prometheus/values.yaml) keep API request,
+certificate and availability signals on the API job and node agent metrics
+on the kubelet job. cAdvisor has separate filters. Compare
+`sum by (job) (scrape_samples_scraped)` with
+`sum by (job) (scrape_samples_post_metric_relabeling)` to measure the
+reduction in stored samples. These filters still transfer the response.
+Check new rules against this selection before enabling them. The built-in
+Watchdog alert should reach the internal Alertmanager with no external
+notifications. Metrics Server
 continues to supply kubectl top. Restrict collectors and monitor labels
 before adding targets to control the number of time series.
 
@@ -181,7 +194,7 @@ m get endpointslices
 Compare measured pod use with [requests and limits](../../observability/prometheus/values.yaml).
 Measure the VM once. The three node views share the kernel, memory and
 disk. Check claim directories and VM free space again after 72 hours.
-The 3GB limit removes older blocks and does not cap instantaneous disk
+The 3GB chart setting (reported as 3GiB by Prometheus) removes older blocks and does not cap instantaneous disk
 usage. WAL and head chunks can grow. local-path sizes are requests, not
 filesystem quotas. Alertmanager has no external receivers and keeps
 ephemeral state. A replacement can lose silences and notification history.
@@ -193,6 +206,22 @@ ephemeral state. A replacement can lose silences and notification history.
 | No StatefulSet or Pending | Review Operator logs, events, storage class, node affinity and free capacity. Inspect a named pod with `m describe pod NAME`. Never delete the claim to reschedule. |
 | 404, 401 or 503 | Verify the exact HTTPS hostname, middleware Secret, local credentials and ready backend endpoints respectively. For Grafana check the internal data source URL and NetworkPolicy. |
 | OOM or rising disk use | Compare usage with limits and VM headroom. Reduce unnecessary series or retention through review before resizing. |
+
+If the Operator exits with `missing permission on status subresource`,
+check its startup permissions even for unused Probes and AlertmanagerConfigs.
+
+```sh
+for resource in probes alertmanagerconfigs; do
+  m auth can-i update "$resource.monitoring.coreos.com" --subresource=status \
+    --as=system:serviceaccount:monitoring:lab-operator
+done
+k diff -f environments/local/monitoring/access.yaml
+```
+
+Both reviews should say yes. Restore the reviewed namespace Role using
+the bootstrap access step and let kubelet retry. Expect two Ready
+StatefulSets. Warnings about cluster-wide event emission or disabled
+PrometheusAgent and Thanos controllers do not require wider privileges.
 
 For route isolation use `make monitoring-forward APP=prometheus` on 19090,
 `APP=alertmanager` on 19093 or `APP=grafana` on 13000. Use HTTP on

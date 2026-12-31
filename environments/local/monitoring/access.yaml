@@ -49,6 +49,10 @@ rules:
   - apiGroups: [monitoring.coreos.com]
     resources: [alertmanagers, prometheuses, alertmanagers/finalizers, prometheuses/finalizers]
     verbs: [patch, update]
+  # Operator 0.96 checks these even with zero Probes or AlertmanagerConfigs.
+  - apiGroups: [monitoring.coreos.com]
+    resources: [probes/status, alertmanagerconfigs/status]
+    verbs: [update]
   - apiGroups: [monitoring.coreos.com]
     resources: [alertmanagers/status, prometheuses/status, servicemonitors/status,
                 podmonitors/status, prometheusrules/status]
