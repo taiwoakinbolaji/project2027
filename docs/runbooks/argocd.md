@@ -601,8 +601,8 @@ make argocd-diff
 ```
 
 Expect only the Deployment OutOfSync, health Healthy, live 2 versus
-desired 1, and a nonzero diff. On the initial paused drill at `5b57f18`
-both replicas stayed Ready. Stop for any unrelated changes. To abort
+desired 1, and a nonzero diff. Kubernetes may also increment the Deployment
+generation in the preview. Stop for any unrelated changes. To abort
 while paused, run `change_surge 2 1`, confirm a clean diff and restore
 the previously reviewed policy. Never overwrite an unexpected value.
 
@@ -631,6 +631,13 @@ Require a **new** successful automated operation at the same SHA, the
 value 1, no diff and unchanged UIDs. If recovery stalls, diagnose before
 any correction. Pause again if necessary and use the abort path above.
 
+**Observed on the lab, 31 December 2026 (UTC)** — Argo CD v3.6.7 delivered
+the annotation at `bec0ba6` automatically at 01:19:57. With both flags
+paused, the Deployment alone became OutOfSync at 01:21:21. After restoring
+the policy, a second automated operation at the **same SHA** succeeded
+at 01:21:39. The controller restored `maxSurge` from 2 to 1. Both pod UIDs
+were unchanged, the diff was clean and the HTTP route returned 200.
+
 ## Resource protection
 
 Self-healing can recreate a missing desired object. Pruning removes a
@@ -638,7 +645,9 @@ tracked object absent from Git. `allowEmpty: false` guards an empty render
 when automatic pruning is enabled. It cannot protect a partial removal.
 Application deletion is separate. Avoid cascade finalizers and dashboard
 cascade actions. The Nginx writer has no workload delete verb. The project
-excludes namespaces, claims and databases. Keep shared resources separate.
+excludes namespaces, claims and StatefulSets. Its kind restrictions cannot
+distinguish a web server from a database running in a Deployment. Keep
+shared resources and databases separate and review the rendered workload.
 Before adopting any critical object, review backups, reclaim policy and
 restore tests. Require explicit approval and per-resource
 [`Prune=false,Delete=false`](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
