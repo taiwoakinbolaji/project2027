@@ -110,7 +110,7 @@ Merging the policy alone cannot change a running Application.
 | Live drift at the same SHA | Self-healing restores Git-owned fields. A working Deployment can be Healthy and OutOfSync simultaneously. |
 | Failed operation | Up to three retries after 5, 10 and 20 seconds. Inspect the failure before retrying. Another Application claiming the same resource blocks sync. |
 | Manifest removed | Automatic pruning and `allowEmpty` are off. `Prune=false` also blocks ordinary manual pruning. Investigate extras instead of forcing deletion. |
-| Application deletion | Separate from pruning. Keep the Application free of cascade finalizers. A cascading delete can destroy children. Namespace, PVCs, databases and shared services stay outside this Application and its writer permissions. |
+| Application deletion | Separate from pruning. Keep the Application free of cascade finalizers. A cascading delete can destroy children. Keep namespaces, PVCs, databases and shared services outside this Application. See [resource protection](docs/runbooks/argocd.md#resource-protection). |
 
 Run these from the repository root after [setup](docs/runbooks/infrastructure-setup.md).
 
