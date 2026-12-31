@@ -209,3 +209,6 @@ the second Application. Never bulk-apply the Applications directory.
 Verify both Applications and the private routes after any rebuild.
 Allow five minutes of scraping, then [check target coverage](monitoring.md#start-with-coverage)
 before interpreting rates. Use a full 15 minutes for the longer examples.
+Sign in to [Grafana](https://grafana.localhost:8443/) and
+[verify the dashboard folders, data source and filters](monitoring.md#grafana-dashboards).
+Argo CD provisions the dashboards during setup. Skip manual imports.

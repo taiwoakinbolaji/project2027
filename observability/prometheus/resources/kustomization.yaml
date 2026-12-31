@@ -1,0 +1,17 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ingress.yaml
+  - network.yaml
+  - targets.yaml
+
+# The Helm source mounts this exact name. ConfigMap updates propagate in place.
+configMapGenerator:
+  - name: project2027-grafana
+    namespace: monitoring
+    files:
+      - dashboards/platform.json
+    options:
+      disableNameSuffixHash: true
+      labels:
+        grafana_dashboard: "1"

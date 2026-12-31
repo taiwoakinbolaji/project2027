@@ -106,3 +106,9 @@ on upgrade. Argo CD writes the namespaced desired state. Prometheus Operator
 builds configuration and StatefulSets. Protect this source like administrator
 code because a pod template can mount credentials or host paths even without
 direct API read access to Secrets. No second Helm release owns these objects.
+
+Grafana reads [dashboard files](../runbooks/monitoring.md#grafana-dashboards)
+from named ConfigMaps mounted by kubelet. The chart supplies upstream JSON
+and Kustomize packages our overview from the existing Git source. Explicit
+mounts avoid a watcher with API access and another always-running container.
+The trade-off is reviewing ConfigMap names and dashboard UIDs at chart upgrades.

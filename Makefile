@@ -50,7 +50,7 @@ help-all: help
 	  '  make argocd-dashboard     Fallback tunnel only. Normally open https://argocd.localhost:8443' \
 	  '' \
 	  'Monitoring' \
-	  '  make validate-monitoring  Check pinned charts, resources, access and rules' \
+	  '  make validate-monitoring  Check charts, resources, access, dashboards and rules' \
 	  '  make -s monitoring-crds   Print verified Operator CRDs for bootstrap review' \
 	  '  make monitoring-init      Create missing private monitoring Secrets' \
 	  '  make monitoring-status    Check all components, Git revisions, PVCs and URLs' \

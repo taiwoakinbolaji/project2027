@@ -139,6 +139,149 @@ K3d Linux node root, /proc and /sys. It needs neither privileged mode nor
 host PID access. A TLS proxy on 9100 authenticates projected tokens and
 checks Kubernetes authorization before forwarding to loopback.
 
+## Grafana dashboards
+
+Sign in through [private access](#private-access). Open
+[Project2027 · Platform overview](https://grafana.localhost:8443/d/project2027-platform)
+under **Dashboards → Project2027**. Start with all filters, the last hour
+and one-minute refresh. Expect 23 panels across five sections. A new
+installation needs several scrapes for rates and five minutes for the
+recorded CPU averages.
+
+### Follow a symptom
+
+1. Check **Targets up** against [target coverage](#start-with-coverage).
+   A disappeared target can leave 100% of the remainder healthy. Compare
+   **Nodes ready** with the expected three nodes. Look for unready pods
+   even when their phase is Running. Deployment and StatefulSet shortfalls
+   sum positive gaps per controller, so surplus replicas cannot hide a gap.
+2. Select **Namespace → platform-lab**, then **Workload → nginx**.
+   Expect two running pods at steady state. Namespace scopes pod counts,
+   replica gaps, restarts, resource totals and claims. Workload narrows
+   the budget graphs only. Each line shows the highest individual
+   container percentage per workload at each time. A missing or zero
+   budget has no ratio. Compare with the Pod detail before resizing.
+3. Select one **Node**. Readiness and the CPU, memory and filesystem
+   gauges now show that node. Claims also require a matching node.
+   Select both agents and add monitoring to the namespace selection.
+   Workloads should repopulate. Gauges show the maximum across the
+   selection. Never add capacities across these shared VM views.
+4. Keep the cluster-wide Argo CD, scrape, API and Traefik panels visible
+   for context. Compare application sync and health separately. Inspect
+   **Slowest scrape by job** against the 10s timeout and rule failures
+   against [Rules](https://prometheus.localhost:8443/rules).
+5. Use **RED** for services. Check request **rate**, server **errors**
+   and p95 **duration** together. Check **USE** for resources. Start
+   with **utilisation**, inspect **saturation** such as load per CPU and
+   throttling, then investigate **errors** such as packet drops or failed
+   scrapes. Use the links below to narrow the cause.
+
+Green readiness and scrape stats require 100% of observed entries.
+Shortfalls and rule failures turn red above zero. Restarts draw attention
+in amber. Utilisation gauges change at 75% and 90%. These colours only
+guide inspection. No alerts are created. Zero means a measured value.
+**No data** can mean an inapplicable filter (no StatefulSet or claim in
+platform-lab), an unavailable exporter or insufficient samples. A quiet
+backend has no p95. Error rates use zero only for services with a sampled
+request rate. Check the same time window in Explore before drawing conclusions.
+
+### Upstream detail views
+
+The overview links preserve time and let each dashboard set its own
+variables. Find these unmodified definitions in **Kubernetes and Prometheus**.
+
+| Dashboard | Use it to inspect |
+| --- | --- |
+| [Cluster](https://grafana.localhost:8443/d/efa86fd1d0c121a26444b636a3f509a8) | Cluster compute totals and namespace breakdown |
+| [Namespace](https://grafana.localhost:8443/d/85a562078cdf77779eaa1add43ccec1e) | Pod consumption within a namespace |
+| [Pod](https://grafana.localhost:8443/d/6581e46e4e5c7ba40a07646395ef7b23) | Containers, budgets, pressure and throttling |
+| [Workload](https://grafana.localhost:8443/d/a164a7f0339f99e89cea5cb47e9be617) | Deployment or StatefulSet pods by owner |
+| [Node](https://grafana.localhost:8443/d/7d57716318ee0dddbac5a7f451fb7753) | Linux CPU, memory, filesystems, network and disk I/O |
+| [USE](https://grafana.localhost:8443/d/fac67cfbe174d3ef53eb473d73d9212f) | Resource utilisation and contention per instance |
+| [Prometheus](https://grafana.localhost:8443/d/9fa0d141-d019-4ad7-8bc5-42196ee308bd) | Discovery, scrape timing, ingestion and query cost |
+
+During assessment both network drop queries in USE suppressed measured
+zeroes with `!= 0`. The API server dashboard relies on disabled SLO
+rules and filtered histograms, workqueue and process metrics. Use the
+overview's HTTP status rates instead. CoreDNS runs without a selected
+scrape job here. Its internal metrics are unavailable. The PVC gauge
+reports the [backing filesystem](#local-volumes). None of these gaps
+requires another dashboard or a change to collection.
+
+### Inspect the data path and queries
+
+Traefik terminates HTTPS. Grafana proxies the read-only configured
+data source UID `prometheus` to `http://lab-prometheus.monitoring.svc:9090`.
+In a signed-in browser open [data source health](https://grafana.localhost:8443/api/datasources/uid/prometheus/health)
+and expect status OK. Run `sum(up)` in Explore and compare with Prometheus.
+If the CLI returns 401 but this succeeds, check the [saved login](#start-with-coverage).
+Keep passwords out of Git and command arguments.
+
+To see the exact queries, units and legends from the
+[overview JSON](../../observability/prometheus/resources/dashboards/platform.json)
+run this from the repository root.
+
+```sh
+jq -r '.panels[] | .title as $title | .targets[]? |
+  [$title, .legendFormat, .expr] | @tsv' observability/prometheus/resources/dashboards/platform.json
+```
+
+Expect 25 rows. Use **Inspect → Query** on a panel for its expanded
+expression. Grafana substitutes multi-select regexes and sizes
+`$__rate_interval` using the 30s data source interval. The
+[PromQL guide](#verify-collection) explains the recorded node and
+container metrics, counter resets, histogram buckets and matching labels.
+The overview joins exporter instances to node names through `node_uname_info`
+and attaches workload owners using `namespace_workload_pod:kube_pod_owner:relabel`.
+Start with one workload and a short time range for expensive joins.
+The instance caps refresh frequency at once per 30 seconds.
+
+### Provision, verify and recover
+
+The pinned chart emits 24 dashboard ConfigMaps. Its default discovery
+sidecar is disabled. The [values](../../observability/prometheus/values.yaml)
+project seven selected maps into one directory. The
+[Kustomization](../../observability/prometheus/resources/kustomization.yaml)
+packages the overview under the stable name `project2027-grafana`.
+The `grafana_dashboard=1` label helps inventory these maps. Only mounted
+files are loaded. Grafana 13.4.1 reads classic JSON schema 39 through two
+[file providers](https://grafana.com/docs/grafana/latest/administration/provisioning/).
+Both poll every 60s, block UI saves and prevent deletion on file loss.
+Kubelet can refresh directory mounts in place. Provider or mount changes
+recreate the single Grafana pod briefly, preserving its existing SQLite
+claim. Check [backups](#upgrade-and-recover) before maintenance.
+
+1. Edit the tracked JSON on a feature branch. Preserve its UID and data
+   source. Run `make validate-monitoring` for the rendered ConfigMaps,
+   mounted JSON, UIDs, links and PromQL syntax, then `make validate`.
+   The pinned promtool formatter parses representative substitutions
+   offline. Test actual data in Explore. Merge only after both CI checks.
+2. With the [shell helpers](#first-installation), verify the reconciled
+   revision, the deployment, both providers and the live JSON.
+   ```sh
+   make monitoring-status
+   m rollout status deployment/monitoring-grafana --timeout=180s
+   m get cm monitoring-grafana -o json | jq -r '.data["dashboardproviders.yaml"]'
+   m get cm project2027-grafana -o json | jq -r '.data["platform.json"] | fromjson | .uid'
+   m logs deploy/monitoring-grafana -c grafana --since=10m | grep -i provisioning
+   make monitoring-resources
+   ```
+   Expect Synced/Healthy on merged main, Ready Grafana, both paths,
+   UID `project2027-platform` and no provisioning errors. A quiet log
+   window is normal. Check Grafana against its 512Mi limit. A measured
+   374Mi peak left little headroom under the previous 384Mi limit.
+3. Allow kubelet propagation plus one polling cycle, reload the overview
+   and repeat the filter and detail checks. After a maintenance restart
+   use the same checks. A dashboard JSON change needs no forced restart.
+4. For a missing dashboard check `m describe deployment monitoring-grafana`
+   and `m get cm -l grafana_dashboard=1` for mount names. Inspect pod
+   events with `make monitoring-diagnose`. Compare provider paths and
+   JSON UIDs with Git. On a broken change revert the responsible commit
+   through a checked PR and recheck the same UID after reconciliation.
+   Automatic pruning is off. Removing a file alone can leave a stale
+   dashboard. Review retirement separately. Never delete the PVC or
+   reset credentials to restore a panel.
+
 ## Verify collection
 
 Open [Prometheus Query](https://prometheus.localhost:8443/query) using
