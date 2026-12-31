@@ -113,6 +113,11 @@ The Mac resolves these names to loopback. Verify the local TLS certificate
 before trusting it. The [runbook](docs/runbooks/monitoring.md#private-access)
 uses explicit certificate trust and local credentials outside Git.
 
+Start with the [platform overview](https://grafana.localhost:8443/d/project2027-platform).
+Use its seven upstream links to investigate a node, namespace, workload or
+scrape problem. The [dashboard runbook](docs/runbooks/monitoring.md#grafana-dashboards)
+explains filters, missing series, Git provisioning and recovery.
+
 Prometheus stores time series and evaluates rules. The Operator reconciles
 its configuration and StatefulSets. ServiceMonitors select Services and
 their endpoints. PodMonitors select the existing Argo CD and Traefik
@@ -126,7 +131,7 @@ to find a workload shortfall. See the [verified PromQL guide](docs/runbooks/moni
 for recorded metrics, resource ratios, restart counters, latency percentiles
 and scrape costs.
 
-Single replicas plus three exporter pods request about 430m CPU and 976Mi
+Single replicas plus three exporter pods request about 430m CPU and 1104Mi
 memory including reloaders and proxies. All nodes share **one** 4 CPU,
 8 GiB VM. Prometheus has a 5Gi claim and expires blocks at 3d or 3GB,
 leaving room for the WAL and compaction. Grafana keeps SQLite on 1Gi.
@@ -144,7 +149,7 @@ CRD compatibility, run `make validate-monitoring` and follow the
 ## Planned work
 
 1. Review certificate management for local HTTPS.
-2. Add dashboard and notification design, then test restoring data after a rebuild.
+2. Design notifications and test restoring data after a rebuild.
 3. Evaluate reusable components on AWS EKS with Terraform. Keep cloud
    identity, networking and cost decisions separate from the local lab.
 
@@ -222,7 +227,8 @@ make ci
 
 Expect 16 standard resources, a skip until the first application chart
 is added, four GitOps resources, three lab access objects,
-77 monitoring and bootstrap resources and 187 Prometheus rules.
+102 monitoring and bootstrap resources, eight mounted dashboards,
+25 overview queries and 187 Prometheus rules.
 The [manifest validator](scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
 It renders Kustomizations in `applications/*/` and `tests/kubernetes/*/`.

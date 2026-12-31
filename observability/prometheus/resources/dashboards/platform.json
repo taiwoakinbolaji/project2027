@@ -1,0 +1,1005 @@
+{
+  "uid": "project2027-platform",
+  "title": "Project2027 · Platform overview",
+  "description": "K3d readiness, workload budgets, delivery and HTTP traffic. Node views share one Colima VM.",
+  "tags": [
+    "project2027",
+    "kubernetes",
+    "platform"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "timezone": "browser",
+  "refresh": "1m",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "1m",
+      "5m",
+      "15m",
+      "30m",
+      "1h"
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "namespace",
+        "label": "Namespace",
+        "type": "query",
+        "datasource": {"type":"prometheus","uid":"prometheus"},
+        "query": "label_values(kube_pod_info, namespace)",
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "current": {"text":["All"],"value":["$__all"]}
+      },
+      {
+        "name": "node",
+        "label": "Node",
+        "type": "query",
+        "datasource": {"type":"prometheus","uid":"prometheus"},
+        "query": "label_values(kube_node_info, node)",
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "current": {"text":["All"],"value":["$__all"]}
+      },
+      {
+        "name": "workload",
+        "label": "Workload",
+        "type": "query",
+        "datasource": {"type":"prometheus","uid":"prometheus"},
+        "query": "label_values(namespace_workload_pod:kube_pod_owner:relabel{namespace=~\"${namespace:regex}\"}, workload)",
+        "refresh": 1,
+        "sort": 1,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+",
+        "current": {"text":["All"],"value":["$__all"]}
+      }
+    ]
+  },
+  "links": [
+    {
+      "type": "link",
+      "title": "Cluster",
+      "url": "/d/efa86fd1d0c121a26444b636a3f509a8",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Namespace",
+      "url": "/d/85a562078cdf77779eaa1add43ccec1e",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Pod",
+      "url": "/d/6581e46e4e5c7ba40a07646395ef7b23",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Workload",
+      "url": "/d/a164a7f0339f99e89cea5cb47e9be617",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Node",
+      "url": "/d/7d57716318ee0dddbac5a7f451fb7753",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "USE",
+      "url": "/d/fac67cfbe174d3ef53eb473d73d9212f",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    },
+    {
+      "type": "link",
+      "title": "Prometheus",
+      "url": "/d/9fa0d141-d019-4ad7-8bc5-42196ee308bd",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
+    }
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "type": "row",
+      "title": "Readiness · selected nodes and namespaces",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {"x":0,"y":0,"w":24,"h":1}
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Nodes ready",
+      "description": "Percentage Ready among selected nodes. Check expected node count in Kubernetes if a node disappears.",
+      "gridPos": {"x":0,"y":1,"w":4,"h":4},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "No data",
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color":"red","value":null},
+              {"color":"green","value":100}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values":false,"calcs":["lastNotNull"],"fields":""},
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * avg(kube_node_status_condition{condition=\"Ready\",status=\"true\",node=~\"${node:regex}\"})",
+          "legendFormat": "Nodes ready",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Running pods",
+      "description": "Running phase includes pods that have yet to pass readiness probes.",
+      "gridPos": {"x":4,"y":1,"w":4,"h":4},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color":"blue","value":null}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values":false,"calcs":["lastNotNull"],"fields":""},
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(kube_pod_status_phase{phase=\"Running\",namespace=~\"${namespace:regex}\"})",
+          "legendFormat": "Running pods",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Unready pods",
+      "description": "Non-successful pods without Ready=True, including pending and failed pods.",
+      "gridPos": {"x":8,"y":1,"w":4,"h":4},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color":"green","value":null},
+              {"color":"red","value":1}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values":false,"calcs":["lastNotNull"],"fields":""},
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum((1 - kube_pod_status_ready{condition=\"true\",namespace=~\"${namespace:regex}\"}) unless on(namespace,pod) (kube_pod_status_phase{phase=\"Succeeded\",namespace=~\"${namespace:regex}\"} == 1))",
+          "legendFormat": "Unready pods",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Deployment shortfall",
+      "description": "Sum of positive gaps between desired and available replicas. Surplus replicas cannot cancel another Deployment’s shortfall.",
+      "gridPos": {"x":12,"y":1,"w":4,"h":4},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color":"green","value":null},
+              {"color":"red","value":1}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values":false,"calcs":["lastNotNull"],"fields":""},
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(clamp_min(kube_deployment_spec_replicas{namespace=~\"${namespace:regex}\"} - on(namespace,deployment) kube_deployment_status_replicas_available{namespace=~\"${namespace:regex}\"}, 0))",
+          "legendFormat": "Deployment shortfall",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "StatefulSet shortfall",
+      "description": "Desired minus ready replicas per StatefulSet. Empty when the selection has no StatefulSets.",
+      "gridPos": {"x":16,"y":1,"w":4,"h":4},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color":"green","value":null},
+              {"color":"red","value":1}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values":false,"calcs":["lastNotNull"],"fields":""},
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(clamp_min(kube_statefulset_replicas{namespace=~\"${namespace:regex}\"} - on(namespace,statefulset) kube_statefulset_status_replicas_ready{namespace=~\"${namespace:regex}\"}, 0))",
+          "legendFormat": "StatefulSet shortfall",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Restarts · 15 min",
+      "description": "Estimated increase across selected namespaces. Prometheus extrapolation can produce fractions.",
+      "gridPos": {"x":20,"y":1,"w":4,"h":4},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color":"green","value":null},
+              {"color":"orange","value":0.001}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values":false,"calcs":["lastNotNull"],"fields":""},
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(kube_pod_container_status_restarts_total{namespace=~\"${namespace:regex}\"}[15m]))",
+          "legendFormat": "Restarts · 15 min",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "type": "row",
+      "title": "Node pressure · highest selected reading on the shared VM",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {"x":0,"y":5,"w":24,"h":1}
+    },
+    {
+      "id": 9,
+      "type": "gauge",
+      "title": "CPU busy",
+      "description": "Five-minute non-idle fraction, excluding iowait and steal.",
+      "gridPos": {"x":0,"y":6,"w":6,"h":6},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "No data",
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color":"green","value":null},
+              {"color":"orange","value":75},
+              {"color":"red","value":90}
+            ]
+          },
+          "min": 0,
+          "max": 100,
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values":false,"calcs":["lastNotNull"],"fields":""},
+        "showThresholdMarkers": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * max(instance:node_cpu_utilisation:rate5m * on(instance) group_left(nodename) node_uname_info{job=\"node-exporter\",nodename=~\"${node:regex}\"})",
+          "legendFormat": "CPU busy",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "gauge",
+      "title": "Memory in use",
+      "description": "Based on available memory. All three nodes see the same VM.",
+      "gridPos": {"x":6,"y":6,"w":6,"h":6},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "No data",
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color":"green","value":null},
+              {"color":"orange","value":75},
+              {"color":"red","value":90}
+            ]
+          },
+          "min": 0,
+          "max": 100,
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values":false,"calcs":["lastNotNull"],"fields":""},
+        "showThresholdMarkers": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * max(instance:node_memory_utilisation:ratio * on(instance) group_left(nodename) node_uname_info{job=\"node-exporter\",nodename=~\"${node:regex}\"})",
+          "legendFormat": "Memory in use",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "gauge",
+      "title": "K3s filesystem unavailable",
+      "description": "Includes reserved blocks on the K3s mount.",
+      "gridPos": {"x":12,"y":6,"w":6,"h":6},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "No data",
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color":"green","value":null},
+              {"color":"orange","value":75},
+              {"color":"red","value":90}
+            ]
+          },
+          "min": 0,
+          "max": 100,
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values":false,"calcs":["lastNotNull"],"fields":""},
+        "showThresholdMarkers": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * max((1 - node_filesystem_avail_bytes{mountpoint=\"/var/lib/rancher/k3s\"} / node_filesystem_size_bytes{mountpoint=\"/var/lib/rancher/k3s\"}) * on(instance) group_left(nodename) node_uname_info{job=\"node-exporter\",nodename=~\"${node:regex}\"})",
+          "legendFormat": "K3s filesystem unavailable",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "type": "gauge",
+      "title": "PVC backing filesystem used",
+      "description": "Highest filesystem usage for claims on selected nodes and namespaces. Local-path reports the shared filesystem, never per-directory usage.",
+      "gridPos": {"x":18,"y":6,"w":6,"h":6},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "No data",
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color":"green","value":null},
+              {"color":"orange","value":75},
+              {"color":"red","value":90}
+            ]
+          },
+          "min": 0,
+          "max": 100,
+          "decimals": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values":false,"calcs":["lastNotNull"],"fields":""},
+        "showThresholdMarkers": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * max(kubelet_volume_stats_used_bytes{namespace=~\"${namespace:regex}\",node=~\"${node:regex}\"} / kubelet_volume_stats_capacity_bytes{namespace=~\"${namespace:regex}\",node=~\"${node:regex}\"})",
+          "legendFormat": "PVC backing filesystem used",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "type": "row",
+      "title": "Consumption · namespace totals and selected workload budgets",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {"x":0,"y":12,"w":24,"h":1}
+    },
+    {
+      "id": 14,
+      "type": "timeseries",
+      "title": "CPU by namespace",
+      "description": "Five-minute average in millicores for named containers.",
+      "gridPos": {"x":0,"y":13,"w":12,"h":8},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: mCPU",
+          "noValue": "No data",
+          "color": {"mode":"palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "1000 * sum by (namespace) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_rate5m{namespace=~\"${namespace:regex}\",container!=\"\"})",
+          "legendFormat": "{{namespace}}",
+          "format": "time_series",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "timeseries",
+      "title": "Memory by namespace",
+      "description": "Working set of named containers. Includes sidecars.",
+      "gridPos": {"x":12,"y":13,"w":12,"h":8},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "noValue": "No data",
+          "color": {"mode":"palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (namespace) (node_namespace_pod_container:container_memory_working_set_bytes{namespace=~\"${namespace:regex}\",container!=\"\"})",
+          "legendFormat": "{{namespace}}",
+          "format": "time_series",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "type": "timeseries",
+      "title": "CPU · peak container vs budget",
+      "description": "Highest individual container ratio per selected workload. Only positive budgets participate. Requests may exceed 100%. Each line can peak on a different container.",
+      "gridPos": {"x":0,"y":21,"w":12,"h":8},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "No data",
+          "color": {"mode":"palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * max by (namespace,workload) ((sum by (namespace,pod,container) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_rate5m{namespace=~\"${namespace:regex}\",container!=\"\"}) / on(namespace,pod,container) (kube_pod_container_resource_requests{namespace=~\"${namespace:regex}\",resource=\"cpu\",unit=\"core\"} > 0)) * on(namespace,pod) group_left(workload) namespace_workload_pod:kube_pod_owner:relabel{namespace=~\"${namespace:regex}\",workload=~\"${workload:regex}\"})",
+          "legendFormat": "{{namespace}} / {{workload}} · request",
+          "format": "time_series",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "100 * max by (namespace,workload) ((sum by (namespace,pod,container) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_rate5m{namespace=~\"${namespace:regex}\",container!=\"\"}) / on(namespace,pod,container) (kube_pod_container_resource_limits{namespace=~\"${namespace:regex}\",resource=\"cpu\",unit=\"core\"} > 0)) * on(namespace,pod) group_left(workload) namespace_workload_pod:kube_pod_owner:relabel{namespace=~\"${namespace:regex}\",workload=~\"${workload:regex}\"})",
+          "legendFormat": "{{namespace}} / {{workload}} · limit",
+          "format": "time_series",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "Memory · peak container vs budget",
+      "description": "Highest individual container ratio per selected workload. Only positive budgets participate. Requests may exceed 100%. Each line can peak on a different container.",
+      "gridPos": {"x":12,"y":21,"w":12,"h":8},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "No data",
+          "color": {"mode":"palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * max by (namespace,workload) ((sum by (namespace,pod,container) (node_namespace_pod_container:container_memory_working_set_bytes{namespace=~\"${namespace:regex}\",container!=\"\"}) / on(namespace,pod,container) (kube_pod_container_resource_requests{namespace=~\"${namespace:regex}\",resource=\"memory\",unit=\"byte\"} > 0)) * on(namespace,pod) group_left(workload) namespace_workload_pod:kube_pod_owner:relabel{namespace=~\"${namespace:regex}\",workload=~\"${workload:regex}\"})",
+          "legendFormat": "{{namespace}} / {{workload}} · request",
+          "format": "time_series",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "100 * max by (namespace,workload) ((sum by (namespace,pod,container) (node_namespace_pod_container:container_memory_working_set_bytes{namespace=~\"${namespace:regex}\",container!=\"\"}) / on(namespace,pod,container) (kube_pod_container_resource_limits{namespace=~\"${namespace:regex}\",resource=\"memory\",unit=\"byte\"} > 0)) * on(namespace,pod) group_left(workload) namespace_workload_pod:kube_pod_owner:relabel{namespace=~\"${namespace:regex}\",workload=~\"${workload:regex}\"})",
+          "legendFormat": "{{namespace}} / {{workload}} · limit",
+          "format": "time_series",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "row",
+      "title": "Platform · cluster-wide delivery and collection",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {"x":0,"y":29,"w":24,"h":1}
+    },
+    {
+      "id": 19,
+      "type": "table",
+      "title": "Argo CD applications",
+      "description": "Check reconciliation and runtime health independently. Missing rows can indicate a failed controller scrape.",
+      "gridPos": {"x":0,"y":30,"w":12,"h":6},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "No data",
+          "color": {"mode":"palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (name,sync_status,health_status) (argocd_app_info{job=\"monitoring/argocd\"})",
+          "legendFormat": "{{name}}",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true,
+              "Value": true
+            },
+            "indexByName": {
+              "name": 0,
+              "sync_status": 1,
+              "health_status": 2
+            },
+            "renameByName": {
+              "name": "Application",
+              "sync_status": "Sync",
+              "health_status": "Health"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 20,
+      "type": "stat",
+      "title": "Targets up",
+      "description": "Fraction of discovered targets with successful scrapes. A missing target leaves the denominator. Verify the expected inventory separately.",
+      "gridPos": {"x":12,"y":30,"w":6,"h":6},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "noValue": "No data",
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color":"red","value":null},
+              {"color":"green","value":100}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values":false,"calcs":["lastNotNull"],"fields":""},
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {"refId":"A","expr":"100 * avg(up)","legendFormat":"Up","format":"time_series","instant":true,"range":false}
+      ]
+    },
+    {
+      "id": 21,
+      "type": "stat",
+      "title": "Rule failures · 15 min",
+      "description": "Estimated failed recording and alerting rule evaluations across all groups.",
+      "gridPos": {"x":18,"y":30,"w":6,"h":6},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {"mode":"thresholds"},
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {"color":"green","value":null},
+              {"color":"red","value":0.001}
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {"values":false,"calcs":["lastNotNull"],"fields":""},
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(prometheus_rule_evaluation_failures_total{job=\"lab-prometheus\"}[15m]))",
+          "legendFormat": "Failures",
+          "format": "time_series",
+          "instant": true,
+          "range": false
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Slowest scrape by job",
+      "description": "Compare each job with the configured 10-second timeout.",
+      "gridPos": {"x":0,"y":36,"w":8,"h":8},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "color": {"mode":"palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max by (job) (scrape_duration_seconds)",
+          "legendFormat": "{{job}}",
+          "format": "time_series",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Prometheus head series",
+      "description": "Series in the head block, including recently inactive series. Watch sustained growth.",
+      "gridPos": {"x":8,"y":36,"w":8,"h":8},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "No data",
+          "color": {"mode":"palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "prometheus_tsdb_head_series{job=\"lab-prometheus\"}",
+          "legendFormat": "Head series",
+          "format": "time_series",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "API server requests",
+      "description": "Requests per second by HTTP response class. The local API filter keeps counters but drops latency buckets.",
+      "gridPos": {"x":16,"y":36,"w":8,"h":8},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "noValue": "No data",
+          "color": {"mode":"palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (code) (rate(apiserver_request_total{job=\"apiserver\"}[$__rate_interval]))",
+          "legendFormat": "HTTP {{code}}",
+          "format": "time_series",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "type": "row",
+      "title": "Traefik · cluster-wide service traffic",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {"x":0,"y":44,"w":24,"h":1}
+    },
+    {
+      "id": 26,
+      "type": "timeseries",
+      "title": "Request rate",
+      "description": "HTTP requests per second at each backend. TCP passthrough routes are outside this measurement.",
+      "gridPos": {"x":0,"y":45,"w":8,"h":8},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "noValue": "No data",
+          "color": {"mode":"palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service) (rate(traefik_service_requests_total{job=\"monitoring/traefik\"}[$__rate_interval]))",
+          "legendFormat": "{{service}}",
+          "format": "time_series",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "type": "timeseries",
+      "title": "Server errors",
+      "description": "HTTP 5xx responses per second. Zero only for services with a sampled request counter but no observed 5xx series.",
+      "gridPos": {"x":8,"y":45,"w":8,"h":8},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "noValue": "No data",
+          "color": {"mode":"palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (service) (rate(traefik_service_requests_total{job=\"monitoring/traefik\",code=~\"5..\"}[$__rate_interval])) or on(service) (0 * sum by (service) (rate(traefik_service_requests_total{job=\"monitoring/traefik\"}[$__rate_interval])))",
+          "legendFormat": "{{service}}",
+          "format": "time_series",
+          "instant": false,
+          "range": true
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "type": "timeseries",
+      "title": "Backend latency · p95",
+      "description": "Estimated 95th percentile from cumulative buckets. Idle services have no percentile. Sparse traffic makes estimates unstable.",
+      "gridPos": {"x":16,"y":45,"w":8,"h":8},
+      "datasource": {"type":"prometheus","uid":"prometheus"},
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "No data",
+          "color": {"mode":"palette-classic"}
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {"displayMode":"list","placement":"bottom","showLegend":true},
+        "tooltip": {"mode":"multi","sort":"desc"}
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (service,le) (rate(traefik_service_request_duration_seconds_bucket{job=\"monitoring/traefik\"}[$__rate_interval]))) and on(service) (sum by (service) (rate(traefik_service_requests_total{job=\"monitoring/traefik\"}[$__rate_interval])) > 0)",
+          "legendFormat": "{{service}}",
+          "format": "time_series",
+          "instant": false,
+          "range": true
+        }
+      ]
+    }
+  ]
+}

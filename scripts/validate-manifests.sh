@@ -225,6 +225,57 @@ validate_argocd() (
     die "Check the platform-lab writer Role. Namespace policies are operator-managed."
 )
 
+# Validate the files Grafana will actually see across both Argo CD sources.
+# Kubernetes schemas treat the embedded dashboard JSON as opaque strings.
+check_dashboards() {
+  ruby -ryaml -rjson - "$work/resources.json" "$dir/resources/dashboards/platform.json" "$work/queries" <<'RUBY'
+    resources = JSON.parse(File.read(ARGV[0]))
+    maps = resources.select { |r| r["kind"] == "ConfigMap" }.to_h { |r| [r.dig("metadata","name"), r.fetch("data")] }
+    grafana = maps.fetch("monitoring-grafana")
+    source = YAML.safe_load(grafana.fetch("datasources.yaml")).fetch("datasources").first
+    abort "Check Prometheus UID or internal URL" unless source["uid"] == "prometheus" &&
+      source["url"] == "http://lab-prometheus.monitoring.svc:9090" && source["access"] == "proxy"
+    pod = resources.find { |r| r["kind"] == "Deployment" && r.dig("metadata","name") == "monitoring-grafana" }.dig("spec","template","spec")
+    mounts = pod.fetch("containers").find { |c| c["name"] == "grafana" }.fetch("volumeMounts")
+    providers = YAML.safe_load(grafana.fetch("dashboardproviders.yaml")).fetch("providers")
+    dashboards = providers.flat_map do |provider|
+      abort "Expected read-only dashboard provider" unless provider["allowUiUpdates"] == false && provider["type"] == "file"
+      mount = mounts.find { |m| m["mountPath"] == provider.dig("options","path") && !m["subPath"] }
+      volume = pod.fetch("volumes").find { |v| v["name"] == mount.fetch("name") }
+      configs = volume.dig("projected","sources") || [volume]
+      configs.flat_map do |config|
+        data = maps.fetch(config.fetch("configMap").fetch("name"))
+        data.values.map { |json| JSON.parse(json) }
+      end
+    end
+    uids = dashboards.map { |d| d.fetch("uid") }
+    abort "Invalid or duplicate dashboard UID" unless uids.uniq == uids && uids.all? { |u| u.match?(/\A[\w-]{1,40}\z/) }
+    board = dashboards.find { |d| d["uid"] == "project2027-platform" }
+    abort "Missing or stale overview" unless board == JSON.parse(File.read(ARGV[1]))
+    abort "Broken dashboard link" unless board.fetch("links").all? { |l| uids.include?(l.fetch("url").sub(%r{\A/d/}, "")) }
+    panels = board.fetch("panels")
+    ids = panels.map { |p| p.fetch("id") }
+    abort "Check overview structure" unless board["editable"] == false && board["schemaVersion"] == 39 &&
+      !board.fetch("title").empty? && ids.uniq == ids && panels.any? { |p| p["type"] != "row" }
+    queries = []
+    panels.reject { |p| p["type"] == "row" }.each do |panel|
+      targets = panel.fetch("targets")
+      abort "Invalid panel #{panel["id"]}" unless !panel.fetch("title").empty? && !targets.empty? &&
+        %w[stat gauge timeseries table].include?(panel["type"]) && panel.dig("fieldConfig","defaults","unit") &&
+        targets.map { |t| t.fetch("refId") }.uniq.size == targets.size
+      targets.each do |target|
+        queries << target.fetch("expr").tr("\n"," ").gsub("$__rate_interval","2m").gsub(/\$\{(?:namespace|node|workload):regex\}/,".+")
+      end
+    end
+    expected = {"type"=>"prometheus","uid"=>source["uid"]}
+    refs = panels.reject { |p| p["type"] == "row" } + board.fetch("templating").fetch("list")
+    abort "Invalid dashboard data source" unless refs.all? { |r| r["datasource"] == expected } &&
+      panels.flat_map { |p| p.fetch("targets",[]) }.all? { |t| t.fetch("datasource",expected) == expected }
+    puts "#{uids.size} mounted dashboards, #{queries.size} overview queries"
+    File.write(ARGV[2], queries.join("\n") + "\n")
+RUBY
+}
+
 # The runner and Mac use promtool from the same release as Prometheus.
 check_rules() {
   local platform checksum archive release
@@ -246,11 +297,15 @@ check_rules() {
   echo "$checksum  $work/tool.tgz" | shasum -a 256 -c -
   tar -xzf "$work/tool.tgz" -C "$work" "$archive/promtool"
   "$work/$archive/promtool" check rules "$work/rules.yaml"
+  # Parse the expanded queries without contacting a live Prometheus server.
+  while IFS= read -r expression; do
+    "$work/$archive/promtool" --experimental promql format "$expression" >/dev/null
+  done <"$work/queries"
 }
 
 validate_monitoring() (
   /bin/bash "$ROOT/scripts/helm-cli.sh" check
-  require_tools helm tar shasum curl kubeconform
+  require_tools helm tar shasum curl kubeconform kubectl
   work=$(mktemp -d)
   trap 'rm -rf -- "${work:?}"' EXIT
   local dir=observability/prometheus
@@ -262,10 +317,8 @@ validate_monitoring() (
   curl -fsSL --retry 3 https://raw.githubusercontent.com/traefik/traefik/v3.8.1/docs/content/reference/dynamic-configuration/kubernetes-crd-definition-v1.yml -o "$work/routes.yaml"
   echo "bd5d1fe7fd51d2c16c03fb102b13c83f6e0286d76ab5d0d6d097445c4133a483  $work/routes.yaml" | shasum -a 256 -c -
   crd_schemas middleware <"$work/routes.yaml"
-  for file in "$dir"/resources/*.yaml; do
-    echo '---' >>"$work/render.yaml"
-    cat "$file" >>"$work/render.yaml"
-  done
+  echo '---' >>"$work/render.yaml"
+  kubectl kustomize "$dir/resources" >>"$work/render.yaml"
   validate_resources -schema-location "$work/{{.ResourceKind}}-{{.ResourceAPIVersion}}.json" \
     "$work/render.yaml" environments/local/monitoring/*.yaml
   manifest_array <environments/local/monitoring/access.yaml |
@@ -328,6 +381,7 @@ validate_monitoring() (
   ' "$work/resources.json" >/dev/null || die "Review rendered monitoring names, permissions, ingress, images and storage."
   jq '{groups:[.[]|select(.kind=="PrometheusRule")|.spec.groups[]]} | select(.groups|length>0)' -e \
     "$work/resources.json" >"$work/rules.yaml"
+  check_dashboards
   check_rules
 )
 
