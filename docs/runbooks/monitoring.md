@@ -141,45 +141,300 @@ checks Kubernetes authorization before forwarding to loopback.
 
 ## Verify collection
 
-Use Prometheus Query or Grafana Explore with Prometheus selected. Run each
-line separately after at least two scrapes. Read the results as healthy
-targets by job, CPU busy %, memory used %, filesystem used %, pods by
-phase, CPU cores, working set MiB, container restarts and available replicas.
+Open [Prometheus Query](https://prometheus.localhost:8443/query) using
+[private access](#private-access). Choose **Table** and run one expression
+at a time. Each line stands alone except the multi-line ratio examples.
+Use **Graph** for changes over time. The same PromQL works in
+Grafana Explore with Prometheus selected. These are read-only checks.
+No dashboard, test traffic or failure injection is required.
+
+### Start with coverage
 
 ```promql
-count by (job) (up == 1)
-100 * (1 - avg by (instance) (rate(node_cpu_seconds_total{mode="idle"}[5m])))
-100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)
-100 * (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes)
-sum by (phase) (kube_pod_status_phase == 1)
-sum by (namespace) (rate(container_cpu_usage_seconds_total{container!="",container!="POD"}[5m]))
-sum by (namespace) (container_memory_working_set_bytes{container!="",container!="POD"}) / 1024^2
-sum by (namespace) (kube_pod_container_status_restarts_total)
-kube_deployment_status_replicas_available
+count by (job) (up)
+sum by (job) (up)
+up == 0
+count by (job,instance,metrics_path) (up) > 1
+absent(up{job="monitoring/traefik"})
+min(count_over_time(up[5m]))
+min(count_over_time(up[15m]))
 ```
 
-Compare `up == 0` (failed scrapes) with the expected jobs. An absent job
-has no up series. Look for three kubelets with separate cAdvisor paths,
-three Node Exporters, the API, kube-state-metrics, monitoring services,
-Traefik and the three Argo CD components. K3s uses SQLite here. There is
-no etcd target. Controller manager, scheduler and proxy metrics are on
-node loopback. Keep them private. Skip a duplicate DNS Service and skip
-Nginx HTTP scraping because it serves HTML. Its pods and Deployment
-are visible through cAdvisor and kube-state-metrics.
+Compare discovered and successful scrapes by job. A healthy lab has 21
+targets in 10 jobs. The third expression lists failed targets. The fourth flags
+repeated job, instance and path combinations for inspection. If an entire job
+disappears it has no series to compare with zero. The fifth returns
+1 only if the Traefik series is missing. Check monitor selectors, ports
+and EndpointSlices with `make monitoring-diagnose` before blaming the app.
+The last two check coverage for series present in each window.
+At 30 seconds expect about 10 and 30 samples respectively. A scrape failure
+still records an up sample. Gaps after sleep or a restart can distort rates.
 
-The first live check found 21 distinct scrape URLs but overlapping K3s
-metric families. The API and kubelet jobs together exposed over 130,000
-samples per interval, including API histograms on the server kubelet.
+There are eight ServiceMonitors and two [PodMonitors](../../observability/prometheus/resources/targets.yaml).
+The six kubelet targets are three nodes times two paths, /metrics and
+/metrics/cadvisor. Use `make monitoring-targets` to check unique URLs,
+including separate reloader ports. A Grafana 401 **after** the target
+list means the data source check could not authenticate if Alertmanager
+readiness already returned OK. Verify the current
+Grafana login separately. In Explore, run `up` against Prometheus to
+check the data source with your signed-in session. The initial admin password file can become stale
+after a password change. Re-running initialization preserves existing Secrets.
+
+### Node and filesystem utilisation
+
+```promql
+100 * instance:node_cpu_utilisation:rate5m
+100 * instance:node_memory_utilisation:ratio
+100 * (1 - node_filesystem_avail_bytes{mountpoint="/var/lib/rancher/k3s"} / node_filesystem_size_bytes{mountpoint="/var/lib/rancher/k3s"})
+```
+
+The chart records CPU busy fraction from CPU seconds excluding idle, iowait
+and steal, plus the fraction of total memory in use based on available
+bytes. Multiply by 100 for percentages. The third line measures the fraction
+unavailable to ordinary users, including reserved space. This mount existed
+on all three nodes. Check `node_filesystem_size_bytes{fstype="ext4"}` if
+paths change. Multiple mountpoints and node views share one Colima disk,
+four CPUs and 8 GiB RAM. Never sum those views as independent capacity.
+
+### From containers to namespaces
+
+```promql
+1000 * rate(container_cpu_usage_seconds_total{job="kubelet",metrics_path="/metrics/cadvisor",namespace="platform-lab",container="nginx"}[5m])
+1000 * sum by (namespace,pod,container) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_rate5m{namespace="platform-lab",container!=""})
+sum by (namespace,pod,container) (node_namespace_pod_container:container_memory_working_set_bytes{namespace="platform-lab",container!=""}) / 1024^2
+1000 * sum by (namespace,pod) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_rate5m{namespace="monitoring",container!=""})
+sum by (namespace,pod) (node_namespace_pod_container:container_memory_working_set_bytes{namespace="monitoring",container!=""}) / 1024^2
+1000 * sum by (namespace) (node_namespace_pod_container:container_cpu_usage_seconds_total:sum_rate5m{container!=""})
+sum by (namespace) (node_namespace_pod_container:container_memory_working_set_bytes{container!=""}) / 1024^2
+```
+
+The first line divides CPU seconds by elapsed wall time. One CPU-second
+per second is one core. Multiply by 1,000 for millicores. Compare
+with the next line, which reuses the chart's five-minute rate. Evaluation
+times can differ by a scrape. Working set is a gauge in bytes. Divide by
+1,048,576 for MiB. Filtering out empty container labels excludes pod
+sandboxes here. Dropping container from the grouping combines sidecars with
+their pod. Keeping only namespace gives the namespace total. Inspect a raw
+sample first when changing filters. The recorded memory series retains
+extra labels including image and ID.
+
+### Compare usage with requests and limits
+
+Each block returns the percentage per Nginx pod and container. Run the
+whole block, including the denominator.
+
+**CPU request**
+
+```promql
+100 * sum by (namespace,pod,container) (
+  node_namespace_pod_container:container_cpu_usage_seconds_total:sum_rate5m{
+    namespace="platform-lab",container="nginx"
+  }
+)
+/ on (namespace,pod,container) (
+  kube_pod_container_resource_requests{
+    namespace="platform-lab",container="nginx",resource="cpu",unit="core"
+  } > 0
+)
+```
+
+**CPU limit**
+
+```promql
+100 * sum by (namespace,pod,container) (
+  node_namespace_pod_container:container_cpu_usage_seconds_total:sum_rate5m{
+    namespace="platform-lab",container="nginx"
+  }
+)
+/ on (namespace,pod,container) (
+  kube_pod_container_resource_limits{
+    namespace="platform-lab",container="nginx",resource="cpu",unit="core"
+  } > 0
+)
+```
+
+**Memory request**
+
+```promql
+100 * sum by (namespace,pod,container) (
+  node_namespace_pod_container:container_memory_working_set_bytes{
+    namespace="platform-lab",container="nginx"
+  }
+)
+/ on (namespace,pod,container) (
+  kube_pod_container_resource_requests{
+    namespace="platform-lab",container="nginx",resource="memory",unit="byte"
+  } > 0
+)
+```
+
+**Memory limit**
+
+```promql
+100 * sum by (namespace,pod,container) (
+  node_namespace_pod_container:container_memory_working_set_bytes{
+    namespace="platform-lab",container="nginx"
+  }
+)
+/ on (namespace,pod,container) (
+  kube_pod_container_resource_limits{
+    namespace="platform-lab",container="nginx",resource="memory",unit="byte"
+  } > 0
+)
+```
+
+The numerator comes from cAdvisor and the denominator from kube-state-metrics.
+Match by namespace, pod and container because the two exporters have different
+job and instance labels. Use cores with cores and bytes with bytes. The
+comparison keeps positive denominator values. Missing or zero budgets
+produce no ratio. Inspect the denominator alone for absent requests, limits
+or duplicate keys before changing the join. Include a cluster key in any
+future multi-cluster query. A request guides scheduling and can be exceeded.
+CPU limits can throttle bursts. Memory limits can lead to OOM kills and
+working set alone cannot predict those.
+
+### Restarts and replica health
+
+```promql
+sum by (namespace) (kube_pod_container_status_restarts_total)
+sum by (namespace) (rate(kube_pod_container_status_restarts_total[5m]))
+sum by (namespace) (increase(kube_pod_container_status_restarts_total[15m]))
+sum by (namespace) (resets(kube_pod_container_status_restarts_total[15m]))
+sum(kube_pod_container_status_waiting)
+kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"} == 1
+sum by (phase) (kube_pod_status_phase == 1)
+kube_deployment_status_replicas_available{namespace="platform-lab",deployment="nginx"}
+kube_deployment_spec_replicas - on (namespace,deployment) kube_deployment_status_replicas_available > 0
+```
+
+Read the first four as current counters for existing containers, restarts/s,
+estimated restarts in 15 minutes and observed counter resets. Apply counter
+functions **before** aggregation so an individual reset stays visible.
+Increase extrapolates and can be fractional. A counter decrease differs
+from a container restart, which increments the counter. A new pod UID can
+start a separate series. A healthy cluster can have historical restarts.
+
+Check the waiting gauge and exporter health before interpreting an empty
+reason result. No CrashLoopBackOff series was present during verification.
+For a match inspect the affected pod's events and previous logs. The last
+two queries show available Nginx replicas and only positive Deployment
+shortfalls. A Deployment scaled to zero is healthy when zero are desired.
+
+### Local volumes
+
+```promql
+kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace="monitoring"} / 1024^3
+kubelet_volume_stats_capacity_bytes{namespace="monitoring"} / 1024^3
+100 * kubelet_volume_stats_used_bytes{namespace="monitoring"} / kubelet_volume_stats_capacity_bytes{namespace="monitoring"}
+```
+
+Compare the requested GiB with reported capacity and filesystem used %.
+Both claims reported the same approximately 98 GiB filesystem during
+verification despite 1 GiB and 5 GiB requests. These local-path metrics
+cannot tell you the space used by each directory. Use
+`make monitoring-resources` for per-directory usage and VM free space.
+Dividing shared filesystem usage by an individual request is misleading.
+
+### GitOps, HTTP traffic and latency
+
+```promql
+max by (name,sync_status,health_status) (argocd_app_info{job="monitoring/argocd"})
+sum by (phase) (increase(argocd_app_sync_total[15m]))
+sum by (service,code) (rate(traefik_service_requests_total{job="monitoring/traefik"}[5m]))
+sum by (service) (increase(traefik_service_request_duration_seconds_count[15m]))
+histogram_quantile(0.95, sum by (service,le) (rate(traefik_service_request_duration_seconds_bucket[15m])))
+sum(increase(grafana_http_request_duration_seconds_count{handler="/api/health"}[15m]))
+histogram_quantile(0.95, sum by (le) (rate(grafana_http_request_duration_seconds_bucket{handler="/api/health"}[15m])))
+```
+
+Expect one info series for each of nginx and monitoring. Read the labels
+for sync and health. Zero sync operations in a quiet window is normal.
+Traefik reports requests/s by backend and status. Compare the estimated
+request count in each latency window with its p95 in **seconds**. Preserve
+the cumulative bucket boundary `le` when aggregating classic histograms.
+Estimate the percentile after adding bucket rates. Never average percentiles.
+With no requests the estimate can be NaN. A handful of requests or coarse
+buckets gives a weak estimate. Inspect a longer window with matching counts.
+
+Traefik measures the backend route, including the Nginx Service when used.
+Grafana measures its own health handler. These measure different paths.
+`absent({__name__=~"nginx_.+"})` returned 1. The static Nginx application
+has no native exporter, so its internal processing latency is unavailable.
+K3s uses SQLite here and has no etcd target. Controller manager, scheduler
+and proxy metrics bind to node loopback. Keep them private.
+
+### Recording rules and collection cost
+
+```promql
+prometheus_tsdb_head_series
+topk(5, count by (__name__) ({job!=""}))
+sum by (job) (scrape_samples_scraped)
+sum by (job) (scrape_samples_post_metric_relabeling)
+max by (job) (max_over_time(scrape_duration_seconds[15m]))
+sum(rate(prometheus_tsdb_head_samples_appended_total[5m]))
+rate(process_cpu_seconds_total{job="lab-prometheus",endpoint="http-web"}[5m])
+process_resident_memory_bytes{job="lab-prometheus",endpoint="http-web"} / 1024^2
+```
+
+Read the lines as series in the TSDB head, largest current families carrying
+a job label, samples before and after filtering per scrape, slowest scrape
+in seconds for each job, samples appended per second, process CPU cores
+and resident MiB. Head series can include recently inactive data. Compare
+scrape time with the verified 10-second timeout. Check **Status → TSDB
+Status** for labels with many values. Limit broad counts to instant queries
+on this small lab. Narrow by job and namespace before graphing long periods.
+
+Inspect [Rules](https://prometheus.localhost:8443/rules) for the expressions,
+evaluation errors and output labels. The pinned chart loaded 53 recording
+and 134 alerting rules in 29 groups every 30 seconds. The node percentages
+and container series above reuse existing calculations. The remaining
+joins and histograms are exploratory. Recording each would store more
+series continuously. No new rule is justified yet. If repeated queries
+become expensive, measure query cost, remove unneeded dimensions and
+follow [Prometheus rule naming](https://prometheus.io/docs/practices/rules/).
+Use the monitoring namespace and `release: monitoring` selector. Validate
+with `make validate-monitoring` and add promtool unit tests before a PR.
+
+### Interpreting the first assessment
+
+On 31 December 2026, Prometheus 3.17.0 showed about 26,500 head series
+and 880 samples appended per second. The largest observed family was
+`grpc_server_handled_total` from Argo CD (1,943 series). Check which
+methods and result codes the team uses before reducing those labels.
+The slowest scrape over 15 minutes took 2.34 seconds. Only 24 of about
+30 expected samples were available for some targets in that window.
+Check coverage before using the results for a service objective.
+
+The Nginx pods used roughly 0.5m CPU and 4.5 MiB each. Comparing one pod
+with its 50m CPU and 32 MiB memory requests gives about 1% and 14%.
+The limits are 200m and 64 MiB, giving about 0.25% and 7%. This quiet
+snapshot cannot establish safe lower limits. A zero Nginx request
+increase explained its undefined latency estimate (`NaN`). Traefik estimated a Grafana
+route p95 of about 4.5 seconds, compared with 18 ms for Grafana’s own
+health handler. These cover different request populations. Use the following to identify
+where the most total HTTP processing time accumulated (seconds) and
+compare that with the request volume. High cumulative time alone does
+not prove a slow individual request.
+
+```promql
+topk(5, sum by (handler) (increase(grafana_http_request_duration_seconds_sum[15m])))
+sum by (handler) (increase(grafana_http_request_duration_seconds_count[15m]))
+```
+
+## Troubleshoot collection
+
+The initial K3s assessment found over 130,000 samples per interval
+across the API and kubelet jobs, including overlapping API histograms.
 The [filters](../../observability/prometheus/values.yaml) keep API request,
 certificate and availability signals on the API job and node agent metrics
-on the kubelet job. cAdvisor has separate filters. Compare
-`sum by (job) (scrape_samples_scraped)` with
-`sum by (job) (scrape_samples_post_metric_relabeling)` to measure the
-reduction in stored samples. These filters still transfer the response.
+on the kubelet job. cAdvisor has separate filters. The API target
+intentionally omits `apiserver_request_duration_seconds_bucket`. The
+[collection cost queries](#recording-rules-and-collection-cost) show the
+reduction in stored samples. Filtering still transfers the full response.
 Check new rules against this selection before enabling them. The built-in
 Watchdog alert should reach the internal Alertmanager with no external
-notifications. Metrics Server
-continues to supply kubectl top. Restrict collectors and monitor labels
+notifications. Metrics Server continues to supply kubectl top.
+Restrict collectors and monitor labels
 before adding targets to control the number of time series.
 
 ```sh

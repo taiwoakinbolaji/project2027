@@ -207,3 +207,5 @@ After verifying Argo CD and Nginx, follow the [monitoring runbook](monitoring.md
 from protected main. Install the matching Operator CRDs before registering
 the second Application. Never bulk-apply the Applications directory.
 Verify both Applications and the private routes after any rebuild.
+Allow five minutes of scraping, then [check target coverage](monitoring.md#start-with-coverage)
+before interpreting rates. Use a full 15 minutes for the longer examples.
