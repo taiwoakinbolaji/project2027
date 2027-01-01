@@ -76,7 +76,7 @@ alloy:
           regex         = ".*/([^/]+)/[^/]+"
           target_label  = "container"
         }
-        // Strip Deployment, DaemonSet and StatefulSet suffixes for stable queries.
+        // Group generated pod names. Keep these target labels stable for saved offsets.
         rule {
           source_labels = ["pod"]
           regex         = "(.+?)(-[a-z0-9]{8,10})?(-[a-z0-9]{5}|-[0-9]+)?"
@@ -92,6 +92,15 @@ alloy:
       loki.process "pods" {
         forward_to = [loki.write.local.receiver]
         stage.cri {}
+        // A StatefulSet name can end in a hash-length word such as "controller".
+        // Correct it after file discovery so existing position keys stay valid.
+        stage.regex {
+          source     = "pod"
+          expression = "^(?P<stateful_app>.+)-[0-9]+$"
+        }
+        stage.labels {
+          values = { app = "stateful_app" }
+        }
         stage.drop {
           older_than          = "1h"
           drop_counter_reason = "old_backfill"
