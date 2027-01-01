@@ -88,7 +88,8 @@ The other learning exercises remain manual. Preserve any claims before namespace
 
 [Sealed Secrets](docs/runbooks/security-basics.md#sealed-secrets) runs as a
 dedicated Argo CD Application. Use `make validate-secrets` offline and
-`make sealed-secrets-status` on the lab. Keep private keys and recovery
+`make sealed-secrets-status` on the lab. Run [`make credentials-status`](docs/runbooks/security-basics.md#verify-operator-credentials)
+after setup or recovery to check logins, Secret consistency and TLS expiry. Keep private keys and recovery
 copies outside Git. Monitoring syncs the encrypted Traefik verifier
 for Prometheus and Alertmanager. Recover keys and local login files before
 registering monitoring on a rebuilt cluster.

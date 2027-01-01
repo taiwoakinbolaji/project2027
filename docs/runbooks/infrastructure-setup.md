@@ -212,7 +212,9 @@ only through this Application. For an existing installation with one values
 file, follow the [one-time handover](monitoring.md#move-to-separate-grafana-values)
 before merging the layout change.
 Verify both Applications and the private routes after any rebuild.
-Verify `make monitoring-targets` and keep private credentials outside Git.
+Verify `make monitoring-targets` and [check operator credentials](security-basics.md#verify-operator-credentials)
+with `make credentials-status`. [Back up the operator files](security-basics.md#protect-the-operator-files)
+separately from sealing keys. Restore operator files before first use and sealing keys before controller startup.
 For Grafana credential drift follow [admin recovery](monitoring.md#recover-grafana-access).
 Allow five minutes of scraping, then [check target coverage](monitoring.md#start-with-coverage)
 before interpreting rates. Use a full 15 minutes for the longer examples.

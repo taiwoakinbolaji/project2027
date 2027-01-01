@@ -104,4 +104,5 @@ id_ed25519
 # Operator-only recovery material and local public certificate caches
 sealed-secrets-key*
 sealed-secrets-backup*
+operator-inputs-*.dmg
 *.sealed-backup

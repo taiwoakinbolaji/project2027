@@ -141,7 +141,9 @@ Secret and local bootstrap file can still agree after you change your
 password. Use your current password for the browser. Initialization
 preserves the existing database and cannot reset that login.
 
-Run `make monitoring-targets` for the complete client check. For a Grafana
+Run [`make credentials-status`](security-basics.md#verify-operator-credentials)
+to compare the local login, live admin identity, Secret and certificate pairs.
+Run `make monitoring-targets` to verify scrape targets and Grafana data sources. For a Grafana
 401 after successful Alertmanager readiness, follow the recovery steps below.
 
 ### Recover Grafana access
@@ -184,7 +186,7 @@ original bootstrap environment until replacement. SQLite is authoritative.
 Expect the verified login message, healthy targets, Alertmanager discovery
 and readiness, then Grafana reporting OK for Prometheus and, once logging
 is registered, Loki. Check Tempo after registering tracing. Use [private access](#private-access) to copy the
-synchronised password for the browser. Refresh your private backup.
+synchronised password for the browser. Refresh the [encrypted operator backup](security-basics.md#protect-the-operator-files).
 
 If interrupted, keep `$private/.grafana-reset` private and intact. Fix the
 reported cause and rerun the confirmed command to finish with the same
@@ -1435,8 +1437,8 @@ main before resuming. Never remove the claim or reinstall Grafana.
    recover private files before initialization. Restore matching data
    from independent backups before allowing writers. Never point an older
    Grafana at an incompatible upgraded database.
-5. Check each annual certificate with `openssl x509 -checkend 2592000 -noout -in "$private/monitoring.crt"`
-   and repeat for node.crt. Before expiry arrange a reviewed replacement
+5. Use `make credentials-status` to check all three annual certificate pairs.
+   Before expiry arrange a reviewed replacement
    with the same SANs, update the corresponding TLS Secret and client trust,
    verify exporter reload and repeat the endpoint tests. Recover missing
    files from backup instead of generating credentials against existing data.
