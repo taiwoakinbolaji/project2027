@@ -1,0 +1,37 @@
+# Helm renders the chart. Only Argo CD applies it, with values from protected main.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tempo
+  namespace: argocd
+  annotations:
+    project2027.dev/chart-sha256: 88ee1ed73b6b660b65ea22ad30085b139988ae96c75d03892d053b8c9dc6c0e7
+spec:
+  project: tempo
+  sources:
+    - repoURL: https://grafana-community.github.io/helm-charts
+      chart: tempo
+      targetRevision: 3.2.2
+      helm:
+        releaseName: tempo
+        skipCrds: true
+        valueFiles: [$values/observability/tempo/values.yaml]
+    - repoURL: https://github.com/taiwoakinbolaji/project2027.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: monitoring
+  syncPolicy:
+    automated:
+      enabled: true
+      selfHeal: true
+      prune: false
+      allowEmpty: false
+    retry:
+      limit: 3
+      backoff: {duration: 5s, factor: 2, maxDuration: 20s}
+    syncOptions:
+      - FailOnSharedResource=true
+      - Prune=false
+      - Delete=false

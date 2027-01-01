@@ -1,0 +1,33 @@
+# Operator bootstrap. The K3s Helm controller retains ownership of Traefik.
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata: {name: traefik, namespace: kube-system}
+spec:
+  valuesContent: |
+    env:
+      - {name: OTEL_PROPAGATORS, value: tracecontext}
+    tracing:
+      serviceName: traefik
+      sampleRate: 1.0
+      addInternals: false
+      capturedRequestHeaders: []
+      capturedResponseHeaders: []
+      safeQueryParams: []
+      otlp:
+        enabled: true
+        http:
+          enabled: true
+          endpoint: http://alloy.logging.svc:4318/v1/traces
+    # Send correlation fields through the existing CRI log pipeline only.
+    accessLog:
+      enabled: true
+      format: json
+      fields:
+        defaultMode: drop
+        names:
+          trace_id: keep
+          span_id: keep
+          DownstreamStatus: keep
+          Duration: keep
+        headers: {defaultMode: drop}
+        queryParameters: {defaultMode: drop}

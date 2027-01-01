@@ -4,7 +4,8 @@ image:
 crds: {create: false}
 rbac: {create: false}
 serviceAccount: {automountServiceAccountToken: false}
-service: {enabled: false}
+# One collector per connection. NetworkPolicy restricts each port.
+service: {enabled: true, type: ClusterIP, internalTrafficPolicy: Cluster}
 configReloader: {enabled: false}
 
 global:
@@ -26,6 +27,11 @@ controller:
 
 alloy:
   enableReporting: false
+  extraPorts:
+    - {name: otlp-grpc, port: 4317, targetPort: 4317}
+    - {name: otlp-http, port: 4318, targetPort: 4318}
+  extraEnv:
+    - {name: GOMEMLIMIT, value: 180MiB}
   storagePath: /var/lib/alloy/data
   mounts:
     extra:
@@ -36,7 +42,7 @@ alloy:
     readOnlyRootFilesystem: true
     capabilities: {drop: [ALL]}
   resources:
-    requests: {cpu: 25m, memory: 64Mi}
+    requests: {cpu: 35m, memory: 96Mi}
     limits: {cpu: 200m, memory: 256Mi}
   livenessProbe:
     tcpSocket: {port: http-metrics}
@@ -156,5 +162,95 @@ alloy:
           max_backoff_period  = "30s"
           max_backoff_retries = 10
           retry_on_http_429   = true
+        }
+      }
+
+      // Only Traefik is admitted. Refuse excess spans before queuing so
+      // collector pressure does not displace the existing file tailer.
+      otelcol.receiver.otlp "ingress" {
+        grpc {
+          endpoint = "0.0.0.0:4317"
+        }
+        http {
+          endpoint = "0.0.0.0:4318"
+        }
+        output {
+          traces = [otelcol.processor.memory_limiter.traces.input]
+        }
+      }
+
+      otelcol.processor.memory_limiter "traces" {
+        check_interval = "1s"
+        limit          = "176MiB"
+        spike_limit    = "32MiB"
+        output {
+          traces = [otelcol.processor.filter.events.input]
+        }
+      }
+
+      // Error events can contain full URLs. Keep span status, never event text.
+      otelcol.processor.filter "events" {
+        error_mode = "propagate"
+        traces {
+          spanevent = ["true"]
+        }
+        output {
+          traces = [otelcol.processor.transform.privacy.input]
+        }
+      }
+
+      otelcol.processor.transform "privacy" {
+        error_mode = "propagate"
+        trace_statements {
+          context = "resource"
+          statements = [
+            "keep_keys(attributes, [])",
+            "set(attributes[\"service.name\"], \"traefik\")",
+            "set(attributes[\"k8s.namespace.name\"], \"kube-system\")",
+            "set(attributes[\"k8s.cluster.name\"], \"project2027\")",
+          ]
+        }
+        trace_statements {
+          context = "span"
+          statements = [
+            "keep_keys(attributes, [\"http.response.status_code\"])",
+            "set(status.message, \"\")",
+            "set(trace_state, \"\")",
+            "set(name, \"ingress\")",
+            "set(name, \"receive request\") where kind == SPAN_KIND_SERVER",
+            "set(name, \"forward request\") where kind == SPAN_KIND_CLIENT",
+          ]
+        }
+        output {
+          traces = [otelcol.processor.batch.traces.input]
+        }
+      }
+
+      otelcol.processor.batch "traces" {
+        timeout             = "2s"
+        send_batch_size     = 64
+        send_batch_max_size = 128
+        output {
+          traces = [otelcol.exporter.otlp.tempo.input]
+        }
+      }
+
+      otelcol.exporter.otlp "tempo" {
+        client {
+          endpoint = "tempo.monitoring.svc:4317"
+          tls {
+            insecure = true
+          }
+        }
+        sending_queue {
+          enabled       = true
+          queue_size    = 64
+          num_consumers = 1
+        }
+        retry_on_failure {
+          enabled          = true
+          initial_interval = "1s"
+          max_interval     = "10s"
+          max_elapsed_time = "60s"
         }
       }

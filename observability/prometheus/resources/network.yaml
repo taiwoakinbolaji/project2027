@@ -8,7 +8,10 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
 spec:
-  podSelector: {}
+  # Policies are additive. Keep the general Prometheus allowance off Tempo.
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: NotIn, values: [tempo]}
   policyTypes: [Ingress]
   ingress:
     - from:
@@ -28,3 +31,29 @@ spec:
         - {port: 3000}
         - {port: 9090}
         - {port: 9093}
+---
+# No direct ingress route. The monolith needs no external dependencies.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tempo
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: tempo}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [grafana, prometheus]}
+      ports: [{port: 3200}]
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: logging}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: alloy}
+      ports: [{port: 4317}]
+  egress: []

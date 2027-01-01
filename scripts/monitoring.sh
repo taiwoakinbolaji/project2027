@@ -159,15 +159,16 @@ logging_enabled() {
 }
 
 check_target_coverage() {
-  local nodes=$1 logging=$2
-  jq -er --argjson nodes "$nodes" --argjson logging "$logging" '
+  local nodes=$1 logging=$2 tracing=$3
+  jq -er --argjson nodes "$nodes" --argjson logging "$logging" --argjson tracing "$tracing" '
     .data.activeTargets |
     (sort_by(.labels.job)[] | [.labels.job,.scrapeUrl,.health] | @tsv),
     (group_by(.labels.job) | map({key:.[0].labels.job,value:length}) | from_entries) as $jobs |
     ({"apiserver":1,"kube-state-metrics":1,"node-exporter":$nodes,
       "kubelet":($nodes*2),"lab-prometheus":2,"lab-alertmanager":2,"lab-operator":1,
       "monitoring-grafana":1,"monitoring/argocd":3,"monitoring/traefik":1}
-      + if $logging then {"monitoring/loki":1,"monitoring/alloy":$nodes} else {} end) as $expected |
+      + if $logging then {"monitoring/loki":1,"monitoring/alloy":$nodes} else {} end
+      + if $tracing then {"monitoring/tempo":1} else {} end) as $expected |
     if ($jobs | contains($expected) | not) then error("Check missing jobs or replica counts: \($jobs)")
     elif ([.[] | .labels | select(.job=="kubelet")] | group_by(.node) |
       length!=$nodes or any(.[]; .[0].node==null or (map(.metrics_path)|sort)!=["/metrics","/metrics/cadvisor"]))
@@ -214,6 +215,26 @@ case "$1" in
       jq -er '.data.result[0].value[1] | tonumber | select(.>0) | "Estimated lines received in 5m: \(round)"' ||
       die "No measured ingestion. Allow two scrapes, then inspect logging targets and forwarding."
     ;;
+  tracing-status)
+    lab_kubectl -n argocd get applications tempo alloy monitoring -o json |
+      jq -er '(.items[] | [.metadata.name,.status.sync.status,.status.health.status] | @tsv),
+        (all(.items[]; .status.sync.status=="Synced" and .status.health.status=="Healthy"))' ||
+      die "Inspect GitOps conditions and revisions."
+    mon wait --for=condition=Ready pod/tempo-0 --timeout=4s
+    mon get pvc storage-tempo-0 -o json | jq -er '.status.phase | select(.=="Bound")' ||
+      die "Inspect the Tempo claim and node affinity."
+    lab_kubectl -n logging get endpointslices -l kubernetes.io/service-name=alloy -o json |
+      jq -er '[.items[] | select(([.ports[].port] | contains([4317,4318]))) |
+        .endpoints[] | select(.conditions.ready==true) | .nodeName] | unique | length |
+        select(.>0) | "Ready Alloy nodes serving OTLP: \(.)"' || die "Check Alloy ports and ready endpoints."
+    grafana_health tempo
+    # A fresh matching span proves more than an open socket. Never print payloads.
+    query=$(jq -nr '"{ resource.service.name = \"traefik\" }" | @uri')
+    now=$(date +%s)
+    api grafana "/api/datasources/proxy/uid/tempo/api/search?q=$query&start=$((now - 900))&end=$now&limit=10" |
+      jq -er '.traces | length | select(.>0) | "Recent ingress traces (limit 10): \(.)"' ||
+      die "No recent match. Check normal ingress traffic, sampling and Alloy exporter counters."
+    ;;
   monitoring-init) prepare_secrets ;;
   monitoring-reset-grafana) reset_grafana ;;
   monitoring-alerts)
@@ -236,12 +257,16 @@ case "$1" in
     nodes=$(lab_kubectl get nodes -o json | jq '.items | length')
     logging=false
     if logging_enabled; then logging=true; fi
-    api prometheus '/api/v1/targets?state=active' | check_target_coverage "$nodes" "$logging"
+    tracing=false
+    registered=$(lab_kubectl -n argocd get application tempo --ignore-not-found -o name)
+    if [[ -n $registered ]]; then tracing=true; fi
+    api prometheus '/api/v1/targets?state=active' | check_target_coverage "$nodes" "$logging" "$tracing"
     api prometheus /api/v1/alertmanagers | jq -er '.data.activeAlertmanagers | select(length>0) | "Alertmanager discovered"'
     api alertmanager /-/ready
     printf '\n'
     grafana_health prometheus
     if $logging; then grafana_health loki; fi
+    if $tracing; then grafana_health tempo; fi
     ;;
   monitoring-resources)
     for ns in monitoring logging; do

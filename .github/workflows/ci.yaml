@@ -61,5 +61,5 @@ jobs:
         run: make validate-argocd
       - name: Validate monitoring, Grafana, SLOs, alert lifecycles and Alertmanager routing
         run: make validate-monitoring
-      - name: Check Loki and Alloy charts, permissions and native configuration
+      - name: Check Loki, Alloy, Tempo, native configurations and Traefik tracing policy
         run: make validate-logging

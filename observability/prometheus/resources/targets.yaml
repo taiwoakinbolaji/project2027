@@ -63,3 +63,16 @@ spec:
     matchLabels: {app.kubernetes.io/name: alloy}
   podMetricsEndpoints:
     - port: http-metrics
+---
+# Scrape the pod once, independent of the two Services in the upstream chart.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: tempo
+  namespace: monitoring
+  labels: {release: monitoring}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: tempo}
+  podMetricsEndpoints:
+    - port: prom-metrics

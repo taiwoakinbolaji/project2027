@@ -6,7 +6,7 @@ LIFECYCLE := preflight up status down infra-up cluster-create cluster-start clus
 MANIFESTS := validate-kubernetes validate-helm render-helm validate-argocd validate-monitoring validate-logging
 ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard argocd-diff argocd-verify argocd-diagnose
 MONITORING := monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-alerts monitoring-resources \
-              monitoring-diagnose monitoring-forward monitoring-reset-grafana logging-init logging-status
+              monitoring-diagnose monitoring-forward monitoring-reset-grafana logging-init logging-status tracing-status
 .PHONY: $(ARGOCD) $(MONITORING)
 .PHONY: help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
 
@@ -52,8 +52,9 @@ help-all: help
 	  '' \
 	  'Monitoring' \
 	  '  make validate-monitoring  Check charts, resources, access, dashboards and rules' \
-	  '  make validate-logging     Check charts, internal endpoints and native configurations' \
+	  '  make validate-logging     Validate Loki, Alloy, Tempo and ingress telemetry' \
 	  '  make logging-init         Prepare Alloy position directories on the lab nodes' \
+	  '  make tracing-status       Verify Tempo, OTLP endpoints and recent ingress traces' \
 	  '  make logging-status       Inspect GitOps, storage, coverage and recent ingestion' \
 	  '  make -s monitoring-crds   Print verified Operator CRDs for bootstrap review' \
 	  '  make monitoring-init      Create missing private inputs and stage alert routing' \

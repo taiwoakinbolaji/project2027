@@ -55,8 +55,21 @@ spec:
           podSelector:
             matchLabels: {app.kubernetes.io/name: prometheus}
       ports: [{port: 12345}]
+    # Only the packaged ingress controller produces spans in this lab.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports: [{port: 4317}, {port: 4318}]
   egress:
     - to:
         - podSelector:
             matchLabels: {app.kubernetes.io/name: loki}
       ports: [{port: 3100}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: tempo}
+      ports: [{port: 4317}]
