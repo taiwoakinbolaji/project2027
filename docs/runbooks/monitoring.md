@@ -201,7 +201,7 @@ checks Kubernetes authorization before forwarding to loopback.
 Sign in through [private access](#private-access). Open
 [Project2027 · Platform overview](https://grafana.localhost:8443/d/project2027-platform)
 under **Dashboards → Project2027**. Start with all filters, the last hour
-and one-minute refresh. Expect 23 panels across five sections. A new
+and one-minute refresh. Expect 26 panels across six sections. A new
 installation needs several scrapes for rates and five minutes for the
 recorded CPU averages.
 
@@ -227,7 +227,12 @@ recorded CPU averages.
    for context. Compare application sync and health separately. Inspect
    **Slowest scrape by job** against the 10s timeout and rule failures
    against [Rules](https://prometheus.localhost:8443/rules).
-5. Use **RED** for services. Check request **rate**, server **errors**
+5. Compare **Logs · delivery rate** with **Alloy · lost entries and retries**.
+   A successful retry can raise the batch count without losing entries.
+   Batching and scrape timing shift the curves. Compare the shared filesystem
+   panel with [actual directory sizes](#local-volumes). These panels ignore
+   namespace filters. Check Tempo separately with `make tracing-status`.
+6. Use **RED** for services. Check request **rate**, server **errors**
    and p95 **duration** together. Check **USE** for resources. Start
    with **utilisation**, inspect **saturation** such as load per CPU and
    throttling, then investigate **errors** such as packet drops or failed
@@ -528,7 +533,7 @@ kubelet_volume_stats_capacity_bytes{namespace=~"monitoring|logging"} / 1024^3
 ```
 
 Compare the requested GiB with reported capacity and filesystem used %.
-All three claims share the approximately 98 GiB VM filesystem despite
+The local-path claims share the approximately 98 GiB VM filesystem despite
 1 GiB and 5 GiB requests. These local-path metrics
 cannot tell you the space used by each directory. Use
 `make monitoring-resources` for per-directory usage and VM free space.
@@ -589,8 +594,8 @@ and 134 alerting rules in 29 groups every 30 seconds. The node percentages
 and container series above reuse existing calculations. The remaining
 joins and histograms are exploratory. Recording each would store more
 series continuously. The reliability dashboard shares 20 additional
-recording rules. With six platform and two budget alerts, expect 73
-recording and 142 alerting rules in total. If repeated queries
+recording rules. With seven platform and two budget alerts, expect 73
+recording and 143 alerting rules in total. If repeated queries
 become expensive, measure query cost, remove unneeded dimensions and
 follow [Prometheus rule naming](https://prometheus.io/docs/practices/rules/).
 Use the monitoring namespace and `release: monitoring` selector. Validate
@@ -751,6 +756,8 @@ disabled. No release gate or automatic rollback is attached.
 
 ### Investigate and recover
 
+Use the [incident process](#incident-response) to track impact, ownership and recovery.
+
 1. Run `make monitoring-status`, `make monitoring-alerts` and the
    [target checks](#start-with-coverage). Inspect the last evaluation
    of `project2027.reliability` in [Rules](https://prometheus.localhost:8443/rules).
@@ -805,7 +812,7 @@ for exact expressions and current evaluation errors. Important examples include:
 | Storage | KubePersistentVolumeFillingUp checks projected exhaustion and critically low free space. Local-path reports the [shared filesystem](#local-volumes). Monitor TSDB compaction, reloads and ingestion separately. |
 | Collection and delivery | TargetDown checks over 10% of a discovered group down for 10m. PrometheusRuleFailures and PrometheusMissingRuleEvaluations cover evaluation. Reload, discovery, queue and notification failure rules cover the path to and from Alertmanager. Notification counters need a configured integration. |
 
-The six [platform rules](../../observability/prometheus/resources/alerts.yaml)
+The seven [platform rules](../../observability/prometheus/resources/alerts.yaml)
 use the existing `release: monitoring` selector. Thresholds are starting
 points for this small lab, not service-level commitments.
 
@@ -815,6 +822,7 @@ points for this small lab, not service-level commitments.
 | PrometheusMemoryPressure | Working set above 85% of a positive limit for 10m. Compare head series and query load before resizing. The observed six-hour peak was about 292Mi of 1536Mi. |
 | ArgoCDApplicationNotReady | Degraded, missing or unknown health, unknown sync, drift, or failed/error phase for 10m. Stable application labels tolerate normal rollout transitions. Review the operation and diff. |
 | PlatformTelemetryMissing | Five minutes without a selected exporter job or any Argo CD application series. Check PodMonitor and ServiceMonitor discovery. Compare individual replica counts with `make monitoring-targets`. |
+| AlloyLogDeliveryLoss | Warning if Alloy writer drops increased over 10m and the condition lasts 2m. A single loss can keep the rolling condition true. Inspect [log delivery](#query-and-diagnose-logs), rejections and disk. Excludes intentional processing drops. An absent writer series requires separate discovery checks. |
 | TraefikBackendHighErrorRate | Critical if over 10% of requests return 5xx. Split by code and backend and check ready endpoints. |
 | TraefikBackendSlowRequests | Warning if over 10% exceed the measured five-second histogram bucket. Inspect resource pressure and upstream response time. |
 
@@ -989,6 +997,250 @@ For route isolation use `make monitoring-forward APP=prometheus` on 19090,
 127.0.0.1 for diagnostics and Ctrl-C to close. These bypass Traefik auth.
 Grafana normally requires its HTTPS origin for session cookies.
 
+## Incident response
+
+Use UTC throughout. The following checks are read-only on the dedicated
+cluster. Run from the repo root, with the [shell functions](#first-installation)
+defined. The failure paths below are investigation procedures. Do not induce
+failures or use the disruptive workload exercises during triage.
+
+1. **Detect and scope.** Record the first symptom, affected users, namespace,
+   route, time and last healthy revision. Treat widespread unavailability
+   or data loss as critical, partial degradation or a blind telemetry path
+   as urgent, and isolated historical warnings as review items. Assign an
+   owner. Validate a real request before attributing service impact to an
+   alert. [Check routing](#investigate-an-alert) and alert freshness.
+2. **Locate the failing boundary.** Start outside Kubernetes. An unreachable
+   API needs the [engine checks](k3d.md#verify-the-engine) before in-cluster
+   diagnostics. Run these separately so one failure cannot hide another.
+
+```sh
+kubectl --kubeconfig="$HOME/.kube/project2027.yaml" config current-context
+make status
+make monitoring-status
+make monitoring-diagnose
+make monitoring-alerts
+make monitoring-targets
+make logging-status
+make tracing-status
+a get applications
+git log -5 --oneline
+```
+
+Expect `k3d-project2027`, healthy API, three Ready nodes and available
+controllers. Compare cluster warning timestamps and restart evidence with
+current readiness. A container's last exit survives recovery. Events expire.
+Check the actual GitOps revision against protected main, not just local HEAD.
+Verify [coverage](#start-with-coverage), [log delivery](#query-and-diagnose-logs)
+and [real trace retrieval](#verify-tracing) independently. A missing Tempo
+registration warns during target checks and fails the trace check. A Grafana
+data source definition alone cannot serve traces.
+
+3. **Build a timeline.** Use the [dashboard sequence](#follow-a-symptom)
+   for RED and USE. The four golden signals are latency, traffic, errors
+   and saturation. Compare a healthy and affected interval. Filter Loki by
+   namespace and container, then by pod and timestamp. For a structured
+   trace ID, verify the same ID and parent chain in Tempo. Without an ID
+   report a time correlation only. Check [SLO eligibility and coverage](#service-reliability)
+   before quoting budget impact. Preserve sanitised evidence before retention
+   or rotation removes it.
+4. **Test one hypothesis at a time.** Select an affected pod and its actual
+   container from the output. Example for the existing Nginx Deployment
+   (use a failing replica when relevant). Review log output privately.
+
+```sh
+ns=platform-lab
+k -n "$ns" get pods -o wide
+pod=$(k -n "$ns" get pods -l app.kubernetes.io/name=nginx -o jsonpath='{.items[0].metadata.name}')
+k -n "$ns" describe pod "$pod"
+k -n "$ns" get events --field-selector "involvedObject.name=$pod" --sort-by=.lastTimestamp
+k -n "$ns" logs "$pod" -c nginx --since=15m --tail=50
+k -n "$ns" logs "$pod" -c nginx --previous --tail=50
+k -n "$ns" get svc,ingress,networkpolicy
+k -n "$ns" get endpointslices -l kubernetes.io/service-name=nginx
+k -n kube-system get endpointslices -l kubernetes.io/service-name=kube-dns
+```
+
+Expect a scheduled Ready pod, successful probes, two ready Nginx backends
+and a CoreDNS endpoint. Previous logs require a previous container. Skip
+that command for a first start. Never attach raw logs, environment or
+sensitive annotations to an incident.
+
+| Symptom | Discriminating evidence and recovery |
+| --- | --- |
+| Pending or missing pod | `FailedScheduling` identifies resource, taint or affinity mismatch. Compare `k describe nodes`, requests and [placement rules](workload-basics.md#diagnose-missing-replicas). With no pod, check ReplicaSet FailedCreate events and [quota](workload-basics.md#inspect-the-budget). Revert the offending request or constraint. |
+| ImagePullBackOff | Inspect the earliest pull event for missing digest, ARM64 platform, DNS or registry denial. Verify the pinned image and access privately. Restore a known-good digest. |
+| CrashLoopBackOff or probe failure | Check exit, previous logs, command and mounted config. Readiness removes a backend from ready endpoints. Startup and liveness failures can restart a container. Compare port, path, timeouts and cold-start latency before adjusting probes. |
+| OOMKilled or eviction | Compare last reason and time with limits, working set, node conditions and `Evicted` events. Exit 137 alone is inconclusive. Separate cgroup exhaustion from MemoryPressure or DiskPressure. Stop growth via an approved rollback and verify stable usage. |
+| CPU throttling | Compare [throttled periods](#review-resource-efficiency), CPU limit, VM contention, scrape or request latency and reload success. Investigate retries and bursts before raising limits. |
+| NodeNotReady or pressure | Check node conditions, `k -n kube-node-lease get leases`, Docker stats and [control plane](k3d.md#investigate-the-control-plane-and-network). Several simultaneous failures may share one VM. Preserve storage and investigate host pressure before any approved recovery. |
+| Pending PVC or full disk | `k get pvc -A` and `m describe pvc grafana-data` show binding and events. Check consumer placement with WaitForFirstConsumer, PV affinity, free bytes and inodes. See [storage troubleshooting](storage-basics.md#troubleshooting). Protect backups, limit growth and never erase WAL or claims. |
+| Service or DNS failure | Compare selectors, ready addresses, protocol, targetPort and both policy directions. Compare a known-good client's FQDN and ClusterIP results. Inspect CoreDNS readiness, DNS policy and [forwarding](k3d.md#dns-forwarding-warning) before changing DNS. Node resolution differs from pod DNS. |
+| TLS or ingress error | Use [trusted local checks](#private-access) and the [actual Host route](workload-basics.md#verify-the-route-from-macos). Check clock, SAN, CA and certificate dates. An unmatched host can return 404. Investigate refused upstream connections or protocol mismatch for 502, absent ready endpoints for 503, and latency, policy or upstream timeouts for 504. Confirm the response origin before blaming Traefik. |
+| Argo CD OutOfSync or Degraded | The first indicates a desired/live difference, the second failed resource health. Inspect revisions, conditions and rollout events, including `make argocd-diagnose` for Nginx. Restore the reviewed source or missing prerequisite. Follow [GitOps recovery](argocd.md#ownership-and-recovery). |
+
+5. **Mitigate and verify.** Identify the last healthy SHA and review
+   `git diff <healthy-SHA>..<affected-SHA> -- <affected-path>`. With approval
+   revert the responsible change on a branch through CI and PR. Restore
+   operator-owned prerequisites separately. A revert cannot recover lost
+   data. Never force sync, prune or recreate a claim as first aid. Repeat
+   the original request, check the deployed revision, watch readiness and
+   counter increases through the alert window, and verify fresh telemetry,
+   route recovery and SLO coverage before closing.
+
+### Incident and postmortem template
+
+Use one copy per incident in a private incident record.
+
+- Owner, severity, scope, detection source and affected revision
+- UTC start, detection, acknowledgement, mitigation and verified restoration
+- User impact, failed/eligible operations, SLO window, coverage and budget impact
+- Evidence timeline, competing hypotheses, confirmed cause, contributing factors and unknowns
+- Mitigation, rollback boundary, recovery evidence and residual risk
+- Prevention, detection gaps, action owner, due date and verification method
+
+For one incident report detection delay (detection minus onset), acknowledgement
+delay (acknowledgement minus detection) and restoration time (restoration minus
+onset). Average comparable incidents for MTTD, MTTA and MTTR respectively.
+Use unknown for missing timestamps.
+
+## Capacity planning
+
+### Collect a baseline
+
+Use the [dedicated context](#first-installation). Record UTC, uptime,
+revision and workload mix. On macOS run the following in order.
+
+```sh
+date -u
+sysctl hw.memsize hw.logicalcpu vm.swapusage
+top -l 2 -n 0 -s 1 | grep -E 'CPU usage|PhysMem' | tail -2
+memory_pressure -Q
+df -h /System/Volumes/Data
+colima list | grep project2027
+colima ssh --profile project2027 -- sh -c 'free -m; df -h /var/lib/docker; df -i /var/lib/docker; head -1 /proc/stat; sleep 5; head -1 /proc/stat'
+docker --context colima-project2027 stats --no-stream
+docker --context colima-project2027 system df
+docker --context colima-project2027 top k3d-project2027-server-0 -eo pid,comm,pcpu,rss | grep k3s
+k top nodes
+k top pods -A --containers
+k describe nodes
+k get quota -A
+make monitoring-resources
+```
+
+Host memory includes compressed pages and cache. Check changes in `vm_stat`
+swapins and swapouts during a representative session. Swap occupancy alone
+cannot prove current thrashing. For the VM CPU busy fraction, subtract the
+two idle and iowait deltas from the sum of the first eight counter deltas
+after `cpu`, then divide by that sum. Docker reports 100% per core. K3s
+RSS is in KiB and process CPU is a lifetime average. Its server combines
+control plane and agent work. Do not add processes, pods, containers and
+the VM together. They are overlapping measurements at different times.
+
+### Local snapshot
+
+1 January 2027, 19:24–19:30 UTC, main `a2861bd`, before the dashboard and
+delivery warning update. These are observations on one Mac, not sizing
+defaults. Recheck after material traffic or configuration changes.
+
+| Layer | Evidence |
+| --- | --- |
+| Mac | 12 logical CPUs, 18 GiB reported, 17 GiB used including about 8 GiB compressed. CPU busy 30–56% in two short samples. About 31 GiB swap occupied with activity. Data volume 726 GiB used, 145 GiB available. |
+| Dedicated VM | 4 vCPU, 8 GiB, 100 GiB allocation. About 14% CPU busy over five seconds. 3,515 MiB used and 4,406 MiB available of 7,922 MiB usable. No guest swap. Filesystem 11 GiB used, 83 GiB free. |
+| Docker | Server 10.3% CPU / 2.35 GiB, agents 11.9% / 1.56 GiB and 11.5% / 823 MiB, load balancer 0.01% / 8 MiB. Local volumes 10.3 GB. K3s server process about 1.46 GiB RSS. |
+| Scheduler | Server and both agents Ready without pressure or taints. Each reports 4 CPUs and 7,922 MiB on the **same** VM. Requests on agent 0, agent 1 and server respectively were 495m / 1,086 MiB, 350m / 566 MiB and 315m / 712 MiB. No pending pods or active placement failures observed. |
+| Local-path | Grafana 56 MiB, Prometheus 276 MiB, Loki 676 KiB. Three Bound claims. No Tempo claim. [Capacity readings](#local-volumes) repeat the backing filesystem. |
+
+Running container totals from Pod specs and Metrics Server, CPU m / memory
+MiB. Current inventory matched the scheduler's allocated requests. Recheck
+init containers, pod overhead, surge replicas, topology and affinity before
+planning a rollout.
+
+| Namespace | Requests | Declared limits | Observed |
+| --- | ---: | ---: | ---: |
+| argocd | 225 / 512 | 1950 / 1792 | 37 / 319 |
+| kube-system | 200 / 140 | partial, memory 170 | 20 / 89 |
+| logging | 205 / 544 | 1200 / 1536 | 101 / 239 |
+| monitoring | 430 / 1104 | 3350 / 3392 | 123 / 657 |
+| platform-lab | 100 / 64 | 400 / 128 | 2 / 9 |
+| Total before rounding | 1160 / 2364 | 6900 / 7018 | 282 / 1312 |
+
+Traefik, ServiceLB and local-path lacked requests and limits. CoreDNS had
+no CPU limit and metrics-server lacked both limits. These K3s-managed
+exceptions and system overhead make the declared totals an incomplete
+bound. CPU limits already exceed four cores. The 2,840m / 5,558 MiB
+difference between VM capacity and requests is **not free capacity**.
+Check real memory available, host paging, node fit and quota together.
+The lab namespace used two of six pod slots and 100m of its 500m request
+budget. Keep a surge slot available. Protect the API, DNS and monitoring
+before adding load. Budget the undeployed Tempo separately (75m / 256Mi
+request, 500m / 768Mi limit, 5Gi claim) and remeasure with traces enabled.
+No evidence supports a larger VM or a sustained additional workload yet.
+
+### Operational evidence
+
+- All 25 running pods were Ready. The operator had four historical restarts,
+  including an old permission failure. Its current reconciliation and scrape
+  were healthy. Argo CD server and kube-state-metrics each showed a restart
+  in the six-hour lookback. Last exits were Completed. Grafana readiness
+  warnings around a rollout ended by 19:10 UTC. Its current pod was Ready
+  without restarts. Earlier API scrape loss and KubeAPIDown were visible
+  around 14:00 UTC. The data do not establish the cause or outage duration.
+  No current OOMKilled, evicted, probe-failing or pending workloads were found.
+- Prometheus had 37,722 head series, about 985 samples/s and 25 distinct
+  healthy scrape URLs at 30s. Largest family `grpc_server_handled_total`
+  had 1,940 series. No evidence supports removing it. Worst per-target
+  scrape p95 across six hours was 5.18s on Alloy including replaced pods,
+  versus 0.38s over ten minutes. Recent evaluation time was below 1% of
+  the interval, with no observed rule failures. Query p95 was about 95ms
+  on sparse traffic. Watch cardinality, rule cost and latency together.
+  Runtime retention reported 3d or 3GiB. Daily SLO coverage was only about
+  25%. Defer any compliance verdict.
+- Loki saw about 0.56 lines/s and 153 bytes/s over 15m. Ten active streams
+  covered four namespaces. The index included `service_name` alongside
+  app, cluster, container, namespace, node and stream. No identical
+  stream/timestamp/entry tuple in a bounded 1,000-line sample. This cannot
+  exclude replay outside the sample. Writer retries and discarded entries
+  were zero over 15m. Processing filtered approximately 750 rate-limited
+  lines and one sensitive line. Query-range p95 about 0.46s over an hour
+  is too sparse to size for production. Eight successful retention passes
+  and zero deleted markers on a two-hour-old store leave [expiry pending](#verify-loki-retention).
+  Each node had one positions file. Kubelet rotation was 10Mi per file,
+  five files. A long collector outage can outlast that buffer.
+- Four Applications were Synced and Healthy. The disabled ApplicationSet
+  controller's empty endpoint was expected. Merging the tracing files
+  provisioned a Grafana UID and PodMonitor, but no Tempo project, Application,
+  Service, storage or Traefik override was registered. Three OTLP endpoints
+  were advertised with empty queues. The live logging policy still only
+  permitted metrics ingress and Loki writes plus namespace DNS. Grafana
+  reported failed Tempo DNS resolution. No valid TraceQL, ingestion,
+  expiration, exemplars or cross-signal trace validation was possible.
+  Complete [tracing bootstrap](#install-tracing) under separate approval.
+  Keep missing telemetry distinct from zero throughput.
+
+Reproduce the key measurements in Prometheus. Use the same end time.
+Check the target population and number of samples before comparing windows.
+
+```promql
+prometheus_tsdb_head_series
+sum(rate(prometheus_tsdb_head_samples_appended_total[5m]))
+max(prometheus_rule_group_last_duration_seconds / prometheus_rule_group_interval_seconds)
+histogram_quantile(0.95, sum by (le) (rate(prometheus_http_request_duration_seconds_bucket{handler=~".*query.*"}[15m])))
+max by (job) (quantile_over_time(0.95, scrape_duration_seconds[6h]))
+sum by (namespace) (kube_pod_container_resource_requests{resource="cpu"})
+sum by (namespace) (kube_pod_container_resource_limits{resource="memory"}) / 1048576
+min(kubelet_volume_stats_available_bytes{job="kubelet",namespace=~"monitoring|logging"}) / 1024^3
+predict_linear((min(kubelet_volume_stats_available_bytes))[2h:5m], 3600) / 1024^3
+```
+
+Use requests or limits and CPU cores or memory bytes as needed. Missing
+budgets disappear from sums. The final expression projects shared free GiB
+one hour ahead. Use only with continuous sampling, stable mount membership
+and a steady trend. Restarts, VM sleep, compaction and short retention make
+long forecasts unreliable. Compare repeated directory readings at the same
+time of day before extrapolating any store's growth.
+
 ### Review resource efficiency
 
 Run `make monitoring-resources` for current use and compare with these
@@ -1002,29 +1254,51 @@ max by(container) (max_over_time(container_memory_working_set_bytes{namespace=~"
 100 * sum by(container) (increase(container_cpu_cfs_throttled_periods_total{namespace=~"monitoring|logging",container!="",job="kubelet",metrics_path="/metrics/cadvisor"}[6h])) / sum by(container) (increase(container_cpu_cfs_periods_total{namespace=~"monitoring|logging",container!="",job="kubelet",metrics_path="/metrics/cadvisor"}[6h]))
 ```
 
-On 1 January 2027 the six-hour lookback included startup and gaps.
-Logging had under an hour of history. Values are per container.
+For the snapshot above, compare the busiest replica of each container at
+2m steps. Use `avg_over_time`, `quantile_over_time(0.95, ...)` and
+`max_over_time` over that same subquery. For memory use the working set
+in MiB instead of CPU rate. Only 546 of about 720 expected 30s Prometheus
+samples were present. Logging history was shorter still. Peaks can miss
+short bursts.
 
-| Container | p95 CPU / limit (m) | Peak memory / limit (MiB) |
-| --- | ---: | ---: |
-| Prometheus | 96 / 1000 | 329 / 1536 |
-| Grafana | 81 / 400 | 457 / 512 |
-| Loki | 61 / 600 | 93 / 768 |
-| Alloy | 42 / 200 | 111 / 256 |
-| Config reloader | 4 / 100 | 14 / 96 |
-| Exporter RBAC proxy | 6 / 100 | 15 / 96 |
+| Container | CPU mean / p95 / peak (m) | Memory mean / p95 / peak (MiB) | CPU / memory limit |
+| --- | ---: | ---: | ---: |
+| Prometheus | 47 / 82 / 256 | 281 / 316 / 334 | 1000m / 1536Mi |
+| Grafana | 39 / 69 / 194 | 322 / 369 / 456 | 400m / 512Mi |
+| Loki | 25 / 39 / 68 | 72 / 83 / 86 | 600m / 768Mi |
+| Alloy | 19 / 32 / 47 | 68 / 93 / 111 | 200m / 256Mi |
+| Config reloader | 1 / 3 / 21 | 12 / 13 / 14 | 100m / 96Mi |
+| Exporter RBAC proxy | 4 / 6 / 48 | 14 / 15 / 15 | 100m / 96Mi |
 
-The reloader and proxy were throttled in 49% and 28% of measured periods.
-These percentages do not measure CPU time lost. Both reload success gauges
-were 1 and all exporters were up at inspection. The busiest exporter’s p95
-scrape took 0.89s against a 10s timeout, with isolated stalls. All three
-exporters had successful scrapes throughout the final 20-minute sample. Correlate sustained alerts
-with `prometheus_config_last_reload_successful`, `alertmanager_config_last_reload_successful`,
-`up{job="node-exporter"}` and scrape durations before raising limits.
-Grafana peaked near 89% of its limit. Check sustained memory use during
-a representative dashboard session and after restarts before tightening
-memory. Keep current allocations pending a longer sample. A resource
-change can roll the affected pods and requires a reviewed maintenance plan.
+Reloader and proxy throttling affected 49% and 27% of periods respectively.
+That is not CPU time lost. Both reload gauges were 1. The two informational
+reloader alerts were inhibited, with no active warning or critical alerts.
+Correlate reload failures and exporter latency with throttling before
+adjusting limits. Grafana approached 89% of its memory limit. Retain
+headroom, avoid reducing its request and measure a representative dashboard
+session and upgrades. Preserve existing resource allocations for now.
+
+### Scaling decisions
+
+- **Manual rightsizing** suits this intermittent lab. Compare startup,
+  steady state and peak operation over multiple complete windows. Change one
+  value via its owner with approval, verify latency, throttling, scheduling
+  and SLOs, and revert the PR on regression.
+- **[HPA and VPA](https://kubernetes.io/docs/concepts/workloads/autoscaling/)**
+  address replica demand and per-pod sizing respectively. Consider HPA
+  for sustained parallelisable traffic with reliable requests and spare
+  capacity. Start VPA in recommendation mode for variable memory needs.
+  Review eviction risk and avoid competing controllers on the same signal.
+  Coordinate GitOps ownership of replicas first.
+- **[KEDA](https://keda.sh/docs/latest/concepts/)** fits event-driven
+  consumers with measurable backlog and an acceptable cold start. No such
+  workload or need for an autoscaler was observed.
+- **[Node scaling](https://kubernetes.io/docs/concepts/cluster-administration/node-autoscaling/)**
+  can expand cloud node groups with Cluster Autoscaler or select suitable
+  instances with Karpenter. Neither adds RAM to this Mac. Manually adding
+  k3d nodes changes placement and DaemonSet costs inside the same VM.
+  It does not create capacity or independent failure domains. Never scale
+  a single-copy local storage backend by increasing replicas.
 
 ## Upgrade and recover
 

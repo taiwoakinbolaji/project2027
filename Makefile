@@ -62,7 +62,7 @@ help-all: help
 	  '  make monitoring-status    Check all components, Git revisions, PVCs and URLs' \
 	  '  make monitoring-targets   List Prometheus targets and check internal connections' \
 	  '  make monitoring-resources Show CPU, memory and storage usage' \
-	  '  make monitoring-diagnose  Inspect discovery, workloads and recent events' \
+	  '  make monitoring-diagnose  Inspect discovery, restarts and cluster warnings' \
 	  '  make monitoring-forward   Debug only (APP=grafana, prometheus or alertmanager)' \
 	  '' \
 	  'Advanced operations' \

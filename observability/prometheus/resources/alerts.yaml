@@ -78,6 +78,20 @@ spec:
             description: 'Check monitor selectors, endpoints and source metrics. Missing series can hide failures.'
             dashboard_url: *dashboard
             runbook_url: *guide
+        # Healthy scrapes and successful writes from other nodes can hide
+        # permanent loss at one sender. Ignore intentional processing drops.
+        - alert: AlloyLogDeliveryLoss
+          expr: |
+            sum by (namespace, job) (
+              increase(loki_write_dropped_entries_total{job="monitoring/alloy",namespace="logging"}[10m])
+            ) > 0
+          for: 2m
+          labels: {severity: warning}
+          annotations:
+            summary: 'Alloy discarded log entries during delivery'
+            description: 'Check retries, Loki rejections and disk space. Lost entries may be unrecoverable.'
+            dashboard_url: *dashboard
+            runbook_url: *guide
         # Rate each counter before aggregation. Require sustained impact and
         # enough traffic for a percentage to be useful on this quiet cluster.
         - alert: TraefikBackendHighErrorRate
