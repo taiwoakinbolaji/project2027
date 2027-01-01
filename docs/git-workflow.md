@@ -133,4 +133,6 @@ is a separate manual check.
 
 For [monitoring](runbooks/monitoring.md), run `make validate-monitoring`
 for the rendered stack, matching CRDs, access, routes and promtool checks.
-Review privileged bootstrap changes separately from auto-synced values.
+Use `make validate-logging` for the logging charts, policies, storage and
+native Loki and Alloy configuration checks. Review privileged bootstrap
+changes separately from auto-synced values.

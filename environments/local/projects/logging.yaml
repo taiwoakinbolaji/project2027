@@ -1,0 +1,21 @@
+# Privileged setup (CRDs, namespace and RBAC) stays outside the workload writer.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: logging
+  namespace: argocd
+spec:
+  sourceRepos:
+    - https://grafana-community.github.io/helm-charts
+    - https://grafana.github.io/helm-charts
+    - https://github.com/taiwoakinbolaji/project2027.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: logging
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: "", kind: Service}
+    - {group: "", kind: ServiceAccount}
+    - {group: "", kind: ConfigMap}
+    - {group: apps, kind: DaemonSet}
+    - {group: apps, kind: StatefulSet}

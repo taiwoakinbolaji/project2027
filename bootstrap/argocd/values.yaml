@@ -67,7 +67,7 @@ controller:
     limits: {cpu: 750m, memory: 768Mi}
   # list reads the initial set and watch streams later changes. Keep these
   # cluster-wide reads aligned with resource.inclusions plus namespace discovery.
-  # Separate Roles grant writes only in platform-lab and monitoring.
+  # Separate Roles grant writes only in platform-lab, monitoring and logging.
   clusterRoleRules:
     enabled: true
     rules:
