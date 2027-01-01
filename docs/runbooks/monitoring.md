@@ -62,7 +62,7 @@ make argocd-status
 a apply -f environments/local/projects/monitoring.yaml
 ```
 
-Initialization creates missing TLS, bcrypt, Grafana and discard-receiver
+Initialization creates missing TLS, bcrypt, Grafana and [routing](#change-routing-safely)
 Secrets without overwriting existing ones. Back up the private directory
 below in encrypted storage immediately. Helm updates the Argo CD controller's
 read permissions and discovery filter. The monitoring writer has no
@@ -563,6 +563,158 @@ not prove a slow individual request.
 topk(5, sum by (handler) (increase(grafana_http_request_duration_seconds_sum[15m])))
 sum by (handler) (increase(grafana_http_request_duration_seconds_count[15m]))
 ```
+
+## Alerting
+
+Prometheus 3.17.0 evaluates the rules every 30s. A matching label set enters
+**pending**, then **firing** if it remains true for the rule's `for` period.
+When it clears, the alert resolves. Prometheus discovers the internal
+`monitoring/lab-alertmanager` Service endpoints and sends firing alerts and
+resolutions to API v2. Alertmanager 0.35.1 groups, deduplicates, inhibits,
+silences and routes them. A silence affects delivery only. A rule evaluation
+error or lost metric can hide a failure, so check coverage before declaring recovery.
+
+Open [Prometheus alerts](https://prometheus.localhost:8443/alerts) and
+[Alertmanager](https://alertmanager.localhost:8443/) with the existing
+[private access](#private-access). Run `make monitoring-alerts` for a
+credential-free summary of both views. Pending alerts appear only in
+Prometheus. Expect Watchdog firing continuously on the heartbeat receiver.
+Watchdog proves the local path up to Alertmanager. An independent external
+watcher would be needed to report total lab failure.
+
+### Coverage and thresholds
+
+The chart supplies 134 alerts. Inspect [loaded rules](https://prometheus.localhost:8443/rules)
+for exact expressions and current evaluation errors. Important examples include:
+
+| Signal | Upstream behaviour |
+| --- | --- |
+| Nodes | KubeNodeNotReady checks schedulable nodes for 15m. CPU and memory above 90% for 15m produce info and warning respectively. Filesystem space and inode rules check depletion. |
+| Pods and replicas | KubePodCrashLooping, KubePodNotReady, KubeDeploymentReplicasMismatch and KubeStatefulSetReplicasMismatch guard sustained failures. CPUThrottlingHigh is informational after 15m above 25% throttled periods. |
+| Storage | KubePersistentVolumeFillingUp checks projected exhaustion and critically low free space. Local-path reports the [shared filesystem](#local-volumes). Monitor TSDB compaction, reloads and ingestion separately. |
+| Collection and delivery | TargetDown checks over 10% of a discovered group down for 10m. PrometheusRuleFailures and PrometheusMissingRuleEvaluations cover evaluation. Reload, discovery, queue and notification failure rules cover the path to and from Alertmanager. Notification counters need a configured integration. |
+
+The six [project rules](../../observability/prometheus/resources/alerts.yaml)
+use the existing `release: monitoring` selector. Thresholds are starting
+points for this small lab, not service-level commitments.
+
+| Rule | Condition and response |
+| --- | --- |
+| ContainerRecentlyOOMKilled | Last termination was OOMKilled for the same pod UID and container, less than 10m ago, for 1m. Check previous logs, limits and node pressure. A later termination can replace this evidence. |
+| PrometheusMemoryPressure | Working set above 85% of a positive limit for 10m. Compare head series and query load before resizing. The observed six-hour peak was about 292Mi of 1536Mi. |
+| ArgoCDApplicationNotReady | Degraded, missing or unknown health, unknown sync, drift, or failed/error phase for 10m. Stable application labels tolerate normal rollout transitions. Review the operation and diff. |
+| PlatformTelemetryMissing | Five minutes without a selected exporter job or any Argo CD application series. Check PodMonitor and ServiceMonitor discovery. Compare individual replica counts with `make monitoring-targets`. |
+| TraefikBackendHighErrorRate | Critical if over 10% of requests return 5xx. Split by code and backend and check ready endpoints. |
+| TraefikBackendSlowRequests | Warning if over 10% exceed the measured five-second histogram bucket. Inspect resource pressure and upstream response time. |
+
+Both HTTP rules require at least 100 estimated requests per service over
+10m and five continuous minutes of impact. This avoids paging for a few
+slow requests or an idle service. Counters are evaluated before aggregation.
+The volume gate depends on unique scrapes. Investigate duplicate URLs or
+missing jobs before trusting it. Low-volume outages can escape these rules.
+
+### Grouping and suppression
+
+[Routing](../../observability/prometheus/alertmanager.yaml) groups by alert
+name, severity, namespace, job, application name and service. Different
+instances of the same incident can share a group. Alertmanager deduplicates
+repeated updates for the same label set. Avoid changing labels with every
+measurement. Put changing details in annotations.
+
+- **Critical** means investigate immediately. Wait 10s for related alerts,
+  then repeat after 1h. **Warning** means investigate sustained degradation.
+  Wait 30s and repeat after 4h. Changes to a group wait up to 5m.
+- `namespace=platform-lab` selects the workload receivers. Platform
+  receivers handle other namespaces, GitOps, ingress and cluster alerts.
+  **Info** and unclassified signals stay on local-info. Watchdog has its
+  own 12h repeat. None of these receivers sends messages today.
+- InfoInhibitor suppresses info delivery only in the same nonempty
+  namespace while the upstream signal fires. Critical Traefik errors
+  inhibit the slow-request warning only for that same nonempty service.
+  Neither rule removes alert evidence or suppresses Watchdog.
+
+For maintenance, open the exact alert in Alertmanager, choose **Silence**,
+and match alertname plus the affected namespace and resource (pod, service
+or instance as applicable). Preview the matches. Set an owner, reason and
+short end time, for example 15m. Confirm only intended alerts show a silence
+in `make monitoring-alerts`. Expire it early under **Silences** when done.
+Verify suppression clears or the alert resolves. Never silence an entire
+severity or the heartbeat. This replica has ephemeral silence history.
+
+### Investigate an alert
+
+1. Run `make monitoring-status` and `make monitoring-alerts`. Locate the
+   alert labels, start time, rule and annotations. Review the same window in
+   the [overview](https://grafana.localhost:8443/d/project2027-platform).
+2. Check `make monitoring-targets` for missing endpoints and Alertmanager
+   readiness. The final Grafana login check is independent. In Prometheus,
+   `prometheus_notifications_alertmanagers_discovered` should show one
+   endpoint. Inspect `increase(prometheus_notifications_errors_total[10m])`
+   for delivery errors. No series can mean no errors recorded.
+3. Use the [shell helpers](#first-installation) and run
+   `m get prometheusrule,alertmanager,alertmanagerconfig`,
+   `m get events --sort-by=.lastTimestamp` and `a get applications`.
+   Expect the project rule, a Ready Alertmanager, no AlertmanagerConfig
+   and Synced/Healthy applications. Check `make monitoring-resources`
+   for actual pressure. Compare Git with the last known healthy revision.
+4. For missing routes check `alertmanager_config_last_reload_successful`
+   equals 1. Inspect receiver matches, group timers, inhibition and
+   silences. Credential or TLS failures need a protected review. Never
+   print the generated Secret. Recheck the original signal after recovery.
+
+### Change routing safely
+
+The [ownership decision](../decisions/0004-local-gitops.md#monitoring-ownership)
+keeps the existing native Secret mechanism. The policy applies globally,
+including to alerts without a namespace. No AlertmanagerConfig is deployed.
+By default, selected AlertmanagerConfig fragments match alerts in their
+own namespace. A fragment in monitoring alone would miss other namespaces.
+
+1. Change the policy on a feature branch. From the repository root run
+   `shasum -a 256 observability/prometheus/alertmanager.yaml`. Set
+   `alertmanager.alertmanagerSpec.configSecret` in the [values](../../observability/prometheus/values.yaml)
+   to `alertmanager-routes-` followed by the first 16 hex digits.
+2. Run `make validate-monitoring`, then `make validate`. CI checks the
+   digest, rendered CRDs and selectors, tests normal, pending, firing
+   and resolved states with the [fixtures](../../tests/monitoring/alerts.yaml)
+   and checks all receiver matches with the pinned amtool. Tool downloads
+   use SHA-256 verification and temporary directories.
+3. **Before merging routing changes**, including the first upgrade from
+   discard, run `make monitoring-init` from the reviewed feature checkout
+   on the dedicated lab. Expect existing credentials retained and the
+   named immutable Secret verified. Never merge a reference to a missing
+   Secret. Fresh installs already stage this during bootstrap.
+4. After both required checks pass, merge through a PR. Argo CD selects
+   the Secret and delivers the rule. The Operator reconciles its generated
+   configuration. Verify Watchdog, both Application states and reload
+   success. A rules-only change needs no Secret staging.
+5. For rollback, verify the old Secret exists by name via
+   `m get secret NAME -o name`, then revert the policy and reference in
+   the same reviewed PR. The original fallback is
+   `alertmanager-lab-alertmanager`. For bad rules restore known-good
+   expressions in place. With pruning off, simply removing a manifest
+   leaves the live rule behind. Validate and confirm recovery again.
+
+### Slack and email placeholders
+
+No external receiver is active. Plan Slack for warnings and critical
+alerts, plus email for critical alerts. Require approved destinations
+before enabling either or sending tests. Use a private Slack webhook
+bound to the approved channel and authenticated SMTP with TLS.
+Keep the following settings inactive until a reviewed integration:
+
+| Integration | Future receiver settings |
+| --- | --- |
+| Slack | `slack_configs` with `api_url_file`, approved channel and `send_resolved: true` |
+| Email | `email_configs` with approved sender, recipient, SMTP host, `require_tls: true`, `auth_password_file` and `send_resolved: true` |
+
+Use the existing private bootstrap directory and a separate Secret created
+from files. Mount via `alertmanagerSpec.secrets` and reference files below
+`/etc/alertmanager/secrets/<secret-name>/`. Keep credentials out of routing
+YAML. Replace the local-only CI guard with checks for the reviewed receiver
+types, file paths and destinations before activation. Verify a labelled
+test reaches the intended recipients and resolves, then remove the test.
+Do not infer external delivery from the local Alertmanager view.
 
 ## Troubleshoot collection
 

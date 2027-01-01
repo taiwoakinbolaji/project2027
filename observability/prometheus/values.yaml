@@ -117,8 +117,10 @@ alertmanager:
       sha: 5d57a25a99ac084a36319709404298a93cfe6f04b676724828457059aeb82983
     replicas: 1
     externalUrl: https://alertmanager.localhost:8443
-    # An operator-created Secret supplies the no-notification receiver.
+    # Bootstrap stages the immutable policy Secret before Argo CD selects it.
+    # Suffix = first 16 hex digits of the native alertmanager.yaml SHA-256.
     useExistingSecret: true
+    configSecret: alertmanager-routes-bef9322036fb4558
     resources:
       requests: {cpu: 20m, memory: 32Mi}
       limits: {cpu: 200m, memory: 128Mi}

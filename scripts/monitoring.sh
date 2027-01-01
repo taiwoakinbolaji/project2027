@@ -62,9 +62,18 @@ prepare_secrets() {
   create_if_missing metrics-auth generic --from-file=users="$private/users"
   create_if_missing grafana-admin generic --from-literal=admin-user=admin \
     --from-file=admin-password="$private/grafana" --from-file=secret-key="$private/secret-key"
-  # Alertmanager needs a receiver even when notification routing is deferred.
-  create_if_missing alertmanager-lab-alertmanager generic \
-    --from-literal=alertmanager.yaml=$'route: {receiver: discard}\nreceivers: [{name: discard}]'
+  # Stage the next revision without changing the active configuration.
+  # No notification credentials belong in this Git-sourced policy.
+  local policy
+  policy=$(alert_policy_name)
+  if [[ -z $(mon get secret "$policy" --ignore-not-found -o name) ]]; then
+    mon create secret generic "$policy" --from-file="alertmanager.yaml=$ALERT_POLICY" --dry-run=client -o json |
+      jq '.immutable=true' | mon create -f -
+  fi
+  mon get secret "$policy" -o json |
+    jq -e --rawfile expected "$ALERT_POLICY" '.immutable and .data=={"alertmanager.yaml":($expected|@base64)}' >/dev/null ||
+    die "Unexpected routing Secret. Stop and investigate before merge."
+  log "Verified $policy. Argo CD selects the active revision."
 }
 
 create_if_missing() {
@@ -84,6 +93,16 @@ api() {
 
 case "$1" in
   monitoring-init) prepare_secrets ;;
+  monitoring-alerts)
+    # No annotations, raw configuration or receiver credentials in the output.
+    api prometheus /api/v1/alerts |
+      jq -r '["PROMETHEUS","SEVERITY","STATE","NAMESPACE","RESOURCE"], (.data.alerts[] |
+        [.labels.alertname,.labels.severity,.state,(.labels.namespace // "-"),
+        (.labels | .pod // .name // .service // .node // .job // "-")]) | @tsv'
+    api alertmanager /api/v2/alerts |
+      jq -r '["ALERTMANAGER","RECEIVERS","SILENCED","INHIBITED"], (.[] |
+        [.labels.alertname,([.receivers[].name]|join(",")),(.status.silencedBy|length),(.status.inhibitedBy|length)]) | @tsv'
+    ;;
   monitoring-status)
     lab_kubectl -n argocd get application monitoring -o json |
       jq '{sync:.status.sync.status,health:.status.health.status,revisions:.status.sync.revisions,conditions:.status.conditions}'

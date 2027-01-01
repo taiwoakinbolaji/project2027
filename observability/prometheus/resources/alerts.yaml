@@ -1,0 +1,116 @@
+# Only gaps in the pinned stack. The Operator selects this object in monitoring.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: project2027-alerts
+  namespace: monitoring
+  labels: {release: monitoring}
+spec:
+  groups:
+    - name: project2027.platform
+      interval: 30s
+      rules:
+        # A last termination reason can stay OOMKilled for weeks. Match the same
+        # pod UID and require a recent timestamp, even after a successful restart.
+        - alert: ContainerRecentlyOOMKilled
+          expr: |
+            max by (namespace, pod, container) (
+              (kube_pod_container_status_last_terminated_reason{job="kube-state-metrics",reason="OOMKilled"} == 1)
+              and on (namespace, pod, uid, container)
+              (kube_pod_container_status_last_terminated_timestamp{job="kube-state-metrics"} > time() - 600)
+            )
+          for: 1m
+          labels: {severity: warning}
+          annotations:
+            summary: 'Recent OOM kill in {{ $labels.namespace }}/{{ $labels.pod }}'
+            description: 'Inspect previous logs and memory limit for {{ $labels.container }} before resizing.'
+            dashboard_url: &dashboard https://grafana.localhost:8443/d/project2027-platform
+            runbook_url: &guide
+              https://github.com/taiwoakinbolaji/project2027/blob/main/docs/runbooks/monitoring.md#investigate-an-alert
+        - alert: PrometheusMemoryPressure
+          expr: |
+            max by (namespace, pod) (
+              container_memory_working_set_bytes{job="kubelet",metrics_path="/metrics/cadvisor",
+                namespace="monitoring",container="prometheus"}
+            ) / on (namespace, pod)
+            max by (namespace, pod) (
+              kube_pod_container_resource_limits{job="kube-state-metrics",namespace="monitoring",
+                container="prometheus",resource="memory",unit="byte"} > 0
+            ) > 0.85
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: 'Prometheus memory pressure on {{ $labels.pod }}'
+            description: 'Working set exceeds 85% of the limit. Check head series, query load and VM headroom.'
+            dashboard_url: *dashboard
+            runbook_url: *guide
+        # Collapse status changes into one stable alert per application. A
+        # transient Progressing state during a healthy rollout is expected.
+        - alert: ArgoCDApplicationNotReady
+          expr: |
+            max by (name, dest_namespace) (
+              argocd_app_info{job="monitoring/argocd",health_status=~"Degraded|Missing|Unknown"}
+              or argocd_app_info{job="monitoring/argocd",sync_status=~"OutOfSync|Unknown"}
+              or argocd_app_info{job="monitoring/argocd",phase=~"Failed|Error"}
+            ) == 1
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: 'Argo CD needs attention for {{ $labels.name }}'
+            description: 'Inspect sync phase, health and the Git diff for destination {{ $labels.dest_namespace }}.'
+            dashboard_url: *dashboard
+            runbook_url: *guide
+        # TargetDown covers discovered failures. A vanished job has no up=0.
+        - alert: PlatformTelemetryMissing
+          expr: |
+            absent(up{job="monitoring/traefik"})
+            or absent(up{job="kube-state-metrics"})
+            or absent(up{job="node-exporter"})
+            or absent(up{job="monitoring/argocd"})
+            or (
+              absent(argocd_app_info{job="monitoring/argocd"})
+              unless on (job) up{job="monitoring/argocd"} == 0
+            )
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: 'Missing telemetry for {{ $labels.job }}'
+            description: 'Check monitor selectors, endpoints and source metrics. Missing series can hide failures.'
+            dashboard_url: *dashboard
+            runbook_url: *guide
+        # Rate each counter before aggregation. Require sustained impact and
+        # enough traffic for a percentage to be useful on this quiet cluster.
+        - alert: TraefikBackendHighErrorRate
+          expr: |
+            (
+              sum by (service) (increase(traefik_service_requests_total{job="monitoring/traefik",code=~"5.."}[10m]))
+              / sum by (service) (increase(traefik_service_requests_total{job="monitoring/traefik"}[10m]))
+            ) > 0.10
+            and on (service)
+            sum by (service) (increase(traefik_service_requests_total{job="monitoring/traefik"}[10m])) >= 100
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: 'Sustained HTTP 5xx on {{ $labels.service }}'
+            description: 'Over 10% of requests failed. Inspect response codes, ready endpoints and recent rollouts.'
+            dashboard_url: *dashboard
+            runbook_url: *guide
+        # Use a measured bucket boundary instead of interpolating a sparse p95.
+        - alert: TraefikBackendSlowRequests
+          expr: |
+            (
+              sum by (service) (increase(traefik_service_request_duration_seconds_bucket{
+                job="monitoring/traefik",le="5.0"}[10m]))
+              / sum by (service) (increase(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik"}[10m]))
+            ) < 0.90
+            and on (service)
+            sum by (service) (increase(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik"}[10m])) >= 100
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: 'Slow requests on {{ $labels.service }}'
+            description: 'Over 10% exceed five seconds. Check route latency, backend saturation and request volume.'
+            dashboard_url: *dashboard
+            runbook_url: *guide

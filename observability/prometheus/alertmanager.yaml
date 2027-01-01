@@ -1,0 +1,46 @@
+# Native Alertmanager configuration packaged by monitoring-init. Names are
+# local routing destinations only. No integration can send outside this lab.
+route:
+  receiver: local-info
+  group_by: [alertname, severity, namespace, job, name, service]
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - receiver: heartbeat
+      matchers: ['alertname="Watchdog"']
+      repeat_interval: 12h
+    # Match workload responsibility before the platform fallback. A missing
+    # namespace on cluster alerts must never discard them.
+    - receiver: workload-critical
+      matchers: ['namespace="platform-lab"', 'severity="critical"']
+      group_wait: 10s
+      repeat_interval: 1h
+    - receiver: workload-warning
+      matchers: ['namespace="platform-lab"', 'severity="warning"']
+    - receiver: platform-critical
+      matchers: ['severity="critical"']
+      group_wait: 10s
+      repeat_interval: 1h
+    - receiver: platform-warning
+      matchers: ['severity="warning"']
+
+# Follow the chart's InfoInhibitor signal only within a named namespace.
+# A critical backend error also explains slow requests on that same service.
+inhibit_rules:
+  - source_matchers: ['alertname="InfoInhibitor"', 'namespace=~".+"']
+    target_matchers: ['severity="info"', 'namespace=~".+"']
+    equal: [namespace]
+  - source_matchers: ['alertname="TraefikBackendHighErrorRate"', 'severity="critical"', 'service=~".+"']
+    target_matchers: ['alertname="TraefikBackendSlowRequests"', 'severity="warning"', 'service=~".+"']
+    equal: [service]
+
+# Reserved for Slack on warnings and critical alerts, plus email on critical.
+# Activate only with approved destinations and separately mounted Secret files.
+receivers:
+  - name: heartbeat
+  - name: local-info
+  - name: workload-warning
+  - name: workload-critical
+  - name: platform-warning
+  - name: platform-critical

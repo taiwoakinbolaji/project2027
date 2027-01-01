@@ -1,0 +1,83 @@
+# validate-monitoring extracts the actual rendered PrometheusRule beside this file.
+rule_files: [project2027.rules.yaml]
+evaluation_interval: 30s
+tests:
+  - name: Ten-minute load windows, recent OOM, GitOps failure and missing discovery
+    interval: 1m
+    input_series:
+      - series: 'up{job="kube-state-metrics"}'
+        values: '1+0x30'
+      - series: 'up{job="monitoring/traefik"}'
+        values: '1+0x30'
+      - series: 'up{job="monitoring/argocd"}'
+        values: '1+0x30'
+      # Down remains visible to TargetDown. Only a vanished job is missing.
+      - series: 'up{job="node-exporter"}'
+        values: '1 0 stale _x13 1+0x14'
+      - series: 'argocd_app_info{job="monitoring/argocd",name="nginx",dest_namespace="platform-lab",sync_status="Synced"}'
+        values: '1 1 stale _x13 1+0x14'
+      - series: 'argocd_app_info{job="monitoring/argocd",name="nginx",dest_namespace="platform-lab",phase="Failed"}'
+        values: '_ _ 1+0x4 stale'
+      - series: 'argocd_app_info{job="monitoring/argocd",name="nginx",dest_namespace="platform-lab",sync_status="OutOfSync"}'
+        values: '_x7 1+0x8 stale'
+      - series: >-
+          kube_pod_container_status_last_terminated_reason{job="kube-state-metrics",namespace="platform-lab",
+          pod="web",uid="p",container="web",reason="OOMKilled"}
+        values: '0 0 1+0x28'
+      - series: >-
+          kube_pod_container_status_last_terminated_timestamp{job="kube-state-metrics",namespace="platform-lab",
+          pod="web",uid="p",container="web"}
+        values: '0 0 120+0x28'
+      - series: >-
+          container_memory_working_set_bytes{job="kubelet",metrics_path="/metrics/cadvisor",
+          namespace="monitoring",pod="prom",container="prometheus"}
+        values: '50 85 90+0x13 50+0x14'
+      - series: >-
+          kube_pod_container_resource_limits{job="kube-state-metrics",namespace="monitoring",pod="prom",
+          container="prometheus",resource="memory",unit="byte"}
+        values: '100+0x30'
+      # An isolated failed request must never meet the minimum volume.
+      - series: 'traefik_service_requests_total{job="monitoring/traefik",service="idle",code="503"}'
+        values: '0 1+0x29'
+      - series: 'traefik_service_requests_total{job="monitoring/traefik",service="web",code="200"}'
+        values: '0 0 160+160x13 2440+200x14'
+      - series: 'traefik_service_requests_total{job="monitoring/traefik",service="web",code="503"}'
+        values: '0 0 40+40x13 560+0x14'
+      - series: 'traefik_service_request_duration_seconds_count{job="monitoring/traefik",service="web"}'
+        values: '0 0 200+200x28'
+      - series: 'traefik_service_request_duration_seconds_bucket{job="monitoring/traefik",service="web",le="5.0"}'
+        values: '0 0 160+160x13 2440+200x14'
+
+    # Inspect actual ALERTS series. Merely seeing no firing alert does not
+    # distinguish a pending condition from one that never triggered.
+    promql_expr_test:
+      - expr: ALERTS
+        eval_time: 1m
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="pending"})
+        eval_time: 2m
+        exp_samples:
+          - {labels: '{alertname="ContainerRecentlyOOMKilled"}', value: 1}
+          - {labels: '{alertname="ArgoCDApplicationNotReady"}', value: 1}
+          - {labels: '{alertname="PrometheusMemoryPressure"}', value: 1}
+          - {labels: '{alertname="PlatformTelemetryMissing"}', value: 1}
+          - {labels: '{alertname="TraefikBackendHighErrorRate"}', value: 1}
+          - {labels: '{alertname="TraefikBackendSlowRequests"}', value: 1}
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 7m
+        exp_samples:
+          - {labels: '{alertname="ContainerRecentlyOOMKilled",severity="warning"}', value: 1}
+          - {labels: '{alertname="PlatformTelemetryMissing",severity="warning"}', value: 1}
+          - {labels: '{alertname="TraefikBackendHighErrorRate",severity="critical"}', value: 1}
+          - {labels: '{alertname="TraefikBackendSlowRequests",severity="warning"}', value: 1}
+      - expr: count by (alertname, severity) (ALERTS{alertstate="firing"})
+        eval_time: 12m
+        exp_samples:
+          - {labels: '{alertname="ArgoCDApplicationNotReady",severity="warning"}', value: 1}
+          - {labels: '{alertname="PrometheusMemoryPressure",severity="warning"}', value: 1}
+          - {labels: '{alertname="PlatformTelemetryMissing",severity="warning"}', value: 1}
+          - {labels: '{alertname="TraefikBackendHighErrorRate",severity="critical"}', value: 1}
+          - {labels: '{alertname="TraefikBackendSlowRequests",severity="warning"}', value: 1}
+      - expr: ALERTS
+        eval_time: 27m
+        exp_samples: []

@@ -38,6 +38,15 @@ yaml_json() {
   ' "$1"
 }
 
+# The workload writer cannot read or write Secrets. Bind a reviewed routing
+# file to its exact bootstrap name for CI, first installation and rollback.
+ALERT_POLICY="$ROOT/observability/prometheus/alertmanager.yaml"
+alert_policy_name() {
+  local digest
+  digest=$(shasum -a 256 "$ALERT_POLICY") || return 1
+  printf 'alertmanager-routes-%.16s\n' "$digest"
+}
+
 # Derive expected node counts, ports and timeouts from the same file K3d reads.
 # Reject unsafe settings here, before a lifecycle command can act on them.
 read_settings() {

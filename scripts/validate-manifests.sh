@@ -276,17 +276,19 @@ check_dashboards() {
 RUBY
 }
 
-# The runner and Mac use promtool from the same release as Prometheus.
+# Both tools come from the same releases as the running stack.
 check_rules() {
-  local platform checksum archive release
+  local platform checksum archive release am_checksum
   case "$(uname -s)-$(uname -m)" in
     Darwin-arm64)
       platform=darwin-arm64
       checksum=9b104a44c145964e774e03a846a81a7021afc2647410a8d486119ca72e8523df
+      am_checksum=c4d75dabccde271a4cb9d1df07386776070c0c60bc4e3e9888278067bba43455
       ;;
     Linux-x86_64)
       platform=linux-amd64
       checksum=9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427
+      am_checksum=626bb9ae4486e14044705a6d6a0394f2ad8e3bf40df918f18f15b3d3775aa069
       ;;
     *) die "Verify and pin a promtool archive for this platform first." ;;
   esac
@@ -297,10 +299,41 @@ check_rules() {
   echo "$checksum  $work/tool.tgz" | shasum -a 256 -c -
   tar -xzf "$work/tool.tgz" -C "$work" "$archive/promtool"
   "$work/$archive/promtool" check rules "$work/rules.yaml"
+  # Run deterministic fixtures against only the rendered project rules.
+  jq -e '[.[] | select(.kind=="PrometheusRule" and .metadata.name=="project2027-alerts"
+    and .metadata.labels.release=="monitoring")] | select(length==1) | .[0].spec' \
+    "$work/resources.json" >"$work/project2027.rules.yaml"
+  cp tests/monitoring/alerts.yaml "$work/alerts.yaml"
+  "$work/$archive/promtool" test rules "$work/alerts.yaml"
   # Parse the expanded queries without contacting a live Prometheus server.
   while IFS= read -r expression; do
     "$work/$archive/promtool" --experimental promql format "$expression" >/dev/null
   done <"$work/queries"
+
+  release=0.35.1
+  archive="alertmanager-$release.$platform"
+  jq -e --arg name "$(alert_policy_name)" --arg version "v$release-" '
+    [.[] | select(.kind=="Alertmanager") | .spec] | length==1 and
+    .[0].configSecret==$name and .[0].alertmanagerConfiguration==null and
+    (.[0].image | contains("alertmanager:"+$version))' "$work/resources.json" >/dev/null ||
+    die "Check the routing Secret digest and Alertmanager version."
+  curl -fsSL --retry 3 "https://github.com/prometheus/alertmanager/releases/download/v$release/$archive.tar.gz" -o "$work/am.tgz"
+  echo "$am_checksum  $work/am.tgz" | shasum -a 256 -c -
+  tar -xzf "$work/am.tgz" -C "$work" "$archive/amtool"
+  local amtool="$work/$archive/amtool" receiver
+  "$amtool" check-config "$ALERT_POLICY"
+  # Keep delivery local until real destinations and credential references are reviewed.
+  yaml_json "$ALERT_POLICY" | jq -e 'all(.receivers[];keys==["name"])' >/dev/null ||
+    die "Review external receivers before enabling notification delivery."
+  for receiver in heartbeat local-info platform-warning platform-critical workload-warning workload-critical; do
+    case "$receiver" in
+      heartbeat) set -- alertname=Watchdog severity=none ;;
+      local-info) set -- alertname=CPUThrottlingHigh severity=info namespace=monitoring ;;
+      platform-*) set -- alertname=PlatformIssue "severity=${receiver#platform-}" ;;
+      workload-*) set -- alertname=WorkloadIssue "severity=${receiver#workload-}" namespace=platform-lab ;;
+    esac
+    "$amtool" config routes test --config.file="$ALERT_POLICY" --verify.receivers="$receiver" "$@"
+  done
 }
 
 validate_monitoring() (
