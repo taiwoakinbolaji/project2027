@@ -242,7 +242,7 @@ The pinned chart emits 24 dashboard ConfigMaps. Its default discovery
 sidecar is disabled. The [values](../../observability/prometheus/values.yaml)
 project seven selected maps into one directory. The
 [Kustomization](../../observability/prometheus/resources/kustomization.yaml)
-packages the overview under the stable name `project2027-grafana`.
+packages the overview and reliability dashboard under the stable name `project2027-grafana`.
 The `grafana_dashboard=1` label helps inventory these maps. Only mounted
 files are loaded. Grafana 13.4.1 reads classic JSON schema 39 through two
 [file providers](https://grafana.com/docs/grafana/latest/administration/provisioning/).
@@ -262,12 +262,12 @@ claim. Check [backups](#upgrade-and-recover) before maintenance.
    make monitoring-status
    m rollout status deployment/monitoring-grafana --timeout=180s
    m get cm monitoring-grafana -o json | jq -r '.data["dashboardproviders.yaml"]'
-   m get cm project2027-grafana -o json | jq -r '.data["platform.json"] | fromjson | .uid'
+   m get cm project2027-grafana -o json | jq -r '.data[] | fromjson | .uid'
    m logs deploy/monitoring-grafana -c grafana --since=10m | grep -i provisioning
    make monitoring-resources
    ```
    Expect Synced/Healthy on merged main, Ready Grafana, both paths,
-   UID `project2027-platform` and no provisioning errors. A quiet log
+   UIDs `project2027-platform` and `project2027-slo`, and no provisioning errors. A quiet log
    window is normal. Check Grafana against its 512Mi limit. A measured
    374Mi peak left little headroom under the previous 384Mi limit.
 3. Allow kubelet propagation plus one polling cycle, reload the overview
@@ -532,7 +532,9 @@ evaluation errors and output labels. The pinned chart loaded 53 recording
 and 134 alerting rules in 29 groups every 30 seconds. The node percentages
 and container series above reuse existing calculations. The remaining
 joins and histograms are exploratory. Recording each would store more
-series continuously. No new rule is justified yet. If repeated queries
+series continuously. The reliability dashboard shares 20 additional
+recording rules. With six platform and two budget alerts, expect 73
+recording and 142 alerting rules in total. If repeated queries
 become expensive, measure query cost, remove unneeded dimensions and
 follow [Prometheus rule naming](https://prometheus.io/docs/practices/rules/).
 Use the monitoring namespace and `release: monitoring` selector. Validate
@@ -564,9 +566,162 @@ topk(5, sum by (handler) (increase(grafana_http_request_duration_seconds_sum[15m
 sum by (handler) (increase(grafana_http_request_duration_seconds_count[15m]))
 ```
 
+## Service reliability
+
+Open [Service reliability](https://grafana.localhost:8443/d/project2027-slo)
+under **Dashboards → Project2027**. Choose Grafana or Prometheus in
+**Traefik backend**. Read the measurement status and HTTP coverage first.
+The dashboard time picker changes the plotted history. Each point still
+uses its own rolling window. A blank stat or line gap means **insufficient
+data**. The two objectives qualify independently.
+
+An **SLI** measures observed service behaviour. An **SLO** sets a target
+for that indicator over a period. These are internal learning targets.
+The **error budget** is the permitted share of bad events.
+
+| Rolling 24h objective | Eligible requests | Good requests | Minimum volume |
+| --- | --- | --- | --- |
+| Availability ≥ 99.9% | 2xx, 3xx and 5xx | 2xx and 3xx | 1,000 |
+| Latency ≥ 99% within 5s | 2xx and 3xx | Duration ≤ 5s | 100 |
+
+Each minimum allows at least one bad event at the target. It does not
+guarantee statistical precision. A quick 5xx fails availability without
+improving latency. Exclude 1xx, 4xx (including 401, 404 and 499), code
+0 and unknown codes. Check them separately during an incident. A 501
+counts as a server failure even if a client requested an unsupported
+feature. A redirect counts as success even if the eventual login fails.
+
+### Measurement boundary
+
+The existing Traefik PodMonitor scrapes once per 30s. Its service duration
+histogram records backend responses by service, method, protocol and code.
+The count and HTTP request counter agreed during discovery. The measured
+bucket boundaries were 0.1, 0.3, 1.2, 5 and +Inf seconds. All observed
+successful Grafana and Prometheus increments fit within 5s, while some
+Grafana requests exceeded 1.2s. Use the exact 5s bucket as a conservative
+starting point and revisit after representative continuous use.
+
+These services include operator and automated API traffic. Internal
+Grafana-to-Prometheus calls bypass the ingress. DNS, TLS, middleware
+rejections, failures before backend selection and errors inside HTTP 200
+responses can be invisible. A successful scrape only proves the metrics
+endpoint responded. Quiet Nginx and low-volume Alertmanager are excluded.
+Existing upstream rules do not measure these backend objectives.
+
+Prometheus retains blocks for 3d or 3GB, whichever comes first. On
+1 January 2027 it held about 38h of history, yet the initial 24h check
+found only 435 of 2,880 expected Traefik scrapes, one failed. A gap from
+19:38:47 to 19:56:52 UTC on 31 December illustrates the problem. Laptop
+sleep, a stopped VM or scrape failures can cause gaps. Scrape timestamps
+alone cannot identify the cause. No daily verdict was possible. Retention
+does not support a 30-day objective.
+
+### Read the recording rules
+
+The [SLO rule group](../../observability/prometheus/resources/slo.yaml)
+runs every minute. In [Prometheus](https://prometheus.localhost:8443/graph)
+run each line separately. Compare active targets with sample counts, then
+check the estimated volume and the qualified results for each service.
+
+```promql
+count(up{job="monitoring/traefik"})
+sum_over_time(up{job="monitoring/traefik"}[24h])
+service_window:slo_coverage:ratio{window="24h"}
+service_window_slo:eligible:increase{window="24h"}
+service_window_code:slo_responses:increase{window="24h",code=~"5.."}
+service_slo:success:ratio24h
+service_window_slo:burn:ratio{window="24h"}
+service_slo:remaining:ratio24h
+service_window_slo:burn:ratio{window=~"5m|1h"}
+```
+
+Expect one target. Graph `count_over_time(up{job="monitoring/traefik"}[5m])`
+over a day. Ten samples per five minutes are expected. Dips or gaps
+indicate incomplete collection. The coverage stat shows the longest
+eligible HTTP counter's sample count divided by expected samples.
+The complete-window check also requires one Traefik target identity and
+2,880, 120 or 10 successful scrapes for 24h, 1h or 5m respectively.
+A rollout changing target identity can temporarily suppress the result.
+Check unique scrape URLs and the pinned job before changing this guard.
+
+The rules use [increase](https://prometheus.io/docs/prometheus/latest/querying/functions/#increase)
+on each raw counter before summing, so resets are handled per series.
+For example, inspect eligible responses directly with the following query.
+
+```promql
+sum by (service) (
+  increase(traefik_service_request_duration_seconds_count{
+    job="monitoring/traefik",code=~"[235]..",
+    service=~"monitoring-(lab-prometheus-9090|monitoring-grafana-80)@kubernetes"
+  }[24h])
+)
+```
+
+Estimates can be fractional. Initial events before the first sample and
+changes during gaps may be missed. A series with only one sample or a
+disappeared status series invalidates the window. Latency also requires
+matching successful count and bucket sample totals. Subtract the
+`le="5.0"` bucket increase from successful volume to count slow responses.
+Partial observed volume is diagnostic only. Zero traffic, missing input
+or a failed volume gate yields no SLI. Never fill a missing SLI with 100%.
+
+### Budgets and burn alerts
+
+For an objective T with N eligible requests and B bad requests, success
+is `1 − B/N`, allowed bad events are `N × (1 − T)`, and consumption is
+`B / (N × (1 − T))`. Remaining budget is one minus consumption. Keep
+negative values to show overspend. For 10,000 eligible requests and 3
+server errors, availability is 99.97%, 3 of 10 allowed events are spent,
+and 70% remains. The latency allowance uses its own successful denominator.
+A time-based budget at 99.9% would allow 86.4 seconds per day. Request
+budgets weight busy periods more heavily and cannot be converted to downtime.
+
+Burn is the window's bad fraction divided by the permitted fraction.
+At 1× the service is consuming budget at the target rate. For steady
+traffic 6× for one hour spends 6/24 or 25% of a daily budget.
+For variable traffic check actual event consumption. Both alerts require
+a qualified day, ≥100 events in 1h and the existing platform routes.
+
+- **ServiceBudgetFastBurn** is critical after 2m above 6× in both 1h and
+  5m, with ≥20 events in 5m and ≥3 estimated bad events in 1h.
+- **ServiceBudgetExhausted** warns after 10m with daily burn ≥1× and
+  hourly burn >1×. A firing critical alert suppresses this warning for
+  the same service and objective. The budget can remain spent after
+  the hourly condition clears. Check the remaining stat before closing.
+
+Short-window burn can appear while the daily verdict is unknown. Keep
+using [platform alerts](#alerting) during gaps. Slack and email remain
+disabled. No release gate or automatic rollback is attached.
+
+### Investigate and recover
+
+1. Run `make monitoring-status`, `make monitoring-alerts` and the
+   [target checks](#start-with-coverage). Inspect the last evaluation
+   of `project2027.reliability` in [Rules](https://prometheus.localhost:8443/rules).
+   Expect health OK. For gaps check VM uptime, discovered targets,
+   series labels and traffic. Allow a full clean window to accumulate.
+2. Select each backend. Compare the 24h volume and budget with the
+   queries above. Inspect codes, ready endpoints, backend logs and recent
+   rollouts. Use the [overview](https://grafana.localhost:8443/d/project2027-platform)
+   to correlate saturation and latency. Investigate an unknown result
+   before relying on it for release decisions.
+3. With healthy signals and budget available, proceed with normal reviewed
+   releases. Investigate accelerating burn. At exhaustion defer discretionary
+   changes, prioritise reliability fixes and review recovery with the owner.
+   Revert a confirmed regression via a checked PR. Watch hourly burn fall,
+   verify alerts clear and track the rolling budget as old failures age out.
+4. For a rule or panel change run `make validate-monitoring`, then
+   `make validate`. The [offline fixtures](../../tests/monitoring/slo.yaml)
+   exercise both services without generating traffic. Expect both rule suites
+   to pass. After CI and merge check the monitoring Git revision, rule health
+   and [dashboard provisioning](#provision-verify-and-recover). For rollback
+   restore the last working rules and JSON in place. Pruning is disabled.
+   To retire the initial group, first neutralise its rules in a reviewed
+   revision and plan explicit removal separately. Preserve monitoring data.
+
 ## Alerting
 
-Prometheus 3.17.0 evaluates the rules every 30s. A matching label set enters
+Prometheus 3.17.0 evaluates platform rules every 30s and [SLO rules](#service-reliability) every minute. A matching label set enters
 **pending**, then **firing** if it remains true for the rule's `for` period.
 When it clears, the alert resolves. Prometheus discovers the internal
 `monitoring/lab-alertmanager` Service endpoints and sends firing alerts and
@@ -594,7 +749,7 @@ for exact expressions and current evaluation errors. Important examples include:
 | Storage | KubePersistentVolumeFillingUp checks projected exhaustion and critically low free space. Local-path reports the [shared filesystem](#local-volumes). Monitor TSDB compaction, reloads and ingestion separately. |
 | Collection and delivery | TargetDown checks over 10% of a discovered group down for 10m. PrometheusRuleFailures and PrometheusMissingRuleEvaluations cover evaluation. Reload, discovery, queue and notification failure rules cover the path to and from Alertmanager. Notification counters need a configured integration. |
 
-The six [project rules](../../observability/prometheus/resources/alerts.yaml)
+The six [platform rules](../../observability/prometheus/resources/alerts.yaml)
 use the existing `release: monitoring` selector. Thresholds are starting
 points for this small lab, not service-level commitments.
 

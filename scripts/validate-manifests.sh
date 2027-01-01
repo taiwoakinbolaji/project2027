@@ -228,7 +228,7 @@ validate_argocd() (
 # Validate the files Grafana will actually see across both Argo CD sources.
 # Kubernetes schemas treat the embedded dashboard JSON as opaque strings.
 check_dashboards() {
-  ruby -ryaml -rjson - "$work/resources.json" "$dir/resources/dashboards/platform.json" "$work/queries" <<'RUBY'
+  ruby -ryaml -rjson - "$work/resources.json" "$dir/resources/dashboards" "$work/queries" <<'RUBY'
     resources = JSON.parse(File.read(ARGV[0]))
     maps = resources.select { |r| r["kind"] == "ConfigMap" }.to_h { |r| [r.dig("metadata","name"), r.fetch("data")] }
     grafana = maps.fetch("monitoring-grafana")
@@ -250,28 +250,40 @@ check_dashboards() {
     end
     uids = dashboards.map { |d| d.fetch("uid") }
     abort "Invalid or duplicate dashboard UID" unless uids.uniq == uids && uids.all? { |u| u.match?(/\A[\w-]{1,40}\z/) }
-    board = dashboards.find { |d| d["uid"] == "project2027-platform" }
-    abort "Missing or stale overview" unless board == JSON.parse(File.read(ARGV[1]))
-    abort "Broken dashboard link" unless board.fetch("links").all? { |l| uids.include?(l.fetch("url").sub(%r{\A/d/}, "")) }
-    panels = board.fetch("panels")
-    ids = panels.map { |p| p.fetch("id") }
-    abort "Check overview structure" unless board["editable"] == false && board["schemaVersion"] == 39 &&
-      !board.fetch("title").empty? && ids.uniq == ids && panels.any? { |p| p["type"] != "row" }
     queries = []
-    panels.reject { |p| p["type"] == "row" }.each do |panel|
-      targets = panel.fetch("targets")
-      abort "Invalid panel #{panel["id"]}" unless !panel.fetch("title").empty? && !targets.empty? &&
-        %w[stat gauge timeseries table].include?(panel["type"]) && panel.dig("fieldConfig","defaults","unit") &&
-        targets.map { |t| t.fetch("refId") }.uniq.size == targets.size
-      targets.each do |target|
-        queries << target.fetch("expr").tr("\n"," ").gsub("$__rate_interval","2m").gsub(/\$\{(?:namespace|node|workload):regex\}/,".+")
+    %w[platform slo].each do |name|
+      board = dashboards.find { |d| d["uid"] == "project2027-#{name}" }
+      abort "Missing or stale #{name}" unless board == JSON.parse(File.read(File.join(ARGV[1], "#{name}.json")))
+      if name == "slo"
+        service = board.fetch("templating").fetch("list").first
+        abort "Check SLO filter" unless service["name"] == "service" && service["type"] == "query" &&
+          service["query"] == 'label_values(service_window:slo_coverage:ratio{window="24h"}, service)'
       end
+      abort "Broken dashboard link" unless board.fetch("links").all? { |l| uids.include?(l.fetch("url").sub(%r{\A/d/}, "")) }
+      panels = board.fetch("panels")
+      ids = panels.map { |p| p.fetch("id") }
+      abort "Check dashboard structure" unless board["editable"] == false && board["schemaVersion"] == 39 &&
+        !board.fetch("title").empty? && ids.uniq == ids && panels.any? { |p| p["type"] != "row" }
+      panels.reject { |p| p["type"] == "row" }.each do |panel|
+        targets = panel.fetch("targets")
+        abort "Invalid panel #{panel["id"]}" unless !panel.fetch("title").empty? && !targets.empty? &&
+          %w[stat gauge timeseries table].include?(panel["type"]) && panel.dig("fieldConfig","defaults","unit") &&
+          targets.map { |t| t.fetch("refId") }.uniq.size == targets.size
+        targets.each do |target|
+          expr = target.fetch("expr")
+          if name == "slo"
+            abort "SLO query ignores service" unless expr.include?('service="${service}"')
+            expr = expr.gsub('${service}', service.fetch("current").fetch("value"))
+          end
+          queries << expr.tr("\n"," ").gsub("$__rate_interval","2m").gsub(/\$\{(?:namespace|node|workload):regex\}/,".+")
+        end
+      end
+      expected = {"type"=>"prometheus","uid"=>source["uid"]}
+      refs = panels.reject { |p| p["type"] == "row" } + board.fetch("templating").fetch("list")
+      abort "Invalid dashboard data source" unless refs.all? { |r| r["datasource"] == expected } &&
+        panels.flat_map { |p| p.fetch("targets",[]) }.all? { |t| t.fetch("datasource",expected) == expected }
     end
-    expected = {"type"=>"prometheus","uid"=>source["uid"]}
-    refs = panels.reject { |p| p["type"] == "row" } + board.fetch("templating").fetch("list")
-    abort "Invalid dashboard data source" unless refs.all? { |r| r["datasource"] == expected } &&
-      panels.flat_map { |p| p.fetch("targets",[]) }.all? { |t| t.fetch("datasource",expected) == expected }
-    puts "#{uids.size} mounted dashboards, #{queries.size} overview queries"
+    puts "#{uids.size} mounted dashboards, #{queries.size} project queries"
     File.write(ARGV[2], queries.join("\n") + "\n")
 RUBY
 }
@@ -300,11 +312,14 @@ check_rules() {
   tar -xzf "$work/tool.tgz" -C "$work" "$archive/promtool"
   "$work/$archive/promtool" check rules "$work/rules.yaml"
   # Run deterministic fixtures against only the rendered project rules.
-  jq -e '[.[] | select(.kind=="PrometheusRule" and .metadata.name=="project2027-alerts"
-    and .metadata.labels.release=="monitoring")] | select(length==1) | .[0].spec' \
-    "$work/resources.json" >"$work/project2027.rules.yaml"
-  cp tests/monitoring/alerts.yaml "$work/alerts.yaml"
-  "$work/$archive/promtool" test rules "$work/alerts.yaml"
+  local suite
+  for suite in alerts slo; do
+    jq -e --arg name "project2027-$suite" '[.[] | select(.kind=="PrometheusRule" and .metadata.name==$name
+      and .metadata.labels.release=="monitoring")] | select(length==1) | .[0].spec' \
+      "$work/resources.json" >"$work/$suite.rules.yaml"
+    cp "tests/monitoring/$suite.yaml" "$work/$suite.yaml"
+    "$work/$archive/promtool" test rules "$work/$suite.yaml"
+  done
   # Parse the expanded queries without contacting a live Prometheus server.
   while IFS= read -r expression; do
     "$work/$archive/promtool" --experimental promql format "$expression" >/dev/null

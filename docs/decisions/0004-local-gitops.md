@@ -109,7 +109,7 @@ direct API read access to Secrets. No second Helm release owns these objects.
 
 Grafana reads [dashboard files](../runbooks/monitoring.md#grafana-dashboards)
 from named ConfigMaps mounted by kubelet. The chart supplies upstream JSON
-and Kustomize packages our overview from the existing Git source. Explicit
+and Kustomize packages both project dashboards from the existing Git source. Explicit
 mounts avoid a watcher with API access and another always-running container.
 The trade-off is reviewing ConfigMap names and dashboard UIDs at chart upgrades.
 
