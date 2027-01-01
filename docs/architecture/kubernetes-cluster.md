@@ -182,12 +182,38 @@ See [dashboard setup](../runbooks/argocd.md#local-dashboard-and-repository-acces
 
 ## Security boundaries
 
-On 29 December 2026 the dedicated cluster had four system/default namespaces
-without Pod Security labels, 51 ServiceAccounts, seven Roles, nine RoleBindings,
-81 ClusterRoles and 67 ClusterRoleBindings. Three packaged Helm installer
-accounts (Gateway API CRDs, Traefik and its CRDs) had `cluster-admin`
-bindings. Treat those as sensitive system identities. The
-[reader exercise](../runbooks/security-basics.md) uses none of them.
+The [workload identity audit](../runbooks/security-basics.md#workload-identity-audit)
+records current bindings, token projections and exceptions. Separate the
+following trust boundaries when interpreting those results.
+
+**Human access.** The dedicated kubeconfig references a client certificate
+and private key. K3s authenticates this operator as `system:admin` in
+`system:masters`. This is break-glass authority, including the ability to
+bypass ordinary RBAC checks. Never share it with a Pod, GitHub Actions or
+a routine multi-user team. A future human OIDC integration would validate
+an external issuer, signature, audience and expiry and map user and group
+claims to RBAC subjects. The local service account issuer's discovery
+endpoint does not establish external human SSO.
+
+**Workload access.** A ServiceAccount identifies a namespace and a name.
+For [projected credentials](https://kubernetes.io/docs/reference/access-authn-authz/service-accounts-admin/)
+kubelet uses TokenRequest for a Pod-bound token and refreshes it.
+An audience identifies the intended recipient. A token meant for the API
+should not double as a cloud credential. Clients must reload rotated files.
+A long-lived token Secret can outlive the Pod and be reused if copied.
+The Pod automount setting overrides the account default. Explicit projections
+still work with automount disabled. Check actual volumes and container mounts.
+
+**Future AWS boundary.** [EKS workload identity](https://docs.aws.amazon.com/eks/latest/userguide/service-accounts.html)
+can supply temporary AWS credentials independently of Kubernetes RBAC.
+With IRSA, trust the cluster OIDC provider in an IAM role, constrain
+`sub` to one namespace/account and `aud` to `sts.amazonaws.com`, and let the SDK
+exchange the projected token with STS. With EKS Pod Identity, associate a
+cluster, namespace and account with a role trusting `pods.eks.amazonaws.com`.
+The agent delivers temporary credentials to supported SDKs. Limit association
+and pass-role rights. In either model scope IAM actions to required resources,
+restrict node credential access and control who can deploy as the account.
+Neither mechanism is configured on K3d.
 
 - **API access.** The API server authenticates an identity, authorizes
   the verb and resource, then applies admission checks to writes. A caller
@@ -197,8 +223,7 @@ bindings. Treat those as sensitive system identities. The
   [Sealed Secrets](../runbooks/security-basics.md#sealed-secrets) protects Git
   inputs. Private keys and generated Secrets still depend on RBAC, node
   isolation and the same K3s datastore boundary.
-- **Runtime.** Of the 51 accounts, 47 left automount unset, three enabled
-  it and one disabled it. The [Pod setting takes precedence](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
+- **Runtime.** The [Pod setting takes precedence](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
   CoreDNS, metrics-server, local-path-provisioner and Traefik had projected
   tokens. Traefik explicitly used non-root and RuntimeDefault. CoreDNS
   added `NET_BIND_SERVICE`. The three ServiceLB pods added `NET_ADMIN`
@@ -207,13 +232,13 @@ bindings. Treat those as sensitive system identities. The
 - **Traffic.** Flannel supplies routes. The [embedded K3s policy controller](https://docs.k3s.io/networking/networking-services#network-policy-controller)
   uses kube-router's policy library to program node filtering. All three
   nodes showed controller startup and `KUBE-ROUTER` hooks. Rules can outlive
-  a controller. No NetworkPolicies existed, so only a controlled traffic
-  comparison can demonstrate enforcement. RBAC protects API calls and
+  a controller. The original system-only baseline predates the platform policies.
+  Verify enforcement with the isolated security exercise. RBAC protects API calls and
   cannot filter pod-to-pod HTTP.
 
 ## Packaged services and storage
 
-The only namespaces were `default`, `kube-system`, `kube-public` and
+In the initial K3s baseline the only namespaces were `default`, `kube-system`, `kube-public` and
 `kube-node-lease`. Four Deployments had one available replica each. One
 ServiceLB DaemonSet had three Ready pods. The seven running system pods
 were distributed as follows.

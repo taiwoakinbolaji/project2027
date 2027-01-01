@@ -50,6 +50,7 @@ validate_kubernetes() {
       [[ ! -f "${dir}Chart.yaml" ]] || die "Choose one package format in $dir."
       log "Rendering $dir"
       rendered=$(kubectl kustomize "$dir" | ruby scripts/check-secrets.rb --rendered)
+      manifest_array <<<"$rendered" | ruby scripts/check-rbac.rb workload
       validate_resources <<<"$rendered"
       if [[ "$dir" == applications/nginx/ ]]; then check_nginx <<<"$rendered"; fi
     elif [[ "$dir" == tests/kubernetes/* ]]; then
@@ -57,6 +58,12 @@ validate_kubernetes() {
     fi
   done
   ((${#standalone[@]} > 0)) || die "No standalone Kubernetes manifests found."
+  # Join bootstrap grants with the manual reader. Chart-owned accounts
+  # are checked where each pinned package is rendered below.
+  for file in "${standalone[@]}" environments/local/{access,*/access,sealed-secrets/namespace}.yaml; do
+    printf '%s\n' '---'
+    cat "$file"
+  done | manifest_array | ruby scripts/check-rbac.rb project
   validate_resources "${standalone[@]}"
 }
 
@@ -105,7 +112,10 @@ helm_charts() {
     if [[ "$mode" == validate-helm ]]; then
       log "Checking $chart against Kubernetes $version (strict)"
       helm lint "$chart" --strict --with-subcharts "${options[@]}"
-      render_chart "$release" "$chart" "${options[@]}" | validate_resources
+      local rendered
+      rendered=$(render_chart "$release" "$chart" "${options[@]}")
+      manifest_array <<<"$rendered" | ruby scripts/check-rbac.rb workload
+      validate_resources <<<"$rendered"
     else
       render_chart "$release" "$chart" "${options[@]}"
     fi
@@ -180,6 +190,11 @@ sealed_chart() (
   options=(--namespace sealed-secrets --kube-version "$version" -f platform/sealed-secrets/values.yaml)
   helm lint "$work/chart.tgz" --strict "${options[@]}"
   helm template sealed-secrets "$work/chart.tgz" "${options[@]}" --skip-crds >"$work/controller.yaml"
+  {
+    cat environments/local/sealed-secrets/namespace.yaml
+    cat "$work/controller.yaml"
+  } |
+    manifest_array | ruby scripts/check-rbac.rb sealed-secrets
   manifest_array <"$work/controller.yaml" | jq -e '
     (map(.kind)|sort)==["Deployment","Service","Service"] and
     all(.[]|select(.kind=="Service");.spec.type=="ClusterIP" and (.spec.externalIPs|length)==0) and
@@ -211,6 +226,9 @@ validate_argocd() (
   fetch_argocd_chart "$work/chart.tgz"
   options=(--namespace argocd --kube-version "$version" -f bootstrap/argocd/values.yaml)
   helm lint "$work/chart.tgz" --strict "${options[@]}"
+  # Check chart-owned bindings and the two overridden ClusterRoles in memory.
+  helm template argocd "$work/chart.tgz" "${options[@]}" --skip-crds |
+    manifest_array | ruby scripts/check-rbac.rb argocd
   # Validate the route after Helm expands the hostname and release namespace.
   # The live Traefik CRD is checked separately before installation or upgrade.
   helm template argocd "$work/chart.tgz" "${options[@]}" \
@@ -246,6 +264,9 @@ validate_argocd() (
   # A schema-valid manifest can still grant wildcard access or target the wrong
   # repository. Check the lab's policy separately from the upstream CRDs.
   for project in "${projects[@]}"; do
+    yaml_json "$project" | jq -e '(.spec.roles|length)==0 and (.spec.sourceNamespaces|length)==0 and
+      .spec.clusterResourceWhitelist==[] and all(.spec.sourceRepos[];contains("*")|not)' >/dev/null ||
+      die "Review project roles, source namespaces and scope: $project"
     case "$project" in */monitoring.yaml | */logging.yaml | */tempo.yaml | */sealed-secrets.yaml) continue ;; esac
     yaml_json "$project" | jq -e '
       .apiVersion=="argoproj.io/v1alpha1" and .kind=="AppProject" and .metadata.namespace=="argocd" and
@@ -497,6 +518,7 @@ RUBY
       (.spec.syncPolicy.syncOptions|sort)==["Delete=false","FailOnSharedResource=true","Prune=false"]
     ' >/dev/null || die "Check the monitoring project and delivery policy."
   manifest_array <"$work/render.yaml" >"$work/resources.json"
+  ruby scripts/check-rbac.rb monitoring <"$work/resources.json"
   jq -e --argjson project "$(yaml_json environments/local/projects/monitoring.yaml)" '
     (map({group:(.apiVersion|split("/")|if length==1 then "" else .[0] end),kind:.kind})|unique)
       == ($project.spec.namespaceResourceWhitelist|unique) and
@@ -617,6 +639,7 @@ validate_logging() (
     helm template "$name" "$archive" "${options[@]}" --skip-crds >"$work/render.yaml"
     validate_resources "$work/render.yaml"
     manifest_array <"$work/render.yaml" >"$work/items.json"
+    ruby scripts/check-rbac.rb "$name" <"$work/items.json"
     jq -e --arg name "$name" --arg ns "$namespace" '
       all(.[]; .metadata.namespace==$ns and
         (if .kind=="ServiceAccount" then .automountServiceAccountToken==false

@@ -204,6 +204,9 @@ If the current password is lost, an authorised operator can follow
 Confirm the dedicated kubeconfig, context and namespace before changing
 credentials. Verify the new login and update your password manager.
 
+For a sync denial, distinguish [Argo CD permissions, project scope and the
+controller identity](security-basics.md#gitops-authority) before granting access.
+
 ### Repository access
 
 The public GitHub source uses anonymous read-only HTTPS. No repository
@@ -480,10 +483,11 @@ These checks require impersonation rights. Expect `yes`, `no`, `no` in order.
 An expected denial returns exit code 1. Stop on an error or unexpected grant.
 
 ```sh
-writer=system:serviceaccount:argocd:argocd-application-controller
-lab -n platform-lab auth can-i patch deployments --as="$writer"
-lab -n platform-lab auth can-i patch resourcequotas --as="$writer"
-lab -n platform-lab auth can-i patch limitranges --as="$writer"
+for resource in deployments.apps resourcequotas limitranges; do
+  lab -n platform-lab auth can-i patch "$resource" \
+    --as=system:serviceaccount:argocd:argocd-application-controller \
+    --as-group=system:authenticated --as-group=system:serviceaccounts --as-group=system:serviceaccounts:argocd
+done
 ```
 
 Verify two Ready replicas and HTTP 200 using [verification](#verify-auto-sync).
@@ -727,7 +731,7 @@ to projects or applications require the separate registration review above.
 | Failed or exhausted retries | Run `make argocd-diagnose`. Inspect operation phase, retry count, conditions and events. Correct bad desired state via PR. After a transient issue clears, review the SHA and diff before a manual retry with pruning disabled. |
 | SharedResourceWarning or conflict | Inspect tracking annotations and `release list -A`. Resolve competing ownership first. Never force or replace. |
 | Synced but unhealthy | Inspect the ReplicaSet, pod readiness and EndpointSlices via `make argocd-diagnose`. A successful apply alone does not prove availability. |
-| Sync denied | Check `lab auth can-i create deployments -n platform-lab --as=system:serviceaccount:argocd:argocd-application-controller`. Expect yes here and no in kube-system. Compare Role, bindings and project allowlist. Avoid widening cluster access. |
+| Sync denied | Follow the [group-aware access checks](security-basics.md#workload-identity-audit). Expect deployment patch access in platform-lab and denial in kube-system. Compare Role, bindings and project allowlist. Avoid widening cluster access. |
 | Unhealthy or HTTP failure | Check `lab -n platform-lab get pods,ingress,endpointslices` and the [networking runbook](workload-basics.md#networking-and-ingress). Recheck rollout and HTTP. |
 
 ## Ownership and recovery

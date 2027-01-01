@@ -244,7 +244,7 @@ Review privileged host mounts, install the namespace boundary, prepare each
 node with `make logging-init` and verify Loki before registering Alloy.
 Use `make logging-status` and Grafana Explore to check fresh logs.
 Include the logging volume in the backup plan before any cluster rebuild.
-Run `make monitoring-targets` again for all 25 targets and the Grafana
+Run `make monitoring-targets` again for all 26 targets including Sealed Secrets and the Grafana
 connections to Prometheus and Loki. Capture a [retention baseline](monitoring.md#verify-loki-retention)
 and compare the same interval after the retention and deletion delays.
 
@@ -255,7 +255,7 @@ Verify monitoring has installed the Tempo policy. Review the scoped writer
 and logging traffic changes, register Tempo, then enable K3s Traefik tracing
 last. Plan for rolling collectors and ingress, and a brief Grafana outage on
 an existing installation. Run `make tracing-status`, `make monitoring-targets`
-and `make logging-status`. Expect a recent trace, 26 up targets, three healthy
+and `make logging-status`. Expect a recent trace, 27 up targets including Sealed Secrets, three healthy
 data sources and continued log ingestion. Preserve the fourth claim on rebuild.
 
 ## 8. Establish an operational baseline
@@ -266,3 +266,9 @@ ingestion and again under representative load. Check missing targets and
 unregistered Applications before interpreting an empty panel. Capture a
 fresh local baseline after changing hosts. No additional controllers, test
 workloads or external receivers are needed.
+
+On a fully bootstrapped cluster run `make rbac-audit` from the repository root.
+Expect the [workload identity audit](security-basics.md#workload-identity-audit)
+to pass its required and denied access checks. Review sensitive grants even
+when it succeeds. Preserve the operator kubeconfig and existing recovery
+paths. No additional installation or grants are required for this step.

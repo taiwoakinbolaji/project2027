@@ -7,6 +7,12 @@ def check_object(obj, name)
   return unless obj.is_a?(Hash)
   kind = obj["kind"].to_s
   raise "Secret" if kind == "Secret" || kind == "SecretList" || obj.key?("secretGenerator")
+  # Keep source grants in the bundles consumed by the offline identity check.
+  # A new file outside those roots must not silently escape validation.
+  if %w[Role RoleBinding ClusterRole ClusterRoleBinding].include?(kind)
+    raise "unregistered RBAC" unless name == "tests/kubernetes/security-basics/reader.yaml" ||
+      name.match?(%r{\Aenvironments/local/(?:monitoring/|logging/|sealed-secrets/)?access\.yaml\z})
+  end
   if kind.end_with?("List")
     obj.fetch("items").each { |item| check_object(item, name) }
   end
@@ -41,7 +47,7 @@ def check_stream(name, text)
     check_object(YAML.safe_load(stream.to_yaml, aliases: true), name)
   end
 rescue StandardError, SystemStackError
-  abort "Unsafe or invalid manifest in #{name}. Check Secret policy in docs/runbooks/security-basics.md."
+  abort "Unsafe or invalid manifest in #{name}. Check credential and RBAC policy in docs/runbooks/security-basics.md."
 end
 
 if ARGV == ["--rendered"]

@@ -49,6 +49,204 @@ you which admission defaults apply. Missing startup lines may mean rotated logs.
 If hooks are missing, stop before testing traffic. Never print raw logs,
 token files, Secret payloads or kubeconfig contents.
 
+## Workload identity audit
+
+From a complete installation run `make rbac-audit` at the checkout root.
+No scratch lab or reader grant is needed. It uses the dedicated configuration,
+runs `make status`, lists identities, bindings, sensitive rules and Pod token
+mounts, then requests non-persistent authorisation reviews. It needs the
+existing privileged operator for impersonation. Keep this separate from CI.
+Run the opening target selection for the individual commands below.
+
+Read the output in order. Match the account's namespace and name to each
+binding subject. A RoleBinding grants rights only in its own namespace,
+even when it references a ClusterRole. A ClusterRoleBinding applies across
+the cluster. Follow every binding, including group subjects. RBAC grants
+add together. A rule flag alone does not indicate who can exercise it.
+
+### Verified inventory
+
+On 1 January 2027 the fully populated K3s v1.37.4 lab had **71 ServiceAccounts,
+19 Roles, 24 RoleBindings, 89 ClusterRoles and 74 ClusterRoleBindings**.
+All 28 bootstrap roles and bindings in the four local access files matched
+live rules, references and subjects. Counts change when running manual labs.
+
+| Namespace | Accounts | Roles / bindings | Primary owner |
+| --- | ---: | ---: | --- |
+| kube-system | 48 | 6 / 8 | Kubernetes control loops, K3s add-ons and installers |
+| kube-public | 1 | 1 / 1 | Bootstrap signer |
+| default, kube-node-lease | 1 each | 0 / 0 each | Built-in default accounts |
+| argocd | 6 | 5 / 5 | Operator-installed Helm release and Redis hook |
+| monitoring | 8 | 3 / 4 | GitOps charts, operator bootstrap and sealed target |
+| logging | 3 | 1 / 1 | Loki and Alloy charts, bootstrap writer |
+| platform-lab | 1 | 1 / 2 | Bootstrap Nginx writer and viewer |
+| sealed-secrets | 2 | 2 / 3 | Operator bootstrap |
+
+In this table of effective access, a named role has a same-name binding
+unless specified. Each identity also receives ordinary authenticated and
+ServiceAccount group grants such as discovery. “None” means no dedicated
+resource grant. The chart owns its accounts unless the row says otherwise.
+
+| Component and account | API need and verified scope |
+| --- | --- |
+| Argo CD application controller, `argocd-application-controller` | Same-name Role for local config, Secrets, GitOps objects and events. Same-name ClusterRole watches approved kinds across namespaces. Bootstrap Roles `argocd-lab-writer`, `monitoring-writer`, `logging-writer` and `sealed-secrets-writer` allow namespaced writes without delete. |
+| UI/API, `argocd-server` | Same-name Role manages Argo objects, Secrets and config in argocd. Same-name ClusterRole reads namespaces. `argocd-lab-viewer` binds built-in `view` in platform-lab only. |
+| `argocd-repo-server`, Redis on argocd/default | No API token. Repo server's same-name Role is empty. Redis has no dedicated grant. |
+| `argocd-redis-secret-init`, `argocd-applicationset-controller` | Helm hook can get argocd-redis and create Secrets locally. ApplicationSet has namespace config, Secret reads and Application writes, but zero replicas and no sets. Same-name Roles. No running Pod for either. |
+| Traefik, kube-system/traefik | K3s chart's `traefik-kube-system` ClusterRole discovers routes, Services, EndpointSlices, TLS and middleware credentials and updates Ingress status. See risk below. |
+| Prometheus Operator, `lab-operator` | Same-name Role reconciles monitoring resources, generated config and Secrets, Services, EndpointSlices and StatefulSets in monitoring. `project2027-monitoring-operator` reads nodes, namespaces and storage class metadata. |
+| Prometheus, `lab-prometheus` | `project2027-prometheus` discovers nodes, Pods, Services and EndpointSlices and reads metrics. Verified metrics allowed and node proxy denied. |
+| Node Exporter, `node-metrics` | Project account from [targets](../../observability/prometheus/resources/targets.yaml). Proxy needs TokenReview and SubjectAccessReview creation through `project2027-node-metrics`. These APIs verify callers, they do not mint tokens. |
+| `monitoring-kube-state-metrics` | `project2027-kube-state-metrics` lists and watches selected core and apps resources, including volume metadata, for the enabled collectors. |
+| `monitoring-grafana`, `lab-alertmanager`, `tempo` | None. Mounted configuration, provisioned dashboards and network endpoints suffice. Operator generates Alertmanager Pods. |
+| logging/alloy, logging/loki | None. Alloy tails mounted node files and receives OTLP. Loki uses local storage. Limit host mounts independently of API access. |
+| sealed-secrets/sealed-secrets | Bootstrap account. `sealing-keys` reads/lists/creates registry Secrets. `sealed-metrics-auth` gets/updates only monitoring/metrics-auth. Two `sealed-reconciler` RoleBindings use `project2027-sealed-reconciler` for encrypted resources, status and events. Cluster binding `project2027-sealed-secrets` gets only the monitoring Namespace. |
+| Nginx on platform-lab/default | None. Two replicas have automount disabled. The optional [reader](#grant-only-pod-reads) is absent. Never grant its role to default. |
+
+Other K3s system identities remain upstream-owned. CoreDNS uses
+`system:coredns` to watch discovery data. Metrics Server uses
+`system:metrics-server` for nodes and metrics, `system:auth-delegator` for
+review APIs and the kube-system authentication reader. The provisioner uses
+`local-path-provisioner-bind` to bind `local-path-provisioner-role` to
+`local-path-provisioner-service-account` for volumes and helper Pods.
+ServiceLB runs as `svclb` without an API projection. Recheck system grants
+against the installed K3s version before upgrades.
+
+The two uses of default are separate identities in different namespaces.
+No unrelated running Pods share a privileged account. No extra account
+would reduce current API access for Nginx or Redis. Revisit before adding
+an API client, an IAM association or identity-specific policy.
+
+Of 71 accounts, 53 inherited automount, 11 enabled and 7 disabled it.
+13 of 27 running Pods projected API tokens, 14 did not. Projections requested
+3,607 seconds with audience omitted (API default). The issued expiry can differ from that request. No tokens were opened
+and metadata filtering found no legacy token Secrets. A completed installer Pod also had
+a projection in its spec. See [authentication and rotation](../architecture/kubernetes-cluster.md#security-boundaries).
+Node Exporter shares its projection with the proxy. Prometheus shares
+with both reloaders. Evaluate container-specific mounts in a supported
+chart upgrade before removing access required by other containers.
+
+### GitOps authority
+
+1. [Argo CD RBAC](https://argo-cd.readthedocs.io/en/stable/operator-manual/rbac/)
+   governs user operations such as sync. Local admin remains enabled, anonymous
+   access and web exec disabled. No Dex, custom policy rows, default role,
+   additional configured accounts or project roles were observed. Protect the
+   [bootstrap login](argocd.md#sign-in). No human login change was tested.
+2. [AppProjects](../../environments/local/projects/) restrict source and target.
+   All five use the project Git repository and only the in-cluster server.
+   `project2027` allows three Nginx kinds in platform-lab. `monitoring` adds
+   Prometheus Community and 14 kinds in monitoring. `logging` adds Grafana
+   and Grafana Community repositories and five kinds in logging. `tempo`
+   adds Grafana Community and four kinds in monitoring. `sealed-secrets`
+   adds Bitnami and only Service and Deployment in sealed-secrets. No cluster
+   kinds allowed. The six [Applications](../../environments/local/applications/)
+   select main and pinned charts where used, with auto-sync and self-healing
+   on, prune and allowEmpty off. The [default project](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
+   still allows wildcard sources, destinations and cluster kinds. No Application
+   uses it. Restrict its use during onboarding and review lockdown separately.
+3. Kubernetes enforces the controller's own grants. Projects do not constrain
+   an independent API request using its identity. Approval of a workload
+   template is sensitive even if its writer cannot read Secrets directly.
+
+### Verify decisions and investigate risk
+
+The [live review matrix](../../scripts/rbac-audit.sh) checked 56 decisions.
+16 required operations succeeded, 39 restrictions held and one inspection
+reported the Traefik exception. A warning requires review even on exit 0.
+A missing account, failed review or unexpected decision fails the command.
+These are point checks. A passing review does not simulate admission,
+prove a successful reconciliation or exhaust every resource name.
+
+```sh
+lab_api auth whoami -o json | jq '.status.userInfo | {username,groups}'
+lab_api get clusterroles -o json | jq -r '.items[] |
+  select(.aggregationRule or any(.metadata.labels // {} | keys[]; contains("aggregate-to-"))) |
+  .metadata.name'
+lab_api get rolebinding sealed-metrics-auth -n monitoring -o json | jq '{roleRef,subjects}'
+lab_api get role sealed-metrics-auth -n monitoring -o json | jq '.rules'
+sealer_can() {
+  lab_api --as=system:serviceaccount:sealed-secrets:sealed-secrets \
+    --as-group=system:authenticated --as-group=system:serviceaccounts \
+    --as-group=system:serviceaccounts:sealed-secrets auth can-i -n monitoring "$@"
+}
+sealer_can update secrets/metrics-auth
+sealer_can get secrets/grafana-admin
+```
+
+Expect the dedicated certificate administrator, then the aggregated
+`admin`, `edit` and `view` roles and their contributors including the
+metrics reader. The binding connects the controller to a named get/update
+rule. Expect `yes` then `no` (exit 1). Impersonation includes the normal
+groups and checks authorisation without performing those operations.
+Stop on a client error. Never grant impersonation just to run this lesson.
+
+| Severity | Evidence and decision |
+| --- | --- |
+| High | Traefik can list Secrets in sealed-secrets. List and watch can disclose contents. Restricting provider watches alone cannot remove that grant. Review K3s chart support for namespace-specific bindings, preserve cluster discovery and test all TLS, auth and routing paths with rollback approval first. |
+| High | Four cluster-admin bindings cover system:masters and three K3s Helm accounts (`helm-gateway-api-crd`, `helm-traefik`, `helm-traefik-crd`). Jobs succeeded but bindings persist. No project binding to cluster-admin. Protect kube-system job creation, chart inputs and the operator certificate. Leave system ownership intact. |
+| High | Argo CD server and controller can change GitOps objects. The Operator manages monitoring Secrets. Pod or template writers can indirectly consume mounted Secrets, select powerful accounts or request host access subject to admission. Review all six sources, protected branches, bootstrap and mount changes. Keep platform namespaces isolated. |
+| High | No project wildcard grants found. Eleven upstream ClusterRoles contain wildcards, including K3s cloud controller node/DaemonSet operations and local-path provisioner Pod, endpoint and PV operations. The aggregation controller has escalate for its job. Protect aggregation labels and Kubernetes-managed bindings. Never copy these rules into a workload. |
+| Medium | Idle ApplicationSet authority, permissive unused default project and shared Pod token mounts increase exposure. Review retirement or isolation on the next approved upgrade. Preserve the current release and recovery path. |
+
+The controller was denied representative binding, escalation, impersonation,
+token minting, webhook and RBAC writes. Project roles also exclude exec,
+attach, port forwarding, ephemeral containers and nodes/proxy. Those
+permissions can expose running processes, internal listeners or the kubelet.
+See [Kubernetes RBAC risks](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+Check the subject and all bindings before concluding that a grant is unused.
+
+### Failure evidence and recovery
+
+Run `make monitoring-targets`, `make logging-status`, `make tracing-status`
+and `make credentials-status`. Require full scrape coverage, Alertmanager
+discovery, three Grafana data sources, recent logs and traces, and successful
+sealed validation. In Grafana Explore run these separately against Prometheus.
+
+```promql
+sum by (code) (increase(apiserver_request_total{code=~"401|403"}[1h]))
+sum by (phase) (increase(argocd_app_sync_total[1h]))
+min by (job) (sealed_secrets_controller_condition_info{job="monitoring/sealed-secrets",condition="Synced"})
+```
+
+A 401 suggests failed authentication. Check context, certificate, clock,
+audience and projection. For 403 inspect the verb, API group, subresource,
+namespace, binding and name. A normal negative access review can itself
+return HTTP success. Inspect Argo conditions and the sealed condition
+before attributing a sync failure to RBAC. In Loki use counts only.
+
+```logql
+sum by (namespace) (count_over_time({namespace=~".+"} |~ "(?i)forbidden|unauthorized|permission denied|cannot (list|watch)|invalid bearer token" [1h]))
+```
+
+At review the preceding hour showed zero 403 increase, no 401 series,
+no matching log counts and a Synced condition of 1. No recent Kubernetes
+Event matched denial terms. Six latest GitOps operations succeeded.
+Absence of a series is inconclusive. Alloy sanitises messages and replaces
+sealing logs with a fixed marker. No API [audit logging](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)
+was verified. A future change needs an explicit K3s API audit policy,
+metadata-only sensitive operations, protected log or webhook storage,
+rotation, access controls and tests for collection gaps and redaction.
+
+For denied sync check the three [authority layers](#gitops-authority).
+Compare `lab_api diff -f environments/local/monitoring/access.yaml` for
+monitoring drift (0 unchanged, 1 differences, greater than 1 error).
+Use the owning access file for other namespaces. Diff can submit non-persistent
+dry-run requests. Inspect changes before seeking approval. Restore bootstrap
+grants from reviewed Git before dependent workloads. Restore Helm-owned
+grants through [Argo CD recovery](argocd.md#upgrade-and-troubleshoot).
+For lost operator access use [dedicated kubeconfig recovery](k3d.md#persistent-access).
+Preserve working administrator sessions and backups. Never add cluster-admin
+to resolve a single denial.
+
+`make validate` and the required Kubernetes schemas job apply the
+[offline policy](../../scripts/check-rbac.rb) to bootstrap and rendered
+bundles. The explicit exceptions are the component grants above and built-in
+view in platform-lab. A new identity needs review of subject, binding,
+resource, token and effective checks together. The policy is a regression
+check. Admission is a separate API server decision. Roll back this audit via a reviewed Git
+revert, rerun validation and compare live access. It changes no grants.
+
 ## Validate without deploying
 
 ```sh
@@ -916,26 +1114,13 @@ date and strict identity. Never blindly reissue a login.
 
 ```sh
 k get secrets -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,TYPE:.type,OWNER:.metadata.ownerReferences[0].kind'
-sa=system:serviceaccount:sealed-secrets:sealed-secrets
-ss auth can-i list secrets --as="$sa"
-ss auth can-i delete secrets --as="$sa"
-mon auth can-i update secrets/metrics-auth --as="$sa"
-mon auth can-i get secrets/grafana-admin --as="$sa"
-mon auth can-i list secrets --as="$sa"
-mon auth can-i create secrets --as="$sa"
-ss auth can-i list secrets --as=system:serviceaccount:argocd:argocd-application-controller
-ss auth can-i list secrets --as=system:serviceaccount:kube-system:traefik
+make rbac-audit
 ```
 
 A missing owner reference alone does not establish ownership. Review managers
-and consumers. Expect yes, no, yes, no, no, no, no, yes respectively.
-The controller needs its projected token for the API, list/get/create in
-its isolated registry, two namespaced encrypted informers, status and
-events. No cluster-wide Secret grant. Keep user workloads out of this namespace.
-Traefik's existing broad read for route discovery also reaches keys.
-Treat its identity, packaged Helm administrators, node access, monitoring
-Operator and Pod writers as privileged. Review namespace filtering and
-scoped grants separately before changing system controllers.
+and consumers. On the complete platform check the [verified access matrix](#workload-identity-audit).
+During bootstrap use the [two focused reviews](#verify-decisions-and-investigate-risk)
+after the access files are installed. Keep user workloads out of the key namespace.
 
 | Input and keys | Current owner and migration decision |
 | --- | --- |

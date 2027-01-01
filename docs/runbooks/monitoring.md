@@ -1009,7 +1009,8 @@ check its startup permissions even for unused Probes and AlertmanagerConfigs.
 ```sh
 for resource in probes alertmanagerconfigs; do
   m auth can-i update "$resource.monitoring.coreos.com" --subresource=status \
-    --as=system:serviceaccount:monitoring:lab-operator
+    --as=system:serviceaccount:monitoring:lab-operator \
+    --as-group=system:authenticated --as-group=system:serviceaccounts --as-group=system:serviceaccounts:monitoring
 done
 k diff -f environments/local/monitoring/access.yaml
 ```
@@ -1890,7 +1891,7 @@ make monitoring-targets
 ```
 
 Expect one Ready Tempo pod, a Bound 5Gi local-path claim, three collector
-endpoints and both OTLP ports. Allow two scrapes for 26 healthy targets
+endpoints and both OTLP ports. Allow two scrapes for [full coverage](#start-with-coverage) including Sealed Secrets
 and all three Grafana connections. Enable the real producer last.
 
 ```sh
