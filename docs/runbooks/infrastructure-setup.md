@@ -206,6 +206,11 @@ Git restores definitions. Workload data requires separate backups.
 After verifying Argo CD and Nginx, follow the [monitoring runbook](monitoring.md)
 from protected main. Install the matching Operator CRDs before registering
 the second Application. Never bulk-apply the Applications directory.
+The monitoring Application loads both [stack](../../observability/prometheus/values.yaml)
+and [Grafana](../../observability/grafana/values.yaml) settings. Install Grafana
+only through this Application. For an existing installation with one values
+file, follow the [one-time handover](monitoring.md#move-to-separate-grafana-values)
+before merging the layout change.
 Verify both Applications and the private routes after any rebuild.
 Verify `make monitoring-targets` and keep private credentials outside Git.
 For Grafana credential drift follow [admin recovery](monitoring.md#recover-grafana-access).

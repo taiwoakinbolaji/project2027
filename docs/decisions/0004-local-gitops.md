@@ -107,6 +107,14 @@ builds configuration and StatefulSets. Protect this source like administrator
 code because a pod template can mount credentials or host paths even without
 direct API read access to Secrets. No second Helm release owns these objects.
 
+Keep [Grafana settings and dashboards](../../observability/grafana/) together.
+The monitoring Application passes stack values first and the Grafana
+subchart overrides second. This lets operators find the data sources,
+correlation links and dashboards in one place while preserving a single
+owner for the Deployment and Service. Grafana chart upgrades remain tied
+to the stack. The existing claim and administrator Secret stay outside
+the Application.
+
 Grafana reads [dashboard files](../runbooks/monitoring.md#grafana-dashboards)
 from named ConfigMaps mounted by kubelet. The chart supplies upstream JSON
 and Kustomize packages both project dashboards from the existing Git source. Explicit

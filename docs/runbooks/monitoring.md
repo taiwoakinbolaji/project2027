@@ -31,8 +31,9 @@ on no matches). If resources exist, check their owners before continuing.
 Use OpenSSL with `-addext` and macOS htpasswd with bcrypt. If needed run
 `brew install openssl httpd` and select the installed binaries on PATH.
 The chart supports Kubernetes >=1.25 including this K3s 1.37.4 cluster.
-The eight [image indexes](../../observability/prometheus/values.yaml) include
-Linux ARM64 and AMD64. Validation checks Helm output, strict Kubernetes,
+The eight image indexes in the [stack](../../observability/prometheus/values.yaml)
+and [Grafana](../../observability/grafana/values.yaml) values include Linux
+ARM64 and AMD64. Validation checks Helm output, strict Kubernetes,
 Operator and Traefik schemas, policy and rules without a live cluster.
 
 Review the CRDs from the same checksum-verified archive as CI. Use
@@ -280,12 +281,12 @@ If the CLI returns 401 but this succeeds, check [Grafana recovery](#recover-graf
 Keep passwords out of Git and command arguments.
 
 To see the exact queries, units and legends from the
-[overview JSON](../../observability/prometheus/resources/dashboards/platform.json)
+[overview JSON](../../observability/grafana/dashboards/platform.json)
 run this from the repository root.
 
 ```sh
 jq -r '.panels[] | .title as $title | .targets[]? |
-  [$title, .legendFormat, .expr] | @tsv' observability/prometheus/resources/dashboards/platform.json
+  [$title, .legendFormat, .expr] | @tsv' observability/grafana/dashboards/platform.json
 ```
 
 Expect 25 rows. Use **Inspect → Query** on a panel for its expanded
@@ -300,11 +301,19 @@ The instance caps refresh frequency at once per 30 seconds.
 
 ### Provision, verify and recover
 
+Edit [Grafana values](../../observability/grafana/values.yaml) for image,
+resources, login settings, data sources, correlation links and file providers.
+Keep the top-level `grafana:` key. Helm passes its contents to the bundled
+subchart. `make validate-monitoring` rejects Grafana overrides in the stack
+file and unrelated top-level keys in the Grafana file.
+
 The pinned chart emits 24 dashboard ConfigMaps. Its default discovery
-sidecar is disabled. The [values](../../observability/prometheus/values.yaml)
-project seven selected maps into one directory. The
-[Kustomization](../../observability/prometheus/resources/kustomization.yaml)
-packages the overview and reliability dashboard under the stable name `project2027-grafana`.
+sidecar is disabled. Grafana mounts seven selected maps in one directory.
+The [monitoring Kustomization](../../observability/prometheus/resources/kustomization.yaml)
+includes the [Grafana Kustomization](../../observability/grafana/kustomization.yaml).
+It packages [platform.json](../../observability/grafana/dashboards/platform.json)
+and [slo.json](../../observability/grafana/dashboards/slo.json) under the
+stable name `project2027-grafana`.
 The `grafana_dashboard=1` label helps inventory these maps. Only mounted
 files are loaded. Grafana 13.4.1 reads classic JSON schema 39 through two
 [file providers](https://grafana.com/docs/grafana/latest/administration/provisioning/).
@@ -960,7 +969,8 @@ m get servicemonitor,podmonitor --show-labels
 m get endpointslices
 ```
 
-Compare measured pod use with [requests and limits](../../observability/prometheus/values.yaml).
+Compare measured pod use with the [stack](../../observability/prometheus/values.yaml)
+and [Grafana](../../observability/grafana/values.yaml) resource budgets.
 Measure the VM once. The three node views share the kernel, memory and
 disk. Check claim directories and VM free space again after 72 hours.
 The 3GB chart setting (reported as 3GiB by Prometheus) removes older blocks and does not cap instantaneous disk
@@ -1300,6 +1310,88 @@ session and upgrades. Preserve existing resource allocations for now.
   It does not create capacity or independent failure domains. Never scale
   a single-copy local storage backend by increasing replicas.
 
+## Move to separate Grafana values
+
+Only for an existing `monitoring` Application with one values file.
+Fresh installations use both files from the start. Operators register the
+Application itself. Merging its YAML alone leaves the live Application
+reading only the stack file, which would lose the Grafana overrides.
+The local comparison produced identical output for 80 Helm and 14
+Kustomize resources. Verify the live comparison before resuming sync.
+
+Use the [first installation shell functions](#first-installation) and keep
+the same shell throughout. Coordinate the merge so main stays stable.
+**Before merging**, record the current revision and Grafana identities.
+Stop unless the check returns true. Save the printed SHA and UIDs for
+rollback. The single values file at that SHA must still include Grafana.
+
+```sh
+app=environments/local/applications/monitoring.yaml
+git fetch origin main
+old=$(git rev-parse origin/main)
+echo "$old"
+git show "$old:observability/prometheus/values.yaml" | grep '^grafana:'
+a get application monitoring -o json | jq -e --arg old "$old" '
+  .status.sync.revisions[1]==$old and .status.sync.status=="Synced" and
+  .status.health.status=="Healthy" and .operation==null and
+  .spec.sources[1].targetRevision=="main" and
+  .spec.sources[0].helm.valueFiles==["$values/observability/prometheus/values.yaml"]'
+grafana_ids() {
+  m get deployment/monitoring-grafana pvc/grafana-data -o custom-columns=NAME:.metadata.name,UID:.metadata.uid
+  m get pods -l app.kubernetes.io/name=grafana -o custom-columns=NAME:.metadata.name,UID:.metadata.uid
+}
+grafana_ids
+```
+
+Pause automatic sync and pin the old checkout together. Confirm the output
+shows `false`, the saved SHA and no operation. Leave other Applications alone.
+
+```sh
+pin_monitoring() {
+  git show "$old:$app" | k patch --local -f - --type=json -p "[
+    {\"op\":\"replace\",\"path\":\"/spec/syncPolicy/automated/enabled\",\"value\":false},
+    {\"op\":\"replace\",\"path\":\"/spec/sources/1/targetRevision\",\"value\":\"$old\"}
+  ]" -o yaml | a apply -f -
+}
+pin_monitoring
+a get application monitoring -o json | jq '[.spec.syncPolicy.automated.enabled,.spec.sources[1].targetRevision,.operation]'
+```
+
+Merge the reviewed PR after CI passes. From a clean checkout update main,
+validate both inputs and preview the new registration with sync still off.
+
+```sh
+git switch main
+git pull --ff-only origin main
+make validate-monitoring
+k patch --local -f "$app" --type=merge \
+  -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}' -o yaml | a apply -f -
+a wait --for=jsonpath='{.status.sync.revisions[1]}'="$(git rev-parse HEAD)" application/monitoring --timeout=5m
+a get application monitoring -o json | jq '{
+  files:.spec.sources[0].helm.valueFiles,auto:.spec.syncPolicy.automated.enabled,
+  sync:.status.sync.status,health:.status.health.status,conditions:.status.conditions,
+  changes:[.status.resources[]|select(.status!="Synced" or .requiresPruning)]}'
+```
+
+Expect stack then Grafana values, automatic sync off, Synced/Healthy and
+no errors or changes. Check the Argo CD diff. Stop on unexpected differences,
+missing resources or pruning. Only after a clean preview restore the policy.
+
+```sh
+a apply -f "$app"
+grafana_ids
+make monitoring-status
+make monitoring-targets
+```
+
+Expect unchanged UIDs, healthy data sources and the same [nine dashboards](#grafana-dashboards).
+The pin and preview commands were tested locally in Bash and zsh. The live
+handover still requires the checks above.
+If the preview fails, run `pin_monitoring` again to restore the previous
+registration and SHA with sync paused. Resolve the issue or revert the
+layout through a reviewed PR. Repeat the paused preview from corrected
+main before resuming. Never remove the claim or reinstall Grafana.
+
 ## Upgrade and recover
 
 1. Save an encrypted backup of the private directory including Grafana's
@@ -1350,7 +1442,7 @@ Prometheus → each Alloy pod on 12345
 
 Start in a clean, reviewed main checkout with the [first installation](#first-installation)
 complete. Reuse its `k`, `a` and `m` functions. The monitoring Application stages
-two PodMonitors and the [Grafana proxy](../../observability/prometheus/values.yaml)
+two PodMonitors and the [Grafana proxy](../../observability/grafana/values.yaml)
 before the targets exist. On an existing installation this config file is a
 subPath mount, so schedule a brief Grafana Recreate on the **same** PVC.
 Prometheus stays the default. Wait to use Loki in Explore until ingestion starts.

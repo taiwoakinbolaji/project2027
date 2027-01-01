@@ -1,0 +1,139 @@
+# The monitoring Application passes this file to kube-prometheus-stack.
+# Keep the grafana key so Helm sends these settings to its bundled subchart.
+grafana:
+  image:
+    sha: f7c88e29d25c4fa73c4fdce494830fa7141a7ade75d1afcb03df277590eddf4c
+  replicas: 1
+  rbac: {create: false}
+  automountServiceAccountToken: false
+  serviceAccount: {autoMount: false, automountServiceAccountToken: false}
+  testFramework: {enabled: false}
+  initChownData: {enabled: false}
+  # Use an existing protected claim. Recreate avoids concurrent SQLite writers.
+  deploymentStrategy: {type: Recreate}
+  persistence:
+    enabled: true
+    existingClaim: grafana-data
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
+  envValueFrom:
+    GF_SECURITY_SECRET_KEY:
+      secretKeyRef: {name: grafana-admin, key: secret-key}
+  grafana.ini:
+    server:
+      root_url: https://grafana.localhost:8443/
+    security:
+      cookie_secure: true
+    auth.anonymous:
+      enabled: false
+    users:
+      allow_sign_up: false
+    dashboards:
+      # Some upstream views request a 10s refresh on a 30s scrape interval.
+      min_refresh_interval: 30s
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+  # Keep upstream definitions in the pinned chart. Only project useful Linux,
+  # Kubernetes and Prometheus views into this single-cluster installation.
+  defaultDashboardsEnabled: true
+  defaultDashboardsEditable: false
+  extraContainerVolumes:
+    - name: upstream
+      projected:
+        sources:
+          - configMap: {name: lab-k8s-resources-cluster}
+          - configMap: {name: lab-k8s-resources-namespace}
+          - configMap: {name: lab-k8s-resources-pod}
+          - configMap: {name: lab-k8s-resources-workload}
+          - configMap: {name: lab-nodes}
+          - configMap: {name: lab-node-rsrc-use}
+          - configMap: {name: lab-prometheus}
+  extraVolumeMounts:
+    - name: upstream
+      mountPath: /var/lib/grafana/dashboards/upstream
+      readOnly: true
+  # Mount whole directories so kubelet can refresh the files in place.
+  # Grafana needs neither a Kubernetes token nor a dashboard sidecar.
+  dashboardsConfigMaps:
+    platform: project2027-grafana
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: platform
+          type: file
+          folder: Project2027
+          folderUid: project2027
+          disableDeletion: true
+          allowUiUpdates: false
+          updateIntervalSeconds: 60
+          options: {path: /var/lib/grafana/dashboards/platform}
+        - name: upstream
+          type: file
+          folder: Kubernetes and Prometheus
+          folderUid: kube-prometheus-stack
+          disableDeletion: true
+          allowUiUpdates: false
+          updateIntervalSeconds: 60
+          options: {path: /var/lib/grafana/dashboards/upstream}
+  sidecar:
+    dashboards: {enabled: false}
+    datasources: {enabled: false, defaultDatasourceEnabled: false}
+  datasources:
+    datasources.yaml:
+      apiVersion: 1
+      datasources:
+        - name: Prometheus
+          uid: prometheus
+          type: prometheus
+          access: proxy
+          url: http://lab-prometheus.monitoring.svc:9090
+          isDefault: true
+          editable: false
+          jsonData: {timeInterval: 30s}
+        # Grafana proxies queries inside Kubernetes. Prometheus remains the default.
+        - name: Loki
+          uid: loki
+          type: loki
+          access: proxy
+          url: http://loki.logging.svc:3100
+          isDefault: false
+          editable: false
+          jsonData:
+            maxLines: 500
+            # Keep high-cardinality IDs in the line. $$ survives provisioning.
+            derivedFields:
+              - name: TraceID
+                matcherRegex: '"trace_id":"([a-f0-9]{32})"'
+                datasourceUid: tempo
+                url: '$${__value.raw}'
+                urlDisplayLabel: Open trace
+        - name: Tempo
+          uid: tempo
+          type: tempo
+          access: proxy
+          url: http://tempo.monitoring.svc:3200
+          isDefault: false
+          editable: false
+          jsonData:
+            tracesToLogsV2:
+              datasourceUid: loki
+              spanStartTimeShift: -1m
+              spanEndTimeShift: 1m
+              customQuery: true
+              query: '{namespace="kube-system",container="traefik"} |= "$${__span.traceId}"'
+            tracesToMetrics:
+              datasourceUid: prometheus
+              spanStartTimeShift: -5m
+              spanEndTimeShift: 5m
+              queries:
+                - name: Ingress requests per second
+                  query: 'sum by (entrypoint) (rate(traefik_entrypoint_requests_total{job="monitoring/traefik"}[5m]))'
+  resources:
+    # Six-hour working set before dashboard provisioning was 272Mi median,
+    # 374Mi peak. Leave headroom for dashboard queries and startup.
+    requests: {cpu: 50m, memory: 256Mi}
+    limits: {cpu: 400m, memory: 512Mi}
