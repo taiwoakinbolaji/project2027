@@ -16,7 +16,10 @@ spec:
       helm:
         releaseName: monitoring
         skipCrds: true
-        valueFiles: [$values/observability/prometheus/values.yaml]
+        # One chart and one owner. Keep Grafana settings beside its dashboards.
+        valueFiles:
+          - $values/observability/prometheus/values.yaml
+          - $values/observability/grafana/values.yaml
     - repoURL: https://github.com/taiwoakinbolaji/project2027.git
       targetRevision: main
       ref: values

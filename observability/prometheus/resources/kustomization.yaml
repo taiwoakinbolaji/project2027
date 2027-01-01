@@ -6,15 +6,5 @@ resources:
   - ingress.yaml
   - network.yaml
   - targets.yaml
-
-# The Helm source mounts this exact name. ConfigMap updates propagate in place.
-configMapGenerator:
-  - name: project2027-grafana
-    namespace: monitoring
-    files:
-      - dashboards/platform.json
-      - dashboards/slo.json
-    options:
-      disableNameSuffixHash: true
-      labels:
-        grafana_dashboard: "1"
+  # Include the dashboard ConfigMap in the same monitoring Application.
+  - ../../grafana

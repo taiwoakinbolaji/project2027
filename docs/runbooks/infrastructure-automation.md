@@ -45,7 +45,7 @@ terminals. Stop at any unexpected result.
 | `make ci` | Run the six targeted validation checks below. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
 | `make validate-logging` | Validate Loki, Alloy, Tempo and Traefik telemetry. | All three native configuration checks pass. |
 | `make tracing-status` | Check GitOps, Tempo, endpoints and a recent TraceQL match. | Fails for a missing Application, incomplete OTLP endpoints or no recent matches. [Verify tracing](monitoring.md#verify-tracing) with real traffic. |
-| `make validate-monitoring` | Render both monitoring sources. Check schemas, permissions, dashboards, rules and routes. | Offline rule fixtures and [receiver checks](monitoring.md#alerting) pass without cluster access. |
+| `make validate-monitoring` | Render the stack with both values files and build the monitoring Kustomization. Check schemas, permissions, [dashboards](monitoring.md#provision-verify-and-recover), rules and routes. | Values match the Application order. Rule fixtures and [receiver checks](monitoring.md#alerting) pass without cluster access. |
 | `make validate-yaml` | Lint repository YAML with the [shared rules](../../.yamllint.yaml). | No errors. Unrendered templates are excluded. |
 | `make validate-kubernetes` | Render Kustomize directories and check those resources and standalone manifests. | Strict Kubeconform summaries show zero errors, invalid or skipped resources. |
 | `make validate-helm` | Verify Helm, check dependency pins and locks, lint and render charts, then check their schemas. | All charts pass. Kustomize packages and folders containing only `.gitkeep` are skipped. |

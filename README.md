@@ -101,10 +101,17 @@ the existing Traefik controller last. Check `make tracing-status` and open
 
 [Bootstrap and recovery](docs/runbooks/monitoring.md) covers first installation,
 login, checks and upgrades. The [monitoring Application](environments/local/applications/monitoring.yaml)
-pins **kube-prometheus-stack 96.14.0** (Operator 0.96.0). Argo CD combines it
-with [values](observability/prometheus/values.yaml) and
-[resources](observability/prometheus/resources/) from protected main. Automatic
-sync and self-healing are on. Pruning is off. Operators separately review
+pins **kube-prometheus-stack 96.14.0** (Operator 0.96.0). It renders one chart
+with [stack values](observability/prometheus/values.yaml) followed by
+[Grafana values](observability/grafana/values.yaml). Edit Grafana settings
+and [project dashboards](observability/grafana/dashboards/) together.
+The [monitoring resources](observability/prometheus/resources/) include
+the dashboard ConfigMap. Grafana upgrades with the stack.
+
+For an existing single-file installation, [pause monitoring before merging
+the layout change](docs/runbooks/monitoring.md#move-to-separate-grafana-values).
+Routine changes follow protected main. Automatic sync and self-healing are
+on. Pruning is off. Operators separately review
 CRDs, namespace access and private credentials.
 
 ```text

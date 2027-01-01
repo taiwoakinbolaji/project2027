@@ -228,7 +228,7 @@ validate_argocd() (
 # Validate the files Grafana will actually see across both Argo CD sources.
 # Kubernetes schemas treat the embedded dashboard JSON as opaque strings.
 check_dashboards() {
-  ruby -ryaml -rjson - "$work/resources.json" "$dir/resources/dashboards" "$work/queries" <<'RUBY'
+  ruby -ryaml -rjson - "$work/resources.json" "$grafana_dir/dashboards" "$work/queries" <<'RUBY'
     resources = JSON.parse(File.read(ARGV[0]))
     maps = resources.select { |r| r["kind"] == "ConfigMap" }.to_h { |r| [r.dig("metadata","name"), r.fetch("data")] }
     grafana = maps.fetch("monitoring-grafana")
@@ -366,9 +366,17 @@ validate_monitoring() (
   require_tools helm tar shasum curl kubeconform kubectl
   work=$(mktemp -d)
   trap 'rm -rf -- "${work:?}"' EXIT
-  local dir=observability/prometheus
+  local dir=observability/prometheus grafana_dir=observability/grafana
+  # Helm merges files in order. Reject overlapping ownership before rendering.
+  ruby -ryaml - "$dir/values.yaml" "$grafana_dir/values.yaml" <<'RUBY'
+    # Stack values reuse YAML anchors for shared settings.
+    stack, overrides = ARGV.map { |file| YAML.safe_load(File.read(file), aliases: true) }
+    abort "Keep Grafana settings in #{ARGV.last} only" if stack.key?("grafana")
+    abort "Expected only the grafana subchart in #{ARGV.last}" unless
+      overrides.keys == ["grafana"] && overrides["grafana"].is_a?(Hash)
+RUBY
   fetch_monitoring_chart "$work/chart.tgz"
-  options=(--namespace monitoring --kube-version "$version" -f "$dir/values.yaml")
+  options=(--namespace monitoring --kube-version "$version" -f "$dir/values.yaml" -f "$grafana_dir/values.yaml")
   helm lint "$work/chart.tgz" --strict "${options[@]}"
   helm template monitoring "$work/chart.tgz" "${options[@]}" --skip-crds >"$work/render.yaml"
   helm show crds "$work/chart.tgz" | crd_schemas prometheus alertmanager podmonitor servicemonitor prometheusrule
@@ -402,15 +410,17 @@ validate_monitoring() (
   # Bind both sources and the allowed destination. No cluster objects,
   # Helm-generated Secrets, delete permissions or public Services.
   yaml_json environments/local/applications/monitoring.yaml |
-    jq -e --argjson project "$(yaml_json environments/local/projects/monitoring.yaml)" '
+    jq -e --argjson project "$(yaml_json environments/local/projects/monitoring.yaml)" \
+      --arg stack "$dir" --arg grafana "$grafana_dir" '
       .metadata.name=="monitoring" and .metadata.namespace=="argocd" and
       .operation==null and (.metadata.finalizers|length)==0 and .spec.project=="monitoring" and
       .spec.source==null and (.spec.sources|length)==2 and
       .spec.sources[0]=={repoURL:"https://prometheus-community.github.io/helm-charts",
         chart:"kube-prometheus-stack", targetRevision:.spec.sources[0].targetRevision,
-        helm:{releaseName:"monitoring",skipCrds:true,valueFiles:["$values/observability/prometheus/values.yaml"]}} and
+        helm:{releaseName:"monitoring",skipCrds:true,
+          valueFiles:([$stack,$grafana] | map("$values/"+.+"/values.yaml"))}} and
       .spec.sources[1]=={repoURL:"https://github.com/taiwoakinbolaji/project2027.git",
-        targetRevision:"main",ref:"values",path:"observability/prometheus/resources"} and
+        targetRevision:"main",ref:"values",path:($stack+"/resources")} and
       .spec.destination=={server:"https://kubernetes.default.svc",namespace:"monitoring"} and
       $project.metadata.namespace=="argocd" and $project.metadata.name=="monitoring" and
       $project.spec.sourceRepos==[.spec.sources[].repoURL] and $project.spec.destinations==[.spec.destination] and
