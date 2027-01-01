@@ -81,6 +81,11 @@ loopback port. Use `make argocd-status` to inspect the installation.
 `make argocd-dashboard` starts a fallback tunnel only for troubleshooting.
 Nginx includes an HTTP route for `nginx.lab.test` on local port 8080.
 The temporary network client and stateful lab each run separately.
+Run [`make rbac-audit`](docs/runbooks/security-basics.md#workload-identity-audit)
+on the complete lab to inspect identities and verify effective access.
+`make validate` checks declared bindings, permissions and rendered token
+settings offline with respect to Kubernetes.
+
 The [security exercises](tests/kubernetes/security-basics/) use staged
 manifests. Only the reader belongs in `platform-lab`. Admission and traffic
 tests use a disposable `security-lab`. Use dummy data only.

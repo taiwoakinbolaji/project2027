@@ -9,7 +9,7 @@ ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard argocd-di
 MONITORING := credentials-status sealed-secrets-status monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-alerts monitoring-resources \
               monitoring-diagnose monitoring-forward monitoring-reset-grafana logging-init logging-status tracing-status
 .PHONY: $(ARGOCD) $(MONITORING)
-.PHONY: check-secrets help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
+.PHONY: rbac-audit check-secrets help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
 
 help:
 	@printf '%s\n' \
@@ -51,7 +51,8 @@ help-all: help
 	  '  make argocd-diagnose      Inspect Nginx sync, rollout, endpoints and events' \
 	  '  make argocd-dashboard     Fallback tunnel only. Normally open https://argocd.localhost:8443' \
 	  '' \
-	  'Credentials and Sealed Secrets' \
+	  'Workload identity and credentials' \
+	  '  make rbac-audit           Inspect live identities and verify access boundaries' \
 	  '  make credentials-status   Verify local logins, TLS pairs, expiry and reconciliation' \
 	  '  make validate-secrets     Check controller, permissions and encrypted manifests' \
 	  '  make sealed-secrets-crd   Print the verified upstream CRD for bootstrap' \
@@ -105,6 +106,9 @@ infra-down: down
 
 install-helm:
 	@/bin/bash scripts/helm-cli.sh install
+
+rbac-audit:
+	@/bin/bash scripts/rbac-audit.sh
 
 check-secrets:
 	@set -o pipefail; git ls-files -z --cached --others --exclude-standard | xargs -0 ruby scripts/check-secrets.rb
