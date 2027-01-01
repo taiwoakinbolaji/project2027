@@ -110,3 +110,23 @@ tests:
       - expr: ALERTS{alertname="AlloyLogDeliveryLoss"}
         eval_time: 15m
         exp_samples: []
+
+  - name: An unseal failure persists, then recovers without disclosing names
+    interval: 1m
+    input_series:
+      - series: 'sealed_secrets_controller_condition_info{condition="Synced",job="monitoring/sealed-secrets",name="a"}'
+        values: '1 -1+0x6 1 1'
+      - series: 'sealed_secrets_controller_condition_info{condition="Synced",job="monitoring/sealed-secrets",name="b"}'
+        values: '1+0x9'
+    promql_expr_test:
+      - expr: ALERTS{alertname="SealedSecretReconciliationFailed",alertstate="firing"}
+        eval_time: 4m
+        exp_samples: []
+      - expr: ALERTS{alertname="SealedSecretReconciliationFailed"}
+        eval_time: 7m
+        exp_samples:
+          - labels: 'ALERTS{alertname="SealedSecretReconciliationFailed",alertstate="firing",job="monitoring/sealed-secrets",severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="SealedSecretReconciliationFailed"}
+        eval_time: 9m
+        exp_samples: []

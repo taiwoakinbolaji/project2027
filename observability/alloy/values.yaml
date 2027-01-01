@@ -54,7 +54,7 @@ alloy:
       // Only current CRI files. Ignore rotated copies, symlinks and logging itself.
       local.file_match "pods" {
         path_targets = [{
-          __path__ = "/var/log/pods/{argocd,kube-system,monitoring,platform-lab}_*/*/*.log",
+          __path__ = "/var/log/pods/{argocd,kube-system,monitoring,platform-lab,sealed-secrets}_*/*/*.log",
           cluster  = "project2027",
           node     = sys.env("K8S_NODE_NAME"),
         }]
@@ -98,6 +98,15 @@ alloy:
       loki.process "pods" {
         forward_to = [loki.write.local.receiver]
         stage.cri {}
+        // Forward only a fixed event marker. Controller logs can include
+        // certificates, identifiers and error details. Preserve no payload.
+        stage.match {
+          selector = "{namespace=\"sealed-secrets\"}"
+          stage.replace {
+            expression = "(?s)^(.+)$"
+            replace    = "sealing controller event"
+          }
+        }
         // A StatefulSet name can end in a hash-length word such as "controller".
         // Correct it after file discovery so existing position keys stay valid.
         stage.regex {

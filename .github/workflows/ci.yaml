@@ -21,6 +21,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - run: make check-secrets
+      - name: Scan Git history with Gitleaks 8.30.1 (redacted)
+        run: |
+          archive="$RUNNER_TEMP/gitleaks.tgz"
+          curl -fsSL --retry 3 -o "$archive" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archive" | sha256sum -c -
+          tar xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact --no-banner --log-opts=--all .
       - name: Install Yamllint
         run: |
           python3 -m venv "$RUNNER_TEMP/lint"
@@ -51,6 +61,7 @@ jobs:
           tar -xzf kubeconform.tar.gz kubeconform
           chmod +x kubectl kubeconform
           echo "$PWD" >> "$GITHUB_PATH"
+      - run: make check-secrets
       - run: make validate-kubernetes
       # Use the same Helm pin as macOS, installed in this runner's temporary PATH.
       - name: Install pinned Helm on the runner
@@ -59,6 +70,7 @@ jobs:
         run: make validate-helm
       - name: Check Argo CD bootstrap and validate GitOps manifests against its CRDs
         run: make validate-argocd
+      - run: make validate-secrets
       - name: Validate monitoring, Grafana, SLOs, alert lifecycles and Alertmanager routing
         run: make validate-monitoring
       - name: Check Loki, Alloy, Tempo, native configurations and Traefik tracing policy

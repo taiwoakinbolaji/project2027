@@ -100,3 +100,8 @@ id_ed25519
 ._*
 .AppleDouble
 .LSOverride
+
+# Operator-only recovery material and local public certificate caches
+sealed-secrets-key*
+sealed-secrets-backup*
+*.sealed-backup

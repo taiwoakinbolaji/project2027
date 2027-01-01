@@ -1,0 +1,20 @@
+---
+kind: SealedSecret
+apiVersion: bitnami.com/v1alpha1
+metadata:
+  name: metrics-auth
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+spec:
+  template:
+    metadata:
+      name: metrics-auth
+      namespace: monitoring
+      annotations:
+        sealedsecrets.bitnami.com/managed: 'true'
+        sealedsecrets.bitnami.com/skip-set-owner-references: 'true'
+    type: Opaque
+  encryptedData:
+    users: AgArOf3Vz+n0+ew3l1hcycgkTVWNGDsdlAAspv7Ucn2HUUqvhcv/Jmp1g+EAndXvcSD8f/pdMNoExW5eumNiM/jTiZboXX/mv0zPWexjMKqyqV4w9T8MW4NSDOcNmehKJH/POl+XAUDq7UckOdfdqipH4+aO8SFFIwPXZH4Gg082yofbzRNnw5X/+S9YyRfQdi6wXBUbjkjFaj/8Gp5zvPkgbufMPjx8VjEwYAkhOrT1cP5VblaadPeOvP5CdFNCblnX/BKk/O/lc8xs+/Ukj75BeuNQOYV/86rKFkQvvw2f0OnmxqJFJ+t8b7/VniU1O5gl9M/Mv+ppSlblM3cCUUVHW2mEL1UbDglU9dCbxEbK0tKt9hsgfkl3Q8mLB7S4FvlLiIy9ejrahy8ozF2ZKVUSUc0NxiA2Nc/OBLFOr6ch+NH/1UV99qmBaOUPAbQwXpRdSfKYOFrUOuPO+eQ78wMoUjSeqiZnRwVUUMMMMBrbu8fAmHAlwebAtfjmqTzWgBmOsOYH+qfFLNB5DilNEZI9JEHm/ikVefw+pGzPOAHdUnit6JFUHhtLmldnDs2Mv0lj5kWU5FT7bTC7ScYvWlj+QtwY/9KdFjPOhySPlv6/7rZgHBtth+SsMCeCfAv6PnGA5zyAzPmurXMIgc4rl6yWrKvmOviA5Z9kLiRra3pMb56U865XIteMkoleAYe+Hm/nYV8xHIBRhLkSpMT+3J/oJogSLtpqMR4g6W3QfoUo1NSGqy3CpNUkRsDd/PLRPuIGNpWkSEiBAl1j1pJ3MuBMeGXMrxaJKw==

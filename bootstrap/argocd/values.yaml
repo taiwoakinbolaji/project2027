@@ -38,6 +38,8 @@ configs:
         kinds: [Deployment, ReplicaSet, DaemonSet, StatefulSet]
       - apiGroups: [networking.k8s.io]
         kinds: [Ingress, NetworkPolicy]
+      - apiGroups: [bitnami.com]
+        kinds: [SealedSecret]
       - apiGroups: [traefik.io]
         kinds: [Middleware]
       - apiGroups: [monitoring.coreos.com]
@@ -67,7 +69,7 @@ controller:
     limits: {cpu: 750m, memory: 768Mi}
   # list reads the initial set and watch streams later changes. Keep these
   # cluster-wide reads aligned with resource.inclusions plus namespace discovery.
-  # Separate Roles grant writes only in platform-lab, monitoring and logging.
+  # Separate Roles grant writes in the reviewed destination namespaces.
   clusterRoleRules:
     enabled: true
     rules:
@@ -83,6 +85,10 @@ controller:
         verbs: [get, list, watch]
       - apiGroups: [traefik.io]
         resources: [middlewares]
+        verbs: [get, list, watch]
+      # Discovery sees ciphertext only. Never add core Secrets here.
+      - apiGroups: [bitnami.com]
+        resources: [sealedsecrets]
         verbs: [get, list, watch]
       - apiGroups: [monitoring.coreos.com]
         resources: [prometheuses, alertmanagers, servicemonitors, podmonitors, prometheusrules]

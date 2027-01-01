@@ -5,6 +5,15 @@
 # Each repo supplies hooks. The full commit SHA in rev pins their implementation.
 # The frozen tag beside it tells reviewers which upstream release was selected.
 repos:
+  - repo: local
+    hooks:
+      # Never send a Kubernetes Secret to validators that may print input.
+      - id: secret-manifests
+        name: Check Kubernetes credential policy
+        language: system
+        entry: ruby scripts/check-secrets.rb
+        files: '(?i)\.(ya?ml|json)$'
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
     hooks:

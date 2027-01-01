@@ -49,7 +49,7 @@ validate_kubernetes() {
     if [[ -f "${dir}kustomization.yaml" ]]; then
       [[ ! -f "${dir}Chart.yaml" ]] || die "Choose one package format in $dir."
       log "Rendering $dir"
-      rendered=$(kubectl kustomize "$dir")
+      rendered=$(kubectl kustomize "$dir" | ruby scripts/check-secrets.rb --rendered)
       validate_resources <<<"$rendered"
       if [[ "$dir" == applications/nginx/ ]]; then check_nginx <<<"$rendered"; fi
     elif [[ "$dir" == tests/kubernetes/* ]]; then
@@ -61,7 +61,7 @@ validate_kubernetes() {
 }
 
 render_chart() {
-  helm template "$@" --include-crds
+  helm template "$@" --include-crds | ruby scripts/check-secrets.rb --rendered
 }
 
 helm_charts() {
@@ -141,6 +141,68 @@ crd_schemas() {
     ' "$work" "$@"
 }
 
+# Use the same archive for manual CRD bootstrap and offline schema checks.
+fetch_sealed_chart() {
+  local app release digest
+  app=$(yaml_json environments/local/applications/sealed-secrets.yaml)
+  release=$(jq -er '.spec.sources[0].targetRevision | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' <<<"$app")
+  digest=$(jq -er '.metadata.annotations["project2027.dev/chart-sha256"] | select(test("^[a-f0-9]{64}$"))' <<<"$app")
+  curl -fsSL --retry 3 -o "$1" \
+    "https://github.com/bitnami/sealed-secrets/releases/download/helm-v$release/sealed-secrets-$release.tgz"
+  echo "$digest  $1" | shasum -a 256 -c - >&2
+}
+
+sealed_chart() (
+  work=$(mktemp -d)
+  trap 'rm -rf -- "${work:?}"' EXIT
+  /bin/bash "$ROOT/scripts/helm-cli.sh" check >&2
+  fetch_sealed_chart "$work/chart.tgz"
+  if [[ $1 == sealed-secrets-crd ]]; then
+    helm show crds "$work/chart.tgz"
+    exit
+  fi
+  app=$(yaml_json environments/local/applications/sealed-secrets.yaml)
+  jq -e --argjson project "$(yaml_json environments/local/projects/sealed-secrets.yaml)" '
+    .metadata.name=="sealed-secrets" and .metadata.namespace=="argocd" and
+    .spec.project==$project.metadata.name and .spec.project=="sealed-secrets" and
+    .spec.destination=={namespace:"sealed-secrets",server:"https://kubernetes.default.svc"} and
+    $project.spec.destinations==[.spec.destination] and $project.spec.clusterResourceWhitelist==[] and
+    $project.spec.namespaceResourceWhitelist==[{group:"",kind:"Service"},{group:"apps",kind:"Deployment"}] and
+    .spec.sources[0].chart=="sealed-secrets" and .spec.sources[0].helm=={
+      releaseName:"sealed-secrets",skipCrds:true,valueFiles:["$values/platform/sealed-secrets/values.yaml"]} and
+    .spec.sources[1].targetRevision=="main" and .spec.sources[1].ref=="values" and
+    [.spec.sources[].repoURL]==$project.spec.sourceRepos and $project.spec.sourceRepos==
+      ["https://bitnami.github.io/sealed-secrets","https://github.com/taiwoakinbolaji/project2027.git"] and
+    (.metadata.finalizers|length)==0 and
+    .spec.syncPolicy.automated=={enabled:true,selfHeal:true,prune:false,allowEmpty:false} and
+    .spec.syncPolicy.syncOptions==["FailOnSharedResource=true","Prune=false","Delete=false"]
+  ' <<<"$app" >/dev/null || die "Check Sealed Secrets GitOps boundaries."
+  options=(--namespace sealed-secrets --kube-version "$version" -f platform/sealed-secrets/values.yaml)
+  helm lint "$work/chart.tgz" --strict "${options[@]}"
+  helm template sealed-secrets "$work/chart.tgz" "${options[@]}" --skip-crds >"$work/controller.yaml"
+  manifest_array <"$work/controller.yaml" | jq -e '
+    (map(.kind)|sort)==["Deployment","Service","Service"] and
+    all(.[]|select(.kind=="Service");.spec.type=="ClusterIP" and (.spec.externalIPs|length)==0) and
+    (.[]|select(.kind=="Deployment")|.spec.template.spec |
+      .serviceAccountName=="sealed-secrets" and .securityContext.seccompProfile.type=="RuntimeDefault" and
+      (.containers|length)==1 and (.containers[0] |
+        (.image|test("^docker.io/bitnami/sealed-secrets-controller:[0-9.]+@sha256:[a-f0-9]{64}$")) and
+        (.args|contains(["--skip-recreate","--additional-namespaces","monitoring","--update-status"])) and
+        .readinessProbe.httpGet.path=="/readyz" and .livenessProbe.httpGet.path=="/healthz" and
+        (.securityContext|.runAsNonRoot and .readOnlyRootFilesystem and .allowPrivilegeEscalation==false
+          and .capabilities.drop==["ALL"])))
+  ' >/dev/null || die "Unexpected controller workload or exposure."
+  manifest_array <environments/local/sealed-secrets/access.yaml | jq -e '
+    all(.[]; . as $role | all(.rules[]? | select(.resources|index("secrets"));
+      (.verbs==["get","list","create"] and $role.metadata.namespace=="sealed-secrets") or
+      (.verbs==["get","update"] and $role.metadata.namespace=="monitoring" and .resourceNames==["metrics-auth"])))
+  ' >/dev/null || die "Unexpected Secret permissions."
+  helm show crds "$work/chart.tgz" | crd_schemas sealedsecret
+  test -s "$work/sealedsecret-v1alpha1.json"
+  files=("$work/controller.yaml" environments/local/sealed-secrets/*.yaml observability/prometheus/resources/metrics-auth.yaml)
+  validate_resources -schema-location "$work/{{.ResourceKind}}-{{.ResourceAPIVersion}}.json" "${files[@]}"
+)
+
 validate_argocd() (
   require_tools curl shasum kubeconform
   /bin/bash "$ROOT/scripts/helm-cli.sh" check
@@ -184,7 +246,7 @@ validate_argocd() (
   # A schema-valid manifest can still grant wildcard access or target the wrong
   # repository. Check the lab's policy separately from the upstream CRDs.
   for project in "${projects[@]}"; do
-    case "$project" in */monitoring.yaml | */logging.yaml | */tempo.yaml) continue ;; esac
+    case "$project" in */monitoring.yaml | */logging.yaml | */tempo.yaml | */sealed-secrets.yaml) continue ;; esac
     yaml_json "$project" | jq -e '
       .apiVersion=="argoproj.io/v1alpha1" and .kind=="AppProject" and .metadata.namespace=="argocd" and
       .metadata.name=="project2027" and .spec.sourceRepos==["https://github.com/taiwoakinbolaji/project2027.git"] and
@@ -196,7 +258,7 @@ validate_argocd() (
   done
   for app in "${apps[@]}"; do
     # The multi-source Applications have separate policy checks below.
-    case "$app" in */monitoring.yaml | */loki.yaml | */alloy.yaml | */tempo.yaml) continue ;; esac
+    case "$app" in */monitoring.yaml | */loki.yaml | */alloy.yaml | */tempo.yaml | */sealed-secrets.yaml) continue ;; esac
     yaml_json "$app" | jq -e --argjson policy "$(yaml_json environments/local/projects/lab.yaml)" '
       .apiVersion=="argoproj.io/v1alpha1" and .kind=="Application" and .metadata.namespace=="argocd" and
       .spec.source.repoURL==$policy.spec.sourceRepos[0] and .spec.destination==$policy.spec.destinations[0] and
@@ -383,8 +445,10 @@ RUBY
   curl -fsSL --retry 3 https://raw.githubusercontent.com/traefik/traefik/v3.8.1/docs/content/reference/dynamic-configuration/kubernetes-crd-definition-v1.yml -o "$work/routes.yaml"
   echo "bd5d1fe7fd51d2c16c03fb102b13c83f6e0286d76ab5d0d6d097445c4133a483  $work/routes.yaml" | shasum -a 256 -c -
   crd_schemas middleware <"$work/routes.yaml"
+  fetch_sealed_chart "$work/sealed.tgz"
+  helm show crds "$work/sealed.tgz" | crd_schemas sealedsecret
   echo '---' >>"$work/render.yaml"
-  kubectl kustomize "$dir/resources" >>"$work/render.yaml"
+  kubectl kustomize "$dir/resources" | ruby scripts/check-secrets.rb --rendered >>"$work/render.yaml"
   validate_resources -schema-location "$work/{{.ResourceKind}}-{{.ResourceAPIVersion}}.json" \
     "$work/render.yaml" environments/local/monitoring/*.yaml
   manifest_array <environments/local/monitoring/access.yaml |
@@ -401,7 +465,10 @@ RUBY
          [.rules[] | select(.resources==["statefulsets"])]==[
            {apiGroups:["apps"],resources:["statefulsets"],verbs:["create"]},
            {apiGroups:["apps"],resources:["statefulsets"],resourceNames:["tempo"],verbs:["patch","update"]}] and
-         all(.rules[] | select(.resources!=["statefulsets"]); (.verbs|sort)==["create","patch","update"] and
+         [.rules[] | select(.resources==["sealedsecrets"])]==[
+           {apiGroups:["bitnami.com"],resources:["sealedsecrets"],verbs:["create"]},
+           {apiGroups:["bitnami.com"],resources:["sealedsecrets"],resourceNames:["metrics-auth"],verbs:["patch","update"]}] and
+         all(.rules[] | select(.resources!=["statefulsets"] and .resources!=["sealedsecrets"]); (.verbs|sort)==["create","patch","update"] and
           all(.resources[]; IN("services","configmaps","serviceaccounts","deployments","daemonsets","ingresses",
             "networkpolicies","middlewares","prometheuses","alertmanagers","servicemonitors","podmonitors","prometheusrules")))
         else .kind=="RoleBinding" and .roleRef.kind=="Role" and .roleRef.name=="monitoring-writer" and
@@ -435,8 +502,10 @@ RUBY
       == ($project.spec.namespaceResourceWhitelist|unique) and
     all(.[]; .metadata.namespace=="monitoring" and
       (.kind|IN("ConfigMap","ServiceAccount","Service","Deployment","DaemonSet","Ingress","NetworkPolicy",
-      "Middleware","Prometheus","Alertmanager","ServiceMonitor","PodMonitor","PrometheusRule")) and
-      (.metadata.annotations["argocd.argoproj.io/sync-options"]==null) and
+      "Middleware","Prometheus","Alertmanager","ServiceMonitor","PodMonitor","PrometheusRule","SealedSecret")) and
+      (if .kind=="SealedSecret" then .metadata.name=="metrics-auth" and
+        .metadata.annotations["argocd.argoproj.io/sync-options"]=="Prune=false,Delete=false"
+       else .metadata.annotations["argocd.argoproj.io/sync-options"]==null end) and
       (if .kind=="Service" then (.spec.type//"ClusterIP")=="ClusterIP" and (.spec.externalIPs|length)==0
        elif .kind=="Ingress" then .spec.ingressClassName=="traefik" and .spec.tls[0].secretName=="monitoring-tls" and
          .metadata.annotations["traefik.ingress.kubernetes.io/router.entrypoints"]=="websecure" and
@@ -613,6 +682,7 @@ validate_logging() (
 
 shopt -s nullglob
 case "${1:-}" in
+  validate-secrets | sealed-secrets-crd) sealed_chart "$1" ;;
   validate-kubernetes) validate_kubernetes ;;
   validate-argocd) validate_argocd ;;
   validate-monitoring) validate_monitoring ;;

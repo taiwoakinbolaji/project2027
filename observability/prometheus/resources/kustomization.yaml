@@ -3,6 +3,7 @@ kind: Kustomization
 resources:
   - alerts.yaml
   - slo.yaml
+  - metrics-auth.yaml
   - ingress.yaml
   - network.yaml
   - targets.yaml

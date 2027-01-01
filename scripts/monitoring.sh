@@ -60,7 +60,15 @@ prepare_secrets() {
   done
   create_if_missing monitoring-tls tls --cert="$private/monitoring.crt" --key="$private/monitoring.key"
   create_if_missing node-metrics-tls tls --cert="$private/node.crt" --key="$private/node.key"
-  create_if_missing metrics-auth generic --from-file=users="$private/users"
+  # Seed only a missing object. Never overwrite or silently adopt existing
+  # credentials. The controller has update permission only for this name.
+  if [[ -z $(mon get secret metrics-auth --ignore-not-found -o name) ]]; then
+    mon create secret generic metrics-auth --from-file=users="$private/users" --dry-run=client -o json |
+      jq '.metadata.annotations={"sealedsecrets.bitnami.com/managed":"true",
+        "sealedsecrets.bitnami.com/skip-set-owner-references":"true"}' |
+      mon create -f - -o name
+  fi
+  check_metrics_users
   create_if_missing grafana-admin generic --from-literal=admin-user=admin \
     --from-file=admin-password="$private/grafana" --from-file=secret-key="$private/secret-key"
   # Stage the next revision without changing the active configuration.
@@ -75,6 +83,15 @@ prepare_secrets() {
     jq -e --rawfile expected "$ALERT_POLICY" '.immutable and .data=={"alertmanager.yaml":($expected|@base64)}' >/dev/null ||
     die "Unexpected routing Secret. Stop and investigate before merge."
   log "Verified $policy. Argo CD selects the active revision."
+}
+
+# Compare in memory without decoding values or printing fingerprints.
+check_metrics_users() {
+  mon get secret metrics-auth -o json |
+    jq -e --rawfile users "$private/users" '
+      .type=="Opaque" and .data=={users:($users|@base64)} and
+      (.metadata.ownerReferences|length)==0' >/dev/null ||
+    die "Check metrics-auth against the protected local users file. Do not overwrite it."
 }
 
 create_if_missing() {
@@ -159,8 +176,8 @@ logging_enabled() {
 }
 
 check_target_coverage() {
-  local nodes=$1 logging=$2 tracing=$3
-  jq -er --argjson nodes "$nodes" --argjson logging "$logging" --argjson tracing "$tracing" '
+  local nodes=$1 logging=$2 tracing=$3 sealed=$4
+  jq -er --argjson nodes "$nodes" --argjson logging "$logging" --argjson tracing "$tracing" --argjson sealed "$sealed" '
     .data.activeTargets |
     (sort_by(.labels.job)[] | [.labels.job,.scrapeUrl,.health] | @tsv),
     (group_by(.labels.job) | map({key:.[0].labels.job,value:length}) | from_entries) as $jobs |
@@ -168,6 +185,7 @@ check_target_coverage() {
       "kubelet":($nodes*2),"lab-prometheus":2,"lab-alertmanager":2,"lab-operator":1,
       "monitoring-grafana":1,"monitoring/argocd":3,"monitoring/traefik":1}
       + if $logging then {"monitoring/loki":1,"monitoring/alloy":$nodes} else {} end
+      + if $sealed then {"monitoring/sealed-secrets":1} else {} end
       + if $tracing then {"monitoring/tempo":1} else {} end) as $expected |
     if ($jobs | contains($expected) | not) then error("Check missing jobs or replica counts: \($jobs)")
     elif ([.[] | .labels | select(.job=="kubelet")] | group_by(.node) |
@@ -259,6 +277,23 @@ case "$1" in
     mon get deploy,sts,ds,pods,pvc,ingress
     printf 'https://%s.localhost:8443/\n' prometheus grafana alertmanager
     ;;
+  sealed-secrets-status)
+    lab_kubectl -n argocd get application sealed-secrets -o json |
+      jq -e '.status | {sync:.sync.status,health:.health.status} | select(.sync=="Synced" and .health=="Healthy")' ||
+      die "Check the sealed-secrets Application sync and health."
+    lab_kubectl -n sealed-secrets rollout status deployment/sealed-secrets --timeout=5s
+    # Never display controller errors, ciphertext or data from the generated Secret.
+    credential=$(mon get sealedsecrets.bitnami.com metrics-auth --ignore-not-found -o json)
+    if [[ -z $credential ]]; then
+      log "Controller ready. metrics-auth has not been onboarded."
+    else
+      jq -e '.status.observedGeneration==.metadata.generation and
+        any(.status.conditions[]?;.type=="Synced" and .status=="True")' <<<"$credential" >/dev/null ||
+        die "Check metrics-auth reconciliation."
+      check_metrics_users
+      log "metrics-auth reconciled without owner and matches local users."
+    fi
+    ;;
   monitoring-targets)
     nodes=$(lab_kubectl get nodes -o json | jq '.items | length')
     logging=false
@@ -266,7 +301,10 @@ case "$1" in
     tracing=false
     registered=$(lab_kubectl -n argocd get application tempo --ignore-not-found -o name)
     if [[ -n $registered ]]; then tracing=true; fi
-    api prometheus '/api/v1/targets?state=active' | check_target_coverage "$nodes" "$logging" "$tracing"
+    sealed=false
+    registered=$(lab_kubectl -n argocd get application sealed-secrets --ignore-not-found -o name)
+    if [[ -n $registered ]]; then sealed=true; fi
+    api prometheus '/api/v1/targets?state=active' | check_target_coverage "$nodes" "$logging" "$tracing" "$sealed"
     api prometheus /api/v1/alertmanagers | jq -er '.data.activeAlertmanagers | select(length>0) | "Alertmanager discovered"'
     api alertmanager /-/ready
     printf '\n'

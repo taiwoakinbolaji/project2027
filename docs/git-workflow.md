@@ -88,6 +88,12 @@ BREAKING CHANGE: Update scripts that refer to the previous context name.
 
 ## Diagnose a failed check
 
+The **YAML lint** job also scans fetched Git history using Gitleaks with
+redaction. Run `gitleaks git --redact --no-banner --log-opts=--all .` for the
+same check on local refs. Treat findings as sensitive. Never paste raw diffs,
+decrypted credentials or private keys into a ticket or change Git history
+without approval. Automated matching cannot prove an absence of leaks.
+
 Run one check with `pre-commit run <hook-id> --all-files`. For a staged secret
 finding use `pre-commit run gitleaks`. Keep sensitive output out of reviews.
 
@@ -100,6 +106,7 @@ finding use `pre-commit run gitleaks`. Keep sensitive output out of reviews.
 | `check-merge-conflict` | Looks for leftover conflict markers even outside a merge. | Resolve both sides, remove the markers and retest the combined content. |
 | `check-added-large-files` | Checks every selected file against 1 MiB to limit repository growth. | Unstage generated output with `git restore --staged -- <path>`. Store large artefacts separately and document how to obtain them. |
 | `yamllint` | Checks structure and style, including duplicate keys and ambiguous boolean values. | Use two spaces, keep lists consistent and use `true` or `false` for booleans. Quote strings such as `"yes"`. |
+| `secret-manifests` | Rejects Kubernetes Secret objects, generators and unapproved encrypted templates. | Keep credentials outside Git. Follow [strict sealing](runbooks/security-basics.md#sealed-secrets). |
 | `gitleaks` | Scans the staged Git diff for likely secrets and redacts values in reports. | Unstage the affected file, remove the credential and use a safe reference. Revoke or rotate any exposed secret immediately. Re-stage only sanitised content and rerun the scan. |
 
 For automatic fixes, inspect `git diff` and stage only the intended edits.

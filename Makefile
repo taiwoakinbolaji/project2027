@@ -3,12 +3,13 @@ SHELL := /bin/bash
 # Keep lifecycle operations sequential within a single Make invocation.
 .NOTPARALLEL:
 LIFECYCLE := preflight up status down infra-up cluster-create cluster-start cluster-stop kubeconfig cluster-delete
-MANIFESTS := validate-kubernetes validate-helm render-helm validate-argocd validate-monitoring validate-logging
+MANIFESTS := validate-secrets sealed-secrets-crd \
+             validate-kubernetes validate-helm render-helm validate-argocd validate-monitoring validate-logging
 ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard argocd-diff argocd-verify argocd-diagnose
-MONITORING := monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-alerts monitoring-resources \
+MONITORING := sealed-secrets-status monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-alerts monitoring-resources \
               monitoring-diagnose monitoring-forward monitoring-reset-grafana logging-init logging-status tracing-status
 .PHONY: $(ARGOCD) $(MONITORING)
-.PHONY: help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
+.PHONY: check-secrets help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
 
 help:
 	@printf '%s\n' \
@@ -49,6 +50,11 @@ help-all: help
 	  '  make argocd-verify        Require Synced and Healthy (optional REVISION=full-SHA)' \
 	  '  make argocd-diagnose      Inspect Nginx sync, rollout, endpoints and events' \
 	  '  make argocd-dashboard     Fallback tunnel only. Normally open https://argocd.localhost:8443' \
+	  '' \
+	  'Sealed Secrets' \
+	  '  make validate-secrets     Check controller, permissions and encrypted manifests' \
+	  '  make sealed-secrets-crd   Print the verified upstream CRD for bootstrap' \
+	  '  make sealed-secrets-status Check controller and reconciliation health' \
 	  '' \
 	  'Monitoring' \
 	  '  make validate-monitoring  Check charts, resources, access, dashboards and rules' \
@@ -99,6 +105,11 @@ infra-down: down
 install-helm:
 	@/bin/bash scripts/helm-cli.sh install
 
+check-secrets:
+	@set -o pipefail; git ls-files -z --cached --others --exclude-standard | xargs -0 ruby scripts/check-secrets.rb
+
+validate-secrets: check-secrets
+
 validate-yaml:
 	@yamllint -c .yamllint.yaml .
 
@@ -107,7 +118,7 @@ $(MANIFESTS):
 
 # "make ci" runs the checks shared with GitHub Actions. "make validate" adds
 # local script checks, simulated lifecycle tests and hooks. Both work with the VM off.
-ci: validate-yaml validate-kubernetes validate-helm validate-argocd validate-monitoring validate-logging
+ci: check-secrets validate-yaml validate-secrets validate-kubernetes validate-helm validate-argocd validate-monitoring validate-logging
 
 # validate-yaml already linted the checkout. Standalone Git hooks still run it.
 validate: ci
