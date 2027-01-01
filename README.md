@@ -85,6 +85,9 @@ Run [`make rbac-audit`](docs/runbooks/security-basics.md#workload-identity-audit
 on the complete lab to inspect identities and verify effective access.
 `make validate` checks declared bindings, permissions and rendered token
 settings offline with respect to Kubernetes.
+Use [`make pod-security`](docs/runbooks/security-basics.md#platform-pod-security)
+to inspect live containers and preview admission without saving labels.
+CI checks the pinned policies, rendered workloads and node agent exceptions.
 
 The [security exercises](tests/kubernetes/security-basics/) use staged
 manifests. Only the reader belongs in `platform-lab`. Admission and traffic

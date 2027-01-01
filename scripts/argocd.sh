@@ -64,7 +64,15 @@ case "$1" in
     lab_kubectl get crd ingressroutetcps.traefik.io -o json |
       jq -e 'any(.spec.versions[]; .name=="v1alpha1" and .served)' >/dev/null ||
       die "Check Traefik TCP routing support before changing Argo CD."
-    argo_helm "$action" argocd "$work/chart.tgz" --create-namespace \
+    # Install admission policy before the first hook Pod. Existing namespaces
+    # stay operator-managed and require their own compatibility review.
+    if [[ "$action" == install ]]; then
+      namespace=$(lab_kubectl get namespace argocd --ignore-not-found -o name)
+      if [[ -z "$namespace" ]]; then
+        lab_kubectl create -f environments/local/namespaces/argocd/namespace.yaml
+      fi
+    fi
+    argo_helm "$action" argocd "$work/chart.tgz" \
       --values bootstrap/argocd/values.yaml --wait --timeout 6m --hide-notes
     ;;
   argocd-status)

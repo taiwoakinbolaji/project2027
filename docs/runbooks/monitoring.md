@@ -212,6 +212,9 @@ Node Exporter runs with host networking and read-only host mounts for the
 K3d Linux node root, /proc and /sys. It needs neither privileged mode nor
 host PID access. A TLS proxy on 9100 authenticates projected tokens and
 checks Kubernetes authorization before forwarding to loopback.
+The proxy uses a read-only root. Review the [node exceptions](security-basics.md#container-and-filesystem-review)
+and [rollout checks](security-basics.md#rollout-and-rollback) before
+upgrading or applying namespace policy. Baseline would block replacements.
 
 ## Grafana dashboards
 

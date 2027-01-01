@@ -151,6 +151,10 @@ prometheus-node-exporter:
   serviceAccount: {create: false, name: node-metrics}
   kubeRBACProxy:
     enabled: true
+    # The proxy reads mounted TLS and configuration files. It needs no
+    # writable image layer or access to the exporter's host mounts.
+    containerSecurityContext:
+      readOnlyRootFilesystem: true
     image:
       sha: c280684dd23793fb2f287d1f4efc84b7800b3e01205d770b98694827bfe514cb
     tls: {enabled: true}

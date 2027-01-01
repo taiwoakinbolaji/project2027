@@ -247,6 +247,289 @@ resource, token and effective checks together. The policy is a regression
 check. Admission is a separate API server decision. Roll back this audit via a reviewed Git
 revert, rerun validation and compare live access. It changes no grants.
 
+## Platform Pod security
+
+Use the [dedicated lab helpers](workload-basics.md#select-the-target) from
+the checkout root. This assessment requires no scratch namespace or test
+deployment. For level definitions and mode behaviour see
+[Pod Security Standards](#compare-pod-security-standards).
+
+```sh
+make validate
+make pod-security
+```
+
+The first command checks declared policy against the Kubernetes minor in
+the K3s image, the pinned chart renders and project manifests without a
+cluster. [Container checks](../../scripts/pod-security.rb) share the RBAC
+validator's Pod traversal, including init containers, sidecars, ephemeral
+containers and job templates. They constrain node access by workload,
+mount, container and port. Prometheus and Alertmanager CRs supply Pod
+defaults. Verify the Operator's generated containers on the live cluster.
+
+The second command identifies the lab, shows active policy labels, then
+prints templates and Pods with UID:GID, privilege, escalation, root filesystem,
+seccomp, capabilities, host namespaces, ports and node mounts. A dash means
+unspecified. `spec=` denotes requested IDs when runtime IDs were unavailable.
+Check the [identity audit](#workload-identity-audit) for mounted tokens.
+The final stage [previews enforcement](https://kubernetes.io/docs/tasks/configure-pod-container/enforce-standards-namespace-labels/)
+with server dry-runs. It requires namespace update permission and persists
+nothing. Warnings describe **existing Pods**. They cannot validate a future
+hook, an idle controller or an image's filesystem behaviour.
+
+### Policy and compatibility
+
+On 1 January 2027, K3s v1.37.4 used containerd 2.3.8-k3s1 on ARM64.
+Only `sealed-secrets` had an enforce label (Restricted, implicit latest).
+No other namespace had PSA labels. The table describes **Git targets**
+for v1.37. All five managed namespaces get Restricted warn and audit.
+Privileged admits all assessed templates under PSA. Neither an unlabeled
+namespace nor a Pod in it automatically has privileged container mode.
+
+| Namespace | Baseline / Restricted assessment | Enforcement decision |
+| --- | --- | --- |
+| [platform-lab](../../environments/local/namespaces/platform-lab/namespace.yaml) | Both compatible for Nginx. Manual BusyBox specs passed offline checks. | Restricted. Check all retained exercises first. |
+| [sealed-secrets](../../environments/local/sealed-secrets/namespace.yaml) | Restricted already active. Direct Pod dry-runs confirmed admission and rejection. | Keep Restricted and pin its minor. |
+| [argocd](../../environments/local/namespaces/argocd/namespace.yaml) | Running Pods passed both previews. All six chart Pod templates passed a Restricted dry-run using the sealed namespace's default account with token injection off. | Baseline first. Review the next real install, Redis hook and upgrade before promoting. |
+| [monitoring](../../environments/local/monitoring/namespace.yaml) | Node Exporter prevents both levels. Other current Pods had no reported violations. | Warning and audit only. |
+| [logging](../../environments/local/logging/namespace.yaml) | Alloy prevents both levels. Loki is compatible. | Warning and audit only. |
+| kube-system | ServiceLB prevents Baseline and Restricted. CoreDNS, local-path and metrics-server also fail Restricted. | Preserve K3s policy. Do not change it for this lab. |
+| default, kube-public, kube-node-lease | No workload sample. | Leave system and unused namespaces alone. |
+
+Mixed namespaces need the original permissive admission default for now.
+Their warnings do not stop an unsafe Pod. Keep writer access narrow.
+A dedicated agent namespace could allow stricter enforcement around the
+other services. Moving agents changes discovery, RBAC, network rules and
+GitOps ownership. Require a separate approved migration. Never exempt
+all DaemonSets or trust a workload merely because of its name.
+
+### Container and filesystem review
+
+The inventory covered 13 Deployments, five StatefulSets, three DaemonSets,
+three completed installer Jobs, no CronJobs and no ephemeral containers.
+Of 35 running container processes across 27 Pods, none used privileged
+container mode. Seven ran as UID 0, all in kube-system. No Pod used host PID
+or IPC. The outer K3d node containers themselves are privileged Docker
+containers sharing one Colima kernel. Node access is consequential even
+when the inner process is non-root.
+
+[Pod security context](https://kubernetes.io/docs/tasks/configure-pod-container/security-context/)
+sets defaults. Container overrides take precedence for shared fields.
+`runAsUser` selects the process UID, `runAsGroup` its primary GID and
+`fsGroup` an extra group for supported volumes. GID 0 may allow sensitive
+group reads even with a nonzero UID. Check actual IDs before pinning chart
+defaults. See [field explanations](#reuse-hardened-pod-specs) for why the lab
+drops capabilities, prevents privilege gain and separates writable mounts.
+
+| Owner and component | Observed need, impact and mitigation |
+| --- | --- |
+| GitOps Nginx | 101:101, [bounded scratch](workload-basics.md#what-the-manifests-teach) for PID and cache. No host access. The manual client and storage demo use 65534:65534. |
+| Helm Argo CD | Server, application controller, repo server and copyutil use 999:999. Redis uses 999:1000. Read-only roots with chart scratch for home, temporary files, GPG, Helm and plugin sockets where needed. ApplicationSet is scaled to zero. Hook security is render evidence only. |
+| GitOps Sealed Secrets | Controller 1001:0, read-only root and temporary directory. Preserve key access via its scoped API identity. No host mount. |
+| GitOps monitoring | Operator and kube-state-metrics 65534:65534. Prometheus, Alertmanager and their init/sidecar reloaders 1000:2000. Read-only roots. Reloaders write generated config to shared scratch. Prometheus has a claim, Alertmanager uses ephemeral state. |
+| GitOps Grafana, Loki, Tempo | 472:472, 10001:10001 and 10001:10001 respectively. Read-only roots. Grafana needs temporary and search directories plus its data claim. Loki needs temporary space and its claim. Tempo writes to its claim. Measure scratch use before adding caps that could interrupt startup or ingestion. |
+| GitOps Node Exporter | 65534:65534. Node interface metrics require host networking. The proxy uses 9100 and health port 8888, with loopback probes to the exporter on 8100. Host networking increases listener exposure. Only the exporter reads node /proc, /sys and / via read-only mounts. Root uses HostToContainer propagation. No host PID. Narrower collectors can lose filesystem visibility. Keep TLS and delegated checks. |
+| GitOps Alloy | 473:0 reads root:root 0750 node log directories at /var/log/pods read-only. Only /var/lib/project2027-alloy (473:0, 0700) is writable for positions. Host logs can contain sensitive material. Retain filtering and limit mount scope. Changing GID or dropping the directory requires a verified alternative for permissions and resume offsets. |
+| K3s Traefik and Helm installers | Traefik 65532:65532 uses /data and /tmp scratch, no host network. Retained Helm Pod reported 1000:1000. Installer templates drop ALL and use RuntimeDefault with writable cache and temporary mounts. Review packaged upgrades separately. |
+| K3s ServiceLB for Traefik | Six root containers use NET_ADMIN, host ports 80/443 and net.ipv4.ip_forward for forwarding. Writable roots, broad effective capabilities and no seccomp filter. Protect host ports and system writer access. Removing these permissions can break ingress. |
+| K3s local-path provisioner | Root with writable image, default capabilities, no explicit escalation restriction or filter. Node data operations are sensitive. Review provisioner and helper Pod compatibility separately before changing IDs or privileges. Preserve claims and backups. |
+| K3s CoreDNS and metrics-server | CoreDNS 65532:65532 adds NET_BIND_SERVICE for DNS, drops lowercase `all` and lacks an explicit non-root requirement. Metrics Server 1000:0 has no explicit ALL drop. Both had read-only roots and no active seccomp filter. Evaluate supported packaged settings before a change affecting DNS or metrics. |
+
+The four Bound local-path claim directories had owner 0, mode 2777 and
+groups 472 (Grafana), 2000 (Prometheus) or 10001 (Loki and Tempo).
+Setgid preserves group inheritance but does not exclude other writers.
+Treat node access as privileged. Avoid recursive permission fixes on live
+data. Verify a supported migration with backups before narrowing ownership.
+
+```sh
+lab_api get pvc -A
+lab_api get pv -o json | jq -r '.items[] | select(.spec.storageClassName=="local-path") |
+  [.spec.claimRef.name,.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0],
+   (.spec.hostPath.path // .spec.local.path)] | @tsv' |
+while read -r claim node dir; do
+  case "$node" in
+    k3d-project2027-agent-[01]|k3d-project2027-server-0)
+      echo "$claim"
+      docker --context colima-project2027 exec "$node" stat -c '%u:%g %a' -- "$dir" ;;
+    *) echo "Unexpected node, stop"; break ;;
+  esac
+done
+```
+
+Check the expected claim names and Bound status first. The loop reads
+directory metadata only. Compare with the Pod IDs, fsGroup and actual
+application health. A writable volume remains writable with a read-only
+image root. A Bound status alone cannot establish successful writes.
+
+### Linux runtime evidence
+
+```sh
+colima ssh --profile project2027 -- cat /sys/kernel/security/lsm
+docker --context colima-project2027 info --format '{{json .SecurityOptions}}'
+docker --context colima-project2027 exec k3d-project2027-server-0 sh -ec '
+  id=$(crictl ps --name kube-rbac-proxy -q | head -1)
+  test -n "$id"
+  pid=$(crictl inspect -o go-template --template "{{.info.pid}}" "$id")
+  grep -E "^(Uid|Gid|CapEff|NoNewPrivs|Seccomp):" "/proc/$pid/status"
+  cat "/proc/$pid/attr/current"
+'
+```
+
+Colima kernel 6.8.0-117-generic listed AppArmor and no SELinux. Docker
+advertised seccomp and AppArmor. The process check targets the proxy on
+one node. Expect 65534, zero effective capabilities, NoNewPrivs 1 and
+Seccomp 2 (filter mode). Across all three nodes 26 running containers
+showed filter mode and nine system containers showed 0. The AppArmor
+process labels were unconfined even though the VM supports AppArmor.
+Do not assume outer Docker defaults protect inner Pods. No matching
+custom policy was established. Leave AppArmor and SELinux profiles
+unset pending runtime and node support tests. See [Linux kernel security](https://kubernetes.io/docs/concepts/security/linux-kernel-security-constraints/).
+
+### Prove admission without running a Pod
+
+With Restricted already active in sealed-secrets, submit the existing
+client as a generated Pod in a **server dry-run only**. Never persist
+a test Pod in this namespace. No token or Secret access is needed.
+
+```sh
+probe_spec() {
+  ruby -rjson -ryaml -e '
+    o=YAML.safe_load(File.read("tests/kubernetes/network-client.yaml"))
+    o["metadata"]={"namespace"=>"sealed-secrets","generateName"=>"psa-check-"}
+    puts o.to_json'
+}
+probe_spec | lab_api -n sealed-secrets create --dry-run=server --validate=strict -f - -o name
+probe_spec | jq '.spec.containers[0].securityContext.allowPrivilegeEscalation=true' |
+  lab_api -n sealed-secrets create --dry-run=server --validate=strict -f -
+```
+
+Expect a Pod name followed by a Forbidden response naming the Restricted
+policy and privilege escalation. Both results were observed. A generic
+RBAC denial or a warning alone does not prove policy enforcement.
+
+### Rollout and rollback
+
+Fresh installations use the namespace manifests before the workloads.
+The Argo CD installer creates its namespace before the Redis hook only
+if absent. On an existing installation, avoid replaying bootstrap files
+to change labels. Some also contain storage, identity or network objects.
+Namespace labels belong to the operator. Monitoring follows protected
+main through Argo CD. Never run a separate Helm upgrade for Node Exporter.
+
+After the RBAC and hardening changes reach main, verify the proxy first.
+The [values](../../observability/prometheus/values.yaml) change just
+the proxy image root. It reads mounted TLS material and configuration.
+Expect one node at a time to miss scrapes briefly as the DaemonSet rolls.
+Rendering and admission cannot prove the process needs no additional writes.
+
+```sh
+lab_api -n argocd get application monitoring -o json |
+  jq '[.status.sync.status,.status.health.status,.status.sync.revisions]'
+lab_api -n monitoring rollout status ds/monitoring-prometheus-node-exporter --timeout=5m
+lab_api -n monitoring get pods -o json |
+  jq -e '[.items[].spec.containers[]|select(.name=="kube-rbac-proxy")] |
+    length==3 and all(.[]; .securityContext.readOnlyRootFilesystem==true)'
+make monitoring-targets
+make pod-security
+```
+
+Expect Synced, Healthy, the chart pin and merged Git revision, a completed
+rollout and true. Require three Ready exporters, all targets up and three
+nodes in each PromQL result from `count by(instance) (node_uname_info)`,
+`count by(instance) (node_filesystem_size_bytes)` and
+`count by(instance) (node_network_receive_bytes_total)`. Stop if any
+are missing. Check [collection](monitoring.md#verify-collection) before
+changing policy.
+
+Preview the two stages from an up-to-date main in zsh. The helper reads
+only the first document and sends just the namespace name and selected
+labels. Separate field managers keep the two stages independent.
+
+```sh
+set -o pipefail
+psa_phase() {
+  local phase=$1 mode=$2 file
+  [[ "$phase" == observe || "$phase" == enforce ]] || return 1
+  [[ "$mode" == server || "$mode" == none ]] || return 1
+  for file in environments/local/{namespaces/{argocd,platform-lab},logging,monitoring,sealed-secrets}/namespace.yaml; do
+    if [[ "$phase" == enforce ]] && ! grep -q 'pod-security.kubernetes.io/enforce:' "$file"; then continue; fi
+    ruby -ryaml -rjson -e '
+      o = YAML.safe_load(File.read(ARGV.first))
+      abort unless o["kind"] == "Namespace"
+      m = o.fetch("metadata")
+      modes = ARGV.last == "observe" ? %w[warn audit] : %w[enforce]
+      labels = m.fetch("labels").select { |k,_| modes.any? { |s| k.start_with?("pod-security.kubernetes.io/"+s) } }
+      abort unless labels.size == 2 * modes.size
+      puts JSON.generate(apiVersion:"v1",kind:"Namespace",metadata:{name:m.fetch("name"),labels:labels})
+    ' "$file" "$phase" | lab_api apply --server-side --field-manager="project2027-psa-$phase" \
+      --dry-run="$mode" --validate=strict -f - -o name || return 1
+  done
+}
+psa_phase observe server
+psa_phase enforce server
+```
+
+Expect five observation previews and three enforcement previews. Both
+were tested without persistence. Stop on field conflicts or unexpected
+warnings. Compare existing labels before proceeding. Never overwrite a
+stronger policy. A dry-run of a label change cannot enforce it on a later
+Pod dry-run.
+
+**Manual changes only after explicit approval.** Keep a record of the
+previous labels from `make pod-security`. Run `psa_phase observe none`
+to add warning and audit labels, then repeat `make pod-security`. Review
+caller warnings through a normal reconciliation and check replacements.
+Only after compatibility review and approval, run `psa_phase enforce none`
+and repeat the checks above. Expect the table's labels, unchanged Pod
+identities from the label update and only the documented agent warnings.
+Existing Pods are not evicted. The next Pod admission is what matters.
+Repeat the previews before changing the K3s minor and review all pins.
+
+### Investigate failures
+
+```sh
+lab_api get events -A --field-selector type=Warning \
+  -o custom-columns='NS:.metadata.namespace,OBJECT:.involvedObject.name,REASON:.reason'
+lab_api get --raw /metrics | grep '^pod_security_'
+make status monitoring-targets logging-status tracing-status credentials-status
+```
+
+Look for FailedCreate on ReplicaSets and DaemonSets before expecting Pod
+logs. Inspect the named event locally for the rejected field and compare
+the effective Pod and container settings. A Pod admitted but stuck in
+CreateContainerConfigError may have an incompatible image UID. For
+CrashLoopBackOff check the container's mounts and effective IDs. Review
+[incident response](monitoring.md#incident-response) for sync failures,
+target loss and recovery. Expect Ready nodes, Synced and Healthy apps,
+working ingestion and reconciled credentials. Admission counters were
+visible at the API. The lab's Prometheus filter does not retain these
+series. Audit delivery has not been verified.
+
+Check Prometheus for new restarts with
+`sum by(namespace) (increase(kube_pod_container_status_restarts_total[1h]))`.
+Search Loki without printing raw log lines.
+
+```logql
+sum by (namespace) (count_over_time({namespace=~".+"} |~ "(?i)permission denied|read-only file system|violates PodSecurity|runAsNonRoot|createcontainerconfigerror|failedcreate" [1h]))
+```
+
+Investigate increases by workload. Empty results can mean missing data.
+A rejected Pod cannot emit application logs. Verify the telemetry pipeline
+and look at API responses and events first.
+
+For proxy failures revert the values change through a reviewed PR, update
+its validation expectation together if needed and repeat rollout and
+scrape checks. Prefer a narrowly scoped writable mount for a proven write
+path. Never grant root as a workaround. For admission failures fix the
+template first. If emergency restoration is authorised, revert the Git
+policy and restore only the labels changed by this rollout. For example,
+if platform-lab previously had no enforcement labels, preview with
+`lab_api label namespace platform-lab pod-security.kubernetes.io/enforce- pod-security.kubernetes.io/enforce-version- --dry-run=server`
+then repeat without the dry-run flag only after approval. Keep warnings
+during recovery. Never remove the pre-existing Restricted level on
+sealed-secrets. Recheck policy and application health. Git alone cannot
+restore manually managed labels. No namespace or volume deletion is needed.
+
 ## Validate without deploying
 
 ```sh

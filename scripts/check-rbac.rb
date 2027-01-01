@@ -1,6 +1,7 @@
 # Kubeconform checks shape. This review boundary checks the meaning of each
 # grant, including the Cartesian product of groups, resources and verbs.
 require "json"
+require_relative "pod-security"
 
 GROUP = "rbac.authorization.k8s.io"
 READ = %w[get list watch]
@@ -166,6 +167,7 @@ end
 # Resolve those subjects against the pinned render in the same CI job.
 case bundle
 when "project"
+  PodSecurity.namespaces(objects, ARGV.fetch(1))
   abort "Missing or token-enabled manual reader" unless accounts["platform-lab/platform-reader"] == false
   abort "Missing sealing identity" unless accounts.key?(SEALER)
 when "monitoring", "argocd", "sealed-secrets"
@@ -215,6 +217,7 @@ objects.each do |obj|
         when "Deployment", "ReplicaSet", "DaemonSet", "StatefulSet", "Job" then spec.dig("template","spec")
         end
   next unless pod
+  PodSecurity.check(obj, pod, bundle)
   ns, name = obj["metadata"].values_at("namespace", "name")
   workload = "#{ns}/#{name}"
   abort "Use serviceAccountName on #{workload}" if pod.key?("serviceAccount")

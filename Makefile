@@ -3,7 +3,7 @@ SHELL := /bin/bash
 # Keep lifecycle operations sequential within a single Make invocation.
 .NOTPARALLEL:
 LIFECYCLE := preflight up status down infra-up cluster-create cluster-start cluster-stop kubeconfig cluster-delete
-MANIFESTS := validate-secrets sealed-secrets-crd \
+MANIFESTS := pod-security validate-secrets sealed-secrets-crd \
              validate-kubernetes validate-helm render-helm validate-argocd validate-monitoring validate-logging
 ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard argocd-diff argocd-verify argocd-diagnose
 MONITORING := credentials-status sealed-secrets-status monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-alerts monitoring-resources \
@@ -52,6 +52,7 @@ help-all: help
 	  '  make argocd-dashboard     Fallback tunnel only. Normally open https://argocd.localhost:8443' \
 	  '' \
 	  'Workload identity and credentials' \
+	  '  make pod-security         Inspect live Pod settings and preview admission policies' \
 	  '  make rbac-audit           Inspect live identities and verify access boundaries' \
 	  '  make credentials-status   Verify local logins, TLS pairs, expiry and reconciliation' \
 	  '  make validate-secrets     Check controller, permissions and encrypted manifests' \

@@ -60,10 +60,10 @@ validate_kubernetes() {
   ((${#standalone[@]} > 0)) || die "No standalone Kubernetes manifests found."
   # Join bootstrap grants with the manual reader. Chart-owned accounts
   # are checked where each pinned package is rendered below.
-  for file in "${standalone[@]}" environments/local/{access,*/access,sealed-secrets/namespace}.yaml; do
+  for file in "${standalone[@]}" environments/local/{access,*/access,*/namespace}.yaml; do
     printf '%s\n' '---'
     cat "$file"
-  done | manifest_array | ruby scripts/check-rbac.rb project
+  done | manifest_array | ruby scripts/check-rbac.rb project "v${version%.*}"
   validate_resources "${standalone[@]}"
 }
 
@@ -703,10 +703,56 @@ validate_logging() (
   done
 )
 
+# Explicit live inspection only. CI never invokes this target or uses a cluster.
+pod_security() {
+  local ns level running minor="v${version%.*}"
+  CONFIG="$HOME/.kube/$LAB.yaml"
+  export KUBECONFIG="$CONFIG"
+  make status >/dev/null
+  [[ $(lab_kubectl config current-context) == "$KUBE_CONTEXT" ]] || die "Check the dedicated kubeconfig."
+  running=$(lab_kubectl version -o json | jq -er '.serverVersion.gitVersion')
+  [[ $running == "$minor".* ]] || die "Review the PSA pin for $running before testing $minor."
+  log "Current admission labels on $running"
+  lab_kubectl get ns -o json | jq -r '.items[] |
+    [.metadata.name, (.metadata.labels | to_entries | map(select(.key|startswith("pod-security.kubernetes.io/")) |
+    (.key|split("/")|last)+"="+.value) | join(" "))] | @tsv'
+
+  # Select fields explicitly. Do not log environment variables, commands,
+  # arbitrary annotations or complete Pod objects.
+  log "Workload, container, observed UID:GID (or requested), privileged, escalation, read-only root, seccomp, drop/add, host access"
+  lab_kubectl get deploy,sts,ds,job,cronjob,pods -A -o json | jq -r '
+    def flag: if . == null then "-" else tostring end;
+    .items[] as $o |
+    ($o.spec.jobTemplate.spec.template.spec // $o.spec.template.spec // $o.spec) as $p |
+    ($p.containers + $p.initContainers + $p.ephemeralContainers)[] as $c |
+    (($p.securityContext // {}) + ($c.securityContext // {})) as $s |
+    ([$o.status | (.containerStatuses + .initContainerStatuses + .ephemeralContainerStatuses)[]? |
+       select(.name==$c.name) | .user.linux][0]) as $user |
+    [$o.metadata.namespace+"/"+$o.kind+"/"+$o.metadata.name,$c.name,
+     (if $user then "\($user.uid):\($user.gid)" else "spec=\($s.runAsUser|flag):\($s.runAsGroup|flag)" end),
+     ($s.privileged|flag),($s.allowPrivilegeEscalation|flag),($s.readOnlyRootFilesystem|flag),
+     ($s.seccompProfile.type//"-"),(($s.capabilities.drop//[])|join(","))+"/"+(($s.capabilities.add//[])|join(",")),
+     (["hostNetwork","hostPID","hostIPC"] | map(select(. as $key | $p[$key])) | join(",")),
+     ([$c.ports[]?.hostPort | select(.!=null) | tostring] | join(",")),
+     ([$c.volumeMounts[]? as $m | $p.volumes[]? | select(.name==$m.name and .hostPath) |
+       .hostPath.path + (if $m.readOnly then ":ro" else ":rw" end)] | join(","))] | @tsv'
+  log "Compatibility warnings for existing Pods only. No labels are saved."
+  for ns in platform-lab argocd sealed-secrets logging monitoring; do
+    for level in baseline restricted; do
+      # Never propose a lower level for an already Restricted namespace.
+      if [[ $level == baseline && ($ns == sealed-secrets || $ns == platform-lab) ]]; then continue; fi
+      log "$ns $level:$minor"
+      lab_kubectl label namespace "$ns" --overwrite --dry-run=server \
+        "pod-security.kubernetes.io/enforce=$level" "pod-security.kubernetes.io/enforce-version=$minor" >/dev/null
+    done
+  done
+}
+
 shopt -s nullglob
 case "${1:-}" in
   validate-secrets | sealed-secrets-crd) sealed_chart "$1" ;;
   validate-kubernetes) validate_kubernetes ;;
+  pod-security) pod_security ;;
   validate-argocd) validate_argocd ;;
   validate-monitoring) validate_monitoring ;;
   validate-logging) validate_logging ;;
