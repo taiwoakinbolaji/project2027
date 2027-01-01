@@ -992,3 +992,117 @@ and matching hashes. A server restart interrupts the only API. Never discard
 a key or reverse flags against partially rewritten data. On failure preserve
 evidence and use the matched [backup set](https://docs.k3s.io/datastore/backup-restore).
 No datastore change is part of controller installation.
+
+### Verify operator credentials
+
+From the checkout root run `make credentials-status` after the [monitoring
+setup](monitoring.md#first-installation), a restore or an approved rotation.
+This read-only check uses the dedicated lab, [kubeseal](#install-kubeseal-and-authenticate-the-certificate)
+and operator files on this Mac. Use the deployed Git revision. The controller
+validates the checked-out ciphertext without exposing the verifier.
+The existing `make sealed-secrets-status` remains useful during bootstrap,
+before the monitoring Application is registered.
+
+- Require a current Synced condition for metrics-auth, matching bcrypt file,
+  managed and non-cascading annotations and no controlling owner. Check both
+  Prometheus and Alertmanager for HTTP 401 then 200.
+- Require matching Grafana bootstrap credentials and encryption key, a
+  consistent private netrc and a live administrator identity. [Grafana's
+  encryption key](https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/#secret_key)
+  protects stored settings. Moving the bootstrap password to Git would leave
+  SQLite unchanged because [Grafana initializes the login once](https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/#admin_password).
+  A second writer would compete with [recovery](monitoring.md#recover-grafana-access).
+- Expect three matching certificate/key pairs, valid server names and more
+  than 30 days before expiry. Check all node-exporter HTTPS targets. An
+  expired certificate, wrong endpoint or missing file requires investigation,
+  never an insecure bypass. Restore matching pairs or schedule renewal with
+  client trust changes. Keep [Argo CD TLS](argocd.md#renew-the-certificate)
+  available before GitOps starts on a replacement cluster.
+- Expect the anonymous Argo CD API request to return 401. A bootstrap Secret
+  warning concerns its presence only. Verify the replacement login in a fresh
+  browser session before any approved cleanup. Follow [sign-in](argocd.md#sign-in).
+  Keep signing keys, Redis authentication and admin state with Argo CD.
+
+### Protect the operator files
+
+Store these files separately from the sealing-key archive. This backup covers
+operator inputs for monitoring and Argo CD TLS. It excludes the Grafana database,
+Argo CD admin login, kubeconfig, signing keys and application volumes.
+Use the [registry backup procedure](#back-up-and-restore-the-key-registry)
+for sealing keys. Both images require separate unlock credentials. Save each in
+Keychain under its image filename and escrow separately before relying on it
+for Mac loss. Keep independent encrypted copies on approved offline storage.
+
+On a trusted Mac, use a fresh zsh terminal. Run `make credentials-status`
+first. After any credential or certificate change, create a new image using a
+new random password through the macOS prompt. Never overwrite an old backup.
+Stop if `hdiutil isencrypted` does not report YES.
+
+```sh
+umask 077
+set +x
+base="$HOME/.config/project2027"
+mkdir -p "$base/backups"
+chmod 700 "$base/backups"
+files=(monitoring/{monitoring.crt,monitoring.key,node.crt,node.key,grafana,secret-key,users,metrics,netrc}
+       argocd/{argocd.localhost.crt,argocd.localhost.key})
+image="$base/backups/operator-inputs-$(date -u +%Y%m%dT%H%M%SZ).dmg"
+mnt=$(mktemp -d)
+mnt=$(cd "$mnt" && pwd -P)
+hdiutil create -size 32m -fs HFS+ -volname OperatorInputs -encryption AES-256 "$image"
+chmod 600 "$image"
+hdiutil isencrypted "$image"
+```
+
+Mount privately, copy only the allowlist, detach, then verify every file
+against a fresh read-only mount. Require both detach operations and all
+eleven comparisons to succeed. Stop on failure and preserve the last good
+archive. If interrupted, check `mount` and detach any remaining mount.
+
+```sh
+(
+  set -e -o pipefail
+  hdiutil attach -nobrowse -owners on -mountpoint "$mnt" "$image"
+  trap 'hdiutil detach "$mnt"' EXIT
+  mount | grep -Fq " on $mnt "
+  chmod 700 "$mnt"
+  mkdir -m 700 "$mnt/monitoring" "$mnt/argocd"
+  for f in "${files[@]}"; do
+    test -f "$base/$f" && test ! -L "$base/$f" || exit 1
+    install -m 600 "$base/$f" "$mnt/$f"
+  done
+  hdiutil detach "$mnt"
+  hdiutil attach -readonly -nobrowse -owners on -mountpoint "$mnt" "$image"
+  for f in "${files[@]}"; do cmp -s "$base/$f" "$mnt/$f"; done
+  echo "Verified ${#files[@]} files"
+)
+```
+
+For recovery on a clean Mac only, define `base`, `mnt` and `files` as above.
+Set `image` to the verified existing image path. Restore before the [Argo CD
+certificate step](argocd.md#set-up-tls-once) and monitoring initialization.
+The following refuses existing directories. On partial failure preserve
+the recovered files and investigate before resuming.
+
+```sh
+(
+  set -e
+  hdiutil attach -readonly -nobrowse -owners on -mountpoint "$mnt" "$image"
+  trap 'hdiutil detach "$mnt"' EXIT
+  mkdir -p -m 700 "$base"
+  test ! -L "$base"
+  for dir in monitoring argocd; do
+    test ! -e "$base/$dir" && test ! -L "$base/$dir" || exit 1
+  done
+  mkdir -m 700 "$base/monitoring" "$base/argocd"
+  for f in "${files[@]}"; do
+    test -f "$mnt/$f" && test ! -L "$mnt/$f" || exit 1
+    install -m 600 "$mnt/$f" "$base/$f"
+    cmp -s "$base/$f" "$mnt/$f"
+  done
+)
+```
+
+Re-establish local certificate trust only after verifying the recovered
+certificates. Recheck `make credentials-status` after full bootstrap. Archive
+comparison tests file recovery. A replacement-cluster drill is separate.

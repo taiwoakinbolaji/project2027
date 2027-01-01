@@ -87,10 +87,13 @@ prepare_secrets() {
 
 # Compare in memory without decoding values or printing fingerprints.
 check_metrics_users() {
+  # Initial setup can encounter a legacy verifier before its approved adoption.
   mon get secret metrics-auth -o json |
-    jq -e --rawfile users "$private/users" '
+    jq -e --arg mode "${1:-bootstrap}" --rawfile users "$private/users" '
       .type=="Opaque" and .data=={users:($users|@base64)} and
-      (.metadata.ownerReferences|length)==0' >/dev/null ||
+      (.metadata.ownerReferences|length)==0 and ($mode=="bootstrap" or
+        (.metadata.annotations["sealedsecrets.bitnami.com/managed"]=="true" and
+         .metadata.annotations["sealedsecrets.bitnami.com/skip-set-owner-references"]=="true"))' >/dev/null ||
     die "Check metrics-auth against the protected local users file. Do not overwrite it."
 }
 
@@ -173,6 +176,81 @@ logging_enabled() {
   registered=$(lab_kubectl -n argocd get applications loki alloy --ignore-not-found -o name) ||
     die "Cannot determine logging Application registration."
   [[ -n $registered ]]
+}
+
+# A matching Secret alone does not prove that a login works. Check local
+# files, cluster contents and the actual consumers without showing values.
+check_tls_pair() {
+  local namespace=$1 name=$2 stem=$3 host=$4
+  lab_kubectl -n "$namespace" get secret "$name" -o json |
+    jq -e --rawfile cert "$stem.crt" --rawfile key "$stem.key" '
+      .type=="kubernetes.io/tls" and .data=={"tls.crt":($cert|@base64),"tls.key":($key|@base64)}' >/dev/null ||
+    die "Check $namespace/$name against the original operator backup."
+  openssl x509 -in "$stem.crt" -pubkey -noout |
+    cmp -s - <(openssl pkey -in "$stem.key" -passin pass: -pubout) ||
+    die "Mismatched key pair for $namespace/$name."
+  openssl verify -trusted "$stem.crt" -verify_hostname "$host" -purpose sslserver "$stem.crt" >/dev/null ||
+    die "Check the hostname and validity of $namespace/$name."
+  openssl x509 -in "$stem.crt" -noout -checkend 2592000 >/dev/null ||
+    die "Renew $namespace/$name within 30 days."
+  log "$namespace/$name matches, valid for more than 30 days."
+}
+
+check_credentials() {
+  set +x
+  require_tools openssl cmp curl ruby
+  local argo="$HOME/.config/project2027/argocd/argocd.localhost" host code nodes
+  ruby -e '
+    ARGV.each do |path|
+      st = File.lstat(path)
+      abort "Check ownership or permissions of #{path}" unless st.owned? &&
+        (st.mode & 0077).zero? && (st.directory? || (st.file? && st.size > 0))
+    end
+  ' "$private" "${argo%/*}" "$private"/{monitoring.crt,monitoring.key,node.crt,node.key,grafana,secret-key,metrics,users,netrc} "$argo".{crt,key}
+  check_tls_pair monitoring monitoring-tls "$private/monitoring" prometheus.localhost
+  check_tls_pair monitoring node-metrics-tls "$private/node" node-metrics.monitoring.svc
+  check_tls_pair argocd argocd-server-tls "$argo" argocd.localhost
+  write_netrc "$private/grafana" | cmp -s - "$private/netrc" ||
+    die "Client files differ. Inspect the recovery procedure before resetting any login."
+  mon get secret grafana-admin -o json |
+    jq -e --rawfile pw "$private/grafana" --rawfile key "$private/secret-key" '
+      .type=="Opaque" and .data=={"admin-user":("admin"|@base64),
+        "admin-password":($pw|@base64),"secret-key":($key|@base64)}' >/dev/null ||
+    die "Grafana bootstrap inputs differ. Preserve the encryption key and check the protected backup."
+  api grafana /api/user | jq -e '.login=="admin" and .isGrafanaAdmin==true' >/dev/null ||
+    die "Grafana rejected the saved admin login. See the monitoring recovery runbook."
+  log "Grafana bootstrap files and active admin login verified."
+  for host in prometheus alertmanager; do
+    code=$(curl -q --noproxy '*' --max-time 15 --cacert "$private/monitoring.crt" -sS -o /dev/null \
+      -w '%{http_code}' "https://$host.localhost:8443/-/ready")
+    [[ $code == 401 ]] || die "Expected a login challenge from $host, received HTTP $code."
+    code=$(curl -q --noproxy '*' --max-time 15 --cacert "$private/monitoring.crt" --netrc-file "$private/netrc" \
+      -sS -o /dev/null -w '%{http_code}' "https://$host.localhost:8443/-/ready")
+    [[ $code == 200 ]] || die "Check $host readiness and metrics authentication (HTTP $code)."
+  done
+  nodes=$(lab_kubectl get nodes -o json | jq '.items|length')
+  api prometheus '/api/v1/targets?state=active' |
+    jq -e --argjson n "$nodes" '[.data.activeTargets[] | select(.labels.job=="node-exporter")] |
+      length==$n and $n>0 and all(.[]; .health=="up" and (.scrapeUrl|startswith("https://")))' >/dev/null ||
+    die "Check node-exporter TLS scrapes with make monitoring-targets."
+  log "Metrics login challenges, authenticated access and HTTPS node scrapes verified."
+  code=$(curl -q --noproxy '*' --max-time 15 --cacert "$argo.crt" -sS -o /dev/null \
+    -w '%{http_code}' https://argocd.localhost:8443/api/v1/applications)
+  [[ $code == 401 ]] || die "Expected Argo CD to reject anonymous API access, received HTTP $code."
+  log "Argo CD TLS and anonymous access rejection verified."
+  # An authenticated Kubernetes API is required for validation. No keys
+  # or live Secret data are passed to the repository validators.
+  require_tools kubeseal
+  kubeseal --kubeconfig="$CONFIG" --context="$KUBE_CONTEXT" --controller-name=sealed-secrets \
+    --controller-namespace=sealed-secrets --validate <observability/prometheus/resources/metrics-auth.yaml ||
+    die "Check the controller proxy, strict identity and retained sealing keys."
+  log "Controller can decrypt the checked-out metrics-auth ciphertext."
+
+  local initial
+  initial=$(lab_kubectl -n argocd get secret argocd-initial-admin-secret --ignore-not-found -o name)
+  if [[ -n $initial ]]; then
+    warn "Argo CD initial admin Secret still exists. Review docs/runbooks/argocd.md#sign-in."
+  fi
 }
 
 check_target_coverage() {
@@ -277,7 +355,7 @@ case "$1" in
     mon get deploy,sts,ds,pods,pvc,ingress
     printf 'https://%s.localhost:8443/\n' prometheus grafana alertmanager
     ;;
-  sealed-secrets-status)
+  sealed-secrets-status | credentials-status)
     lab_kubectl -n argocd get application sealed-secrets -o json |
       jq -e '.status | {sync:.sync.status,health:.health.status} | select(.sync=="Synced" and .health=="Healthy")' ||
       die "Check the sealed-secrets Application sync and health."
@@ -285,14 +363,16 @@ case "$1" in
     # Never display controller errors, ciphertext or data from the generated Secret.
     credential=$(mon get sealedsecrets.bitnami.com metrics-auth --ignore-not-found -o json)
     if [[ -z $credential ]]; then
+      [[ $1 == sealed-secrets-status ]] || die "The metrics-auth SealedSecret is missing."
       log "Controller ready. metrics-auth has not been onboarded."
     else
       jq -e '.status.observedGeneration==.metadata.generation and
         any(.status.conditions[]?;.type=="Synced" and .status=="True")' <<<"$credential" >/dev/null ||
         die "Check metrics-auth reconciliation."
-      check_metrics_users
-      log "metrics-auth reconciled without owner and matches local users."
+      check_metrics_users managed
+      log "metrics-auth reconciled, protected from cascading deletion and matches local users."
     fi
+    if [[ $1 == credentials-status ]]; then check_credentials; fi
     ;;
   monitoring-targets)
     nodes=$(lab_kubectl get nodes -o json | jq '.items | length')

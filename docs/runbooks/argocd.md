@@ -148,6 +148,12 @@ Browsers with separate trust stores may require their own approval.
 
 ### Sign in
 
+For the complete lab, [`make credentials-status`](security-basics.md#verify-operator-credentials)
+verifies the TLS pair and checks unauthenticated API rejection. It does not
+attempt a password or infer whether the initial login still works.
+Keep the [operator backup](security-basics.md#protect-the-operator-files)
+current after certificate renewal.
+
 **First login.** With the cluster running and [TLS verified](#set-up-tls-once),
 open [Argo CD](https://argocd.localhost:8443). Run this from any directory
 in a fresh macOS Terminal. It selects the dedicated cluster and copies the
@@ -164,6 +170,26 @@ No output is expected on success. If you see an error, stop before pasting.
 Enter `admin` and press Command-V in the password field. After signing in,
 change the password under **User Info**, save it in your password manager
 and clear the clipboard with `pbcopy </dev/null`.
+
+**Retire the bootstrap password only after approval.** Keep the current
+session open while verifying the new admin login and the Application list
+in a private window. If that fails, stop and use the recovery procedure
+below. Once the new password is stored and verified, [Argo CD recommends
+removing the initial Secret](https://argo-cd.readthedocs.io/en/stable/getting_started/#4-login-using-the-cli).
+This permanently removes the old clipboard source. It does not rotate the
+current password. Never remove `argocd-secret`, Redis or TLS credentials.
+For this cleanup use the [target helpers](#check-the-target-and-install).
+
+```sh
+argo get secret argocd-initial-admin-secret --ignore-not-found -o name
+# Only if present and the verified cutover is explicitly approved.
+argo delete secret argocd-initial-admin-secret
+argo get secret argocd-initial-admin-secret --ignore-not-found -o name
+```
+
+Expect the name before removal and empty output afterwards. Confirm a fresh
+login again. If access is lost, recover the admin account using the procedure
+below. Do not restore or reuse the retired bootstrap password.
 
 **Later logins.** Use the password from your password manager. The Secret
 holds only the initial password and may have been removed after rotation.

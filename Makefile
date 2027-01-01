@@ -6,7 +6,7 @@ LIFECYCLE := preflight up status down infra-up cluster-create cluster-start clus
 MANIFESTS := validate-secrets sealed-secrets-crd \
              validate-kubernetes validate-helm render-helm validate-argocd validate-monitoring validate-logging
 ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard argocd-diff argocd-verify argocd-diagnose
-MONITORING := sealed-secrets-status monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-alerts monitoring-resources \
+MONITORING := credentials-status sealed-secrets-status monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-alerts monitoring-resources \
               monitoring-diagnose monitoring-forward monitoring-reset-grafana logging-init logging-status tracing-status
 .PHONY: $(ARGOCD) $(MONITORING)
 .PHONY: check-secrets help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
@@ -51,7 +51,8 @@ help-all: help
 	  '  make argocd-diagnose      Inspect Nginx sync, rollout, endpoints and events' \
 	  '  make argocd-dashboard     Fallback tunnel only. Normally open https://argocd.localhost:8443' \
 	  '' \
-	  'Sealed Secrets' \
+	  'Credentials and Sealed Secrets' \
+	  '  make credentials-status   Verify local logins, TLS pairs, expiry and reconciliation' \
 	  '  make validate-secrets     Check controller, permissions and encrypted manifests' \
 	  '  make sealed-secrets-crd   Print the verified upstream CRD for bootstrap' \
 	  '  make sealed-secrets-status Check controller and reconciliation health' \
