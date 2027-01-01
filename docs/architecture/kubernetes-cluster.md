@@ -194,6 +194,9 @@ bindings. Treat those as sensitive system identities. The
   can have Pod creation rights and still fail Pod Security or quota checks.
   [K3s Secrets encryption](https://docs.k3s.io/cli/secrets-encrypt) reported
   disabled. Treat datastore copies and VM backups as sensitive.
+  [Sealed Secrets](../runbooks/security-basics.md#sealed-secrets) protects Git
+  inputs. Private keys and generated Secrets still depend on RBAC, node
+  isolation and the same K3s datastore boundary.
 - **Runtime.** Of the 51 accounts, 47 left automount unset, three enabled
   it and one disabled it. The [Pod setting takes precedence](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
   CoreDNS, metrics-server, local-path-provisioner and Traefik had projected

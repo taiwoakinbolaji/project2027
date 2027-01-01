@@ -86,6 +86,13 @@ manifests. Only the reader belongs in `platform-lab`. Admission and traffic
 tests use a disposable `security-lab`. Use dummy data only.
 The other learning exercises remain manual. Preserve any claims before namespace cleanup.
 
+[Sealed Secrets](docs/runbooks/security-basics.md#sealed-secrets) runs as a
+dedicated Argo CD Application. Use `make validate-secrets` offline and
+`make sealed-secrets-status` on the lab. Keep private keys and recovery
+copies outside Git. Monitoring syncs the encrypted Traefik verifier
+for Prometheus and Alertmanager. Recover keys and local login files before
+registering monitoring on a rebuilt cluster.
+
 ## Local monitoring
 
 For [centralised logging](docs/runbooks/monitoring.md#centralised-logging),
@@ -147,7 +154,7 @@ traffic can leave the verdict unknown. See the [SLO runbook](docs/runbooks/monit
 
 Prometheus stores time series and evaluates rules. The Operator reconciles
 its configuration and StatefulSets. ServiceMonitors select Services and
-their endpoints. PodMonitors select Argo CD, Traefik, Loki, Alloy and Tempo
+their endpoints. PodMonitors select Argo CD, Traefik, Loki, Alloy, Tempo and Sealed Secrets
 metrics ports directly. Definitions must be in monitoring with
 `release: monitoring`. Node Exporter measures each Linux node, kubelets
 report container usage, and kube-state-metrics reports Kubernetes object
@@ -249,8 +256,8 @@ read-only jobs use no cluster credentials and deploy nothing.
 
 | GitHub check | Local command | Scope |
 | --- | --- | --- |
-| YAML lint | `make validate-yaml` | Repository YAML using [our lint rules](.yamllint.yaml), including the workflow itself |
-| Kubernetes schemas | `make validate-kubernetes`, `make validate-helm`, `make validate-argocd`, `make validate-monitoring`, `make validate-logging` | Check applications, namespace policies, [manual exercises](tests/kubernetes/), the bootstrap chart, version-matched CRD schemas, RBAC, monitoring routes, rules and native logging and tracing configurations |
+| YAML lint | `make check-secrets`, `make validate-yaml` | Kubernetes credential policy, redacted Gitleaks history scan in CI and repository YAML using [our lint rules](.yamllint.yaml), including the workflow itself |
+| Kubernetes schemas | `make validate-kubernetes`, `make validate-helm`, `make validate-argocd`, `make validate-secrets`, `make validate-monitoring`, `make validate-logging` | Check applications, namespace policies, [manual exercises](tests/kubernetes/), the bootstrap chart, version-matched CRD schemas, RBAC, monitoring routes, rules and native logging and tracing configurations |
 
 From the checkout root on macOS, install missing tools and check versions
 against the [tested baseline](docs/runbooks/infrastructure-setup.md#1-install-tools-and-clone).
@@ -501,7 +508,7 @@ Empty directories are reserved for planned work. Git retains them via `.gitkeep`
 | `bootstrap/` | Install the minimum components needed to start GitOps on a new cluster. |
 | [`environments/local/`](environments/local/) | Define namespace governance, Argo CD access, project policy and applications for the local K3d cluster. |
 | `environments/development/`, `environments/staging/`, `environments/production/` | Reserve configuration for future deployment environments. These folders provision no infrastructure. |
-| `platform/` | Reserve space for cert-manager, external-secrets and ingress configuration. K3s currently manages Traefik. |
+| `platform/` | Hold Sealed Secrets controller values and reserve future service directories. K3s currently manages Traefik. |
 | `observability/` | Configure metrics, logs, traces, discovery, traffic policy and TLS routes. |
 | `applications/` | Package workloads with Kustomize or [Helm](#helm-packaging), including their Service and Ingress. |
 | `scripts/` | Automate repeatable setup, inspection and maintenance tasks. |

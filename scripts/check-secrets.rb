@@ -24,7 +24,8 @@ def check_object(obj, name)
             "sealedsecrets.bitnami.com/skip-set-owner-references" => "true"}
   raise "identity" unless obj["apiVersion"] == "bitnami.com/v1alpha1" &&
     (obj.keys - %w[apiVersion kind metadata spec]).empty? &&
-    meta == identity.merge("annotations" => {"argocd.argoproj.io/sync-options" => "Prune=false,Delete=false"}) &&
+    meta == identity.merge("annotations" => {"argocd.argoproj.io/sync-wave" => "-2",
+      "argocd.argoproj.io/sync-options" => "Prune=false,Delete=false"}) &&
     template == {"metadata" => identity.merge("annotations" => safety), "type" => "Opaque"} &&
     spec.keys.sort == %w[encryptedData template] && spec.fetch("encryptedData").keys == ["users"]
   # Envelope framing is only a sanity check. kubeseal --validate with

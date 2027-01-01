@@ -205,7 +205,7 @@ Git restores definitions. Workload data requires separate backups.
 
 After verifying Argo CD and Nginx, follow the [monitoring runbook](monitoring.md)
 from protected main. Install the matching Operator CRDs before registering
-the second Application. Never bulk-apply the Applications directory.
+monitoring. Bootstrap Sealed Secrets after namespace creation, before monitoring sync. Never bulk-apply the Applications directory.
 The monitoring Application loads both [stack](../../observability/prometheus/values.yaml)
 and [Grafana](../../observability/grafana/values.yaml) settings. Install Grafana
 only through this Application. For an existing installation with one values
@@ -225,6 +225,15 @@ sufficient requests. Missing daily results during warm-up are expected.
 Run `make monitoring-alerts` and verify Watchdog reaches the heartbeat
 receiver. See [alerting](monitoring.md#alerting) for the one-time Secret
 prerequisite on existing installations and before future routing merges.
+
+### Install the sealing controller
+
+With the monitoring namespace Active, follow [Sealed Secrets](security-basics.md#sealed-secrets).
+Install its CRD and scoped access first. Recover existing keys before registering
+the Application on a replacement cluster. Verify certificate access and controller
+health before admitting any encrypted credentials. Never discard the existing
+protected monitoring files when rebuilding. Check the additional scrape with
+`make monitoring-targets`.
 
 ## 6. Collect container logs
 

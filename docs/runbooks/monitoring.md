@@ -55,6 +55,16 @@ and private inputs. The Grafana claim waits for its first consumer.
 k apply --server-side --field-manager=project2027-crds -f "$crds"
 k wait --for=condition=Established --timeout=90s -f "$crds"
 k apply -f environments/local/monitoring/namespace.yaml
+```
+
+**Stop before continuing.** Restore the protected local monitoring directory.
+Follow [Sealed Secrets](security-basics.md#sealed-secrets) through controller
+bootstrap, key recovery, CLI setup and certificate checks. Validate the
+committed metrics-auth ciphertext against the restored controller. A new key
+or a new password cannot recover the existing login. For an independent lab
+follow the resealing procedure before registering monitoring.
+
+```sh
 k apply -f environments/local/monitoring/access.yaml
 make monitoring-init
 m get pvc
@@ -74,7 +84,7 @@ for project `monitoring`. The public Helm repository needs no credentials.
 
 Create the Application paused once. Wait for comparison and inspect its
 resource list and the Argo CD diff. Expect only new namespaced objects in
-monitoring, no conflicting owners, credentials, RBAC or deletion requests.
+monitoring, one protected SealedSecret, no conflicting owners, plaintext Secrets, RBAC or deletion requests.
 
 ```sh
 k patch --local -f environments/local/applications/monitoring.yaml --type=merge \
@@ -84,7 +94,7 @@ a get application monitoring -o json | jq '.status | {sync,conditions,resources}
 
 If the comparison is clean apart from missing new resources, activate the
 reviewed policy. A first apply can warn about a missing last-applied annotation.
-Argo CD applies NetworkPolicy and authentication middleware first, then
+Argo CD reconciles the verifier before the authentication middleware, then
 renders the stack and routes. The Operator creates both StatefulSets.
 Never run Helm install for this stack.
 
@@ -186,6 +196,10 @@ For a data source failure after successful authentication, verify the
 Never paste a password into a command argument, ticket or Git.
 
 ### Metrics access
+
+The [strict metrics-auth SealedSecret](../../observability/prometheus/resources/metrics-auth.yaml)
+contains the bcrypt verifier. Keep the password and client files private.
+See [adoption and rollback](security-basics.md#adopting-metrics-authentication).
 
 Traefik BasicAuth protects Prometheus and Alertmanager. The name observer grants no special
 read-only role. Treat Alertmanager access as sensitive because a user can
@@ -375,7 +389,7 @@ min(count_over_time(up[15m]))
 ```
 
 Compare discovered and successful scrapes by job. Expect 21 targets in 10 jobs
-before [logging](#centralised-logging), 25 in 12 jobs after logging and 26 in 13 jobs with Tempo. The third expression lists failed targets. The fourth flags
+before [logging](#centralised-logging), 25 in 12 jobs after logging and 26 in 13 jobs with Tempo. Add one job and one target after [Sealed Secrets](security-basics.md#sealed-secrets) bootstrap. The third expression lists failed targets. The fourth flags
 repeated job, instance and path combinations for inspection. If an entire job
 disappears it has no series to compare with zero. The fifth returns
 1 only if the Traefik series is missing. Check monitor selectors, ports
@@ -384,7 +398,7 @@ The last two check coverage for series present in each window.
 At 30 seconds expect about 10 and 30 samples respectively. A scrape failure
 still records an up sample. Gaps after sleep or a restart can distort rates.
 
-There are eight ServiceMonitors and four [PodMonitors](../../observability/prometheus/resources/targets.yaml).
+There are eight ServiceMonitors and five [PodMonitors](../../observability/prometheus/resources/targets.yaml).
 The six kubelet targets are three nodes times two paths, /metrics and
 /metrics/cadvisor. Use `make monitoring-targets` to check unique URLs,
 including separate reloader ports. Each node must provide both kubelet
@@ -831,6 +845,7 @@ points for this small lab, not service-level commitments.
 | PrometheusMemoryPressure | Working set above 85% of a positive limit for 10m. Compare head series and query load before resizing. The observed six-hour peak was about 292Mi of 1536Mi. |
 | ArgoCDApplicationNotReady | Degraded, missing or unknown health, unknown sync, drift, or failed/error phase for 10m. Stable application labels tolerate normal rollout transitions. Review the operation and diff. |
 | PlatformTelemetryMissing | Five minutes without a selected exporter job or any Argo CD application series. Check PodMonitor and ServiceMonitor discovery. Compare individual replica counts with `make monitoring-targets`. |
+| SealedSecretReconciliationFailed | A Synced condition has been false or unknown for five minutes. Follow [safe diagnostics](security-basics.md#sealed-secrets) before retrying. |
 | AlloyLogDeliveryLoss | Warning if Alloy writer drops increased over 10m and the condition lasts 2m. A single loss can keep the rolling condition true. Inspect [log delivery](#query-and-diagnose-logs), rejections and disk. Excludes intentional processing drops. An absent writer series requires separate discovery checks. |
 | TraefikBackendHighErrorRate | Critical if over 10% of requests return 5xx. Split by code and backend and check ready endpoints. |
 | TraefikBackendSlowRequests | Warning if over 10% exceed the measured five-second histogram bucket. Inspect resource pressure and upstream response time. |
@@ -1541,8 +1556,10 @@ ingestion and four added scrape targets. Use the [recovery guide](#recover-grafa
 [Alloy](../../observability/alloy/values.yaml) uses the node name from the
 Downward API. It matches only local
 `/var/log/pods/<namespace>_<pod>_<uid>/<container>/<restart>.log` files
-in kube-system, argocd, monitoring and platform-lab. This covers Traefik,
+in kube-system, argocd, monitoring, platform-lab and sealed-secrets. This covers Traefik,
 CoreDNS, Argo CD, Prometheus, Grafana, Alertmanager and Nginx when they emit.
+For sealed-secrets only, Alloy replaces the entire message with a fixed event
+marker before forwarding. Inspect metrics for the result of reconciliation.
 K3s processes outside pods and the logging stack itself are excluded.
 There is no second scrape through /var/log/containers or the Kubernetes API.
 

@@ -78,6 +78,19 @@ spec:
             description: 'Check monitor selectors, endpoints and source metrics. Missing series can hide failures.'
             dashboard_url: *dashboard
             runbook_url: *guide
+        # Reconciliation can fail while the controller is running and scraped.
+        # Retain only the job label. Never copy credential names into alerts.
+        - alert: SealedSecretReconciliationFailed
+          expr: |
+            min by (job) (
+              sealed_secrets_controller_condition_info{job="monitoring/sealed-secrets",condition="Synced"}
+            ) < 1
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: 'A sealed credential has not reconciled'
+            description: 'Check generation, strict identity, retained keys and controller permissions.'
+            runbook_url: https://github.com/taiwoakinbolaji/project2027/blob/main/docs/runbooks/security-basics.md#sealed-secrets
         # Healthy scrapes and successful writes from other nodes can hide
         # permanent loss at one sender. Ignore intentional processing drops.
         - alert: AlloyLogDeliveryLoss

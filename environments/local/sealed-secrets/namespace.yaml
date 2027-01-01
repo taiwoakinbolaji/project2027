@@ -27,3 +27,8 @@ spec:
           podSelector:
             matchLabels: {app.kubernetes.io/name: prometheus}
       ports: [{port: 8081, protocol: TCP}]
+    # Remote agent Pods see the API server's Flannel interface, not its
+    # Docker IP. Recheck the server route before applying on a new cluster.
+    - from:
+        - ipBlock: {cidr: 10.42.0.0/32}
+      ports: [{port: 8080, protocol: TCP}]
