@@ -27,6 +27,15 @@ certificate() {
     -addext extendedKeyUsage=serverAuth -keyout "$private/$1.key" -out "$private/$1.crt"
 }
 
+# One format for first installation and recovery. This file is private to the lab.
+write_netrc() {
+  local app
+  for app in prometheus alertmanager; do
+    printf 'machine %s.localhost login observer password %s\n' "$app" "$(<"$private/metrics")"
+  done
+  printf 'machine grafana.localhost login admin password %s\n' "$(<"$1")"
+}
+
 # No password in Git, shell arguments or command output. Create once. A
 # partial failure can be resumed with the same complete local directory.
 prepare_secrets() {
@@ -44,15 +53,7 @@ prepare_secrets() {
     openssl rand -hex 24 | tr -d '\n' >"$private/grafana"
     openssl rand -hex 32 | tr -d '\n' >"$private/secret-key"
     htpasswd -niB -C 10 observer <"$private/metrics" >"$private/users"
-    for app in prometheus alertmanager grafana; do
-      user=observer
-      file=metrics
-      if [[ $app == grafana ]]; then
-        user="admin"
-        file=grafana
-      fi
-      printf 'machine %s.localhost login %s password %s\n' "$app" "$user" "$(<"$private/$file")"
-    done >"$private/netrc"
+    write_netrc "$private/grafana" >"$private/netrc"
   fi
   for file in monitoring.{key,crt} node.{key,crt} metrics grafana secret-key users netrc; do
     [[ -s "$private/$file" && ! -L "$private/$file" ]] || die "Missing private input: $file. Recover before continuing."
@@ -87,8 +88,93 @@ create_if_missing() {
 }
 
 api() {
-  curl --noproxy '*' --netrc-file "$private/netrc" --cacert "$private/monitoring.crt" \
+  curl -q --noproxy '*' --netrc-file "${3:-$private/netrc}" --cacert "$private/monitoring.crt" \
     --max-time 15 -fsS "https://$1.localhost:8443$2"
+}
+
+# Patch one key only. Never put a password in argv or a last-applied annotation.
+patch_grafana_password() {
+  jq -n --rawfile password "$1" '{data:{"admin-password":($password|@base64)}}' |
+    mon patch secret grafana-admin --type=merge --patch-file=/dev/stdin --dry-run="$2" -o name 2>/dev/null ||
+    die "Grafana Secret patch failed (dry-run=$2). Check RBAC and preserve the staged credentials."
+}
+
+reset_grafana() {
+  set +x
+  local next="$private/.grafana-reset" file
+  [[ ${CONFIRM:-} == "$LAB" ]] || die "Read docs/runbooks/monitoring.md#recover-grafana-access before confirming a password reset."
+  [[ -d $private && -O $private && ! -L $private ]] || die "Check the private directory."
+  for file in grafana metrics netrc secret-key monitoring.crt; do
+    [[ -s $private/$file && -O $private/$file && ! -L $private/$file ]] || die "Recover the original private $file first."
+  done
+  mon get secret grafana-admin -o json |
+    jq -e --rawfile key "$private/secret-key" '
+      .data["admin-user"]==("admin"|@base64) and .data["secret-key"]==($key|@base64)
+    ' >/dev/null || die "Unexpected Grafana user or encryption key. Check the original backup."
+  mon get deployment monitoring-grafana -o json |
+    jq -e '.status.readyReplicas==1 and any(.spec.template.spec.volumes[];
+      .persistentVolumeClaim.claimName=="grafana-data")' >/dev/null || die "Check Grafana readiness and storage."
+  api grafana /api/health | jq -e '.database=="ok"' >/dev/null || die "Check the Grafana database."
+
+  # Keep the staged files if interrupted. A retry must use the same password
+  # until SQLite, the Secret and both local clients agree.
+  if [[ ! -e $next && ! -L $next ]]; then
+    write_netrc "$private/grafana" | cmp -s - "$private/netrc" ||
+      die "Unexpected netrc contents. Preserve custom entries and reconcile the lab files first."
+    mkdir -m 700 "$next"
+    openssl rand -hex 24 | tr -d '\n' >"$next/grafana"
+  fi
+  [[ -d $next && -O $next && ! -L $next && -f $next/grafana && ! -L $next/grafana && ! -L $next/netrc ]] ||
+    die "Inspect the interrupted private reset."
+  if [[ $(wc -c <"$next/grafana") -ne 48 ]] || ! grep -Eq '^[0-9a-f]{48}$' "$next/grafana"; then
+    die "Incomplete staged password. Stop and inspect the private reset."
+  fi
+  write_netrc "$next/grafana" >"$next/netrc"
+  patch_grafana_password "$next/grafana" server
+  mon exec -i deployment/monitoring-grafana -c grafana --request-timeout=60s -- \
+    /usr/share/grafana/bin/grafana cli --homepath /usr/share/grafana --config /etc/grafana/grafana.ini \
+    admin reset-admin-password --password-from-stdin <"$next/grafana" >/dev/null 2>&1 ||
+    die "Grafana CLI reset failed. Check the pod, database and CLI before retrying."
+  api grafana /api/user "$next/netrc" | jq -e '.login=="admin" and .isGrafanaAdmin==true' >/dev/null ||
+    die "New login not verified. Preserve the staged files and check the runbook."
+  patch_grafana_password "$next/grafana" none
+  mv "$next/netrc" "$private/netrc"
+  mv "$next/grafana" "$private/grafana"
+  rmdir "$next"
+  log "Verified Grafana admin login and updated the private credentials."
+}
+
+grafana_health() {
+  api grafana "/api/datasources/uid/$1/health" |
+    jq -er --arg uid "$1" 'select(.status=="OK") | "Grafana → \($uid) OK"' ||
+    die "Grafana → $1 failed. For HTTP 401 see docs/runbooks/monitoring.md#recover-grafana-access."
+}
+
+# Distinguish first installation from missing jobs after logging is registered.
+logging_enabled() {
+  local registered
+  registered=$(lab_kubectl -n argocd get applications loki alloy --ignore-not-found -o name) ||
+    die "Cannot determine logging Application registration."
+  [[ -n $registered ]]
+}
+
+check_target_coverage() {
+  local nodes=$1 logging=$2
+  jq -er --argjson nodes "$nodes" --argjson logging "$logging" '
+    .data.activeTargets |
+    (sort_by(.labels.job)[] | [.labels.job,.scrapeUrl,.health] | @tsv),
+    (group_by(.labels.job) | map({key:.[0].labels.job,value:length}) | from_entries) as $jobs |
+    ({"apiserver":1,"kube-state-metrics":1,"node-exporter":$nodes,
+      "kubelet":($nodes*2),"lab-prometheus":2,"lab-alertmanager":2,"lab-operator":1,
+      "monitoring-grafana":1,"monitoring/argocd":3,"monitoring/traefik":1}
+      + if $logging then {"monitoring/loki":1,"monitoring/alloy":$nodes} else {} end) as $expected |
+    if ($jobs | contains($expected) | not) then error("Check missing jobs or replica counts: \($jobs)")
+    elif ([.[] | .labels | select(.job=="kubelet")] | group_by(.node) |
+      length!=$nodes or any(.[]; .[0].node==null or (map(.metrics_path)|sort)!=["/metrics","/metrics/cadvisor"]))
+      then error("Expected kubelet and cAdvisor metrics for each node")
+    elif (unique_by(.scrapeUrl)|length)!=length then error("Duplicate scrape URLs")
+    elif all(.[]; .health=="up") then "\(length) targets up"
+    else error("Wait for first scrapes or investigate down targets") end'
 }
 
 case "$1" in
@@ -113,6 +199,8 @@ case "$1" in
   logging-status)
     lab_kubectl -n argocd get applications loki alloy
     lab_kubectl -n logging get sts,ds,pods,pvc -o wide
+    lab_kubectl -n logging get pvc storage-loki-0 -o json |
+      jq -e '.status.phase=="Bound"' >/dev/null || die "Loki storage is not Bound."
     nodes=$(lab_kubectl get nodes -o json | jq '.items | length')
     lab_kubectl -n logging get pods -l app.kubernetes.io/name=alloy -o json |
       jq -e --argjson n "$nodes" '
@@ -127,6 +215,7 @@ case "$1" in
       die "No measured ingestion. Allow two scrapes, then inspect logging targets and forwarding."
     ;;
   monitoring-init) prepare_secrets ;;
+  monitoring-reset-grafana) reset_grafana ;;
   monitoring-alerts)
     # No annotations, raw configuration or receiver credentials in the output.
     api prometheus /api/v1/alerts |
@@ -144,25 +233,15 @@ case "$1" in
     printf 'https://%s.localhost:8443/\n' prometheus grafana alertmanager
     ;;
   monitoring-targets)
-    # A completely missing job never appears as DOWN. Check expected
-    # coverage and distinguish kubelet /metrics from /metrics/cadvisor.
     nodes=$(lab_kubectl get nodes -o json | jq '.items | length')
-    api prometheus '/api/v1/targets?state=active' |
-      jq -er --argjson nodes "$nodes" '
-        .data.activeTargets |
-        (sort_by(.labels.job)[] | [.labels.job,.scrapeUrl,.health,.lastError] | @tsv),
-        (group_by(.labels.job) | map({key:.[0].labels.job,value:length}) | from_entries) as $jobs |
-        if ($jobs | contains({"apiserver":1,"kube-state-metrics":1,"node-exporter":$nodes,
-          "kubelet":($nodes*2),"lab-prometheus":2,"lab-alertmanager":2,"lab-operator":1,
-          "monitoring-grafana":1,"monitoring/argocd":3,"monitoring/traefik":1}) | not)
-        then error("Check missing jobs or replica counts: \($jobs)")
-        elif (unique_by(.scrapeUrl)|length)!=length then error("Duplicate scrape URLs")
-        elif all(.[]; .health=="up") then "\(length) targets up"
-        else error("Wait for first scrapes or investigate down targets") end'
-    api prometheus /api/v1/alertmanagers | jq -e '.data.activeAlertmanagers | select(length>0)'
+    logging=false
+    if logging_enabled; then logging=true; fi
+    api prometheus '/api/v1/targets?state=active' | check_target_coverage "$nodes" "$logging"
+    api prometheus /api/v1/alertmanagers | jq -er '.data.activeAlertmanagers | select(length>0) | "Alertmanager discovered"'
     api alertmanager /-/ready
     printf '\n'
-    api grafana /api/datasources/uid/prometheus/health | jq -e 'select(.status=="OK")'
+    grafana_health prometheus
+    if $logging; then grafana_health loki; fi
     ;;
   monitoring-resources)
     for ns in monitoring logging; do

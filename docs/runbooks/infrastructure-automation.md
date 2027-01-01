@@ -77,6 +77,7 @@ These targets always use the dedicated client, even if the shell selects a diffe
 | `make cluster-start` | For an existing stopped cluster, run `k3d cluster start project2027 --wait --timeout 5m`. | Resumes or verifies the existing cluster, repairs access and waits for health. Missing cluster fails. |
 | `make cluster-stop` | Run `k3d cluster stop project2027` and recheck inventory. | Cluster retained, VM still available. Already stopped or absent is a no-op. |
 | `make kubeconfig` | On a running dedicated cluster, stage a `k3d kubeconfig merge` and verify the result as described below. | Adds or refreshes the project entry without switching an unrelated selection. No cluster restart. |
+| `make monitoring-reset-grafana` | Rotate the original lab administrator password after explicit confirmation. | Follow [Grafana recovery](monitoring.md#recover-grafana-access) and verify both data sources. |
 
 ### Destructive operations
 

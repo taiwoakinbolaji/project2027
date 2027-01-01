@@ -119,6 +119,8 @@ API server · kubelets/cAdvisor · Node Exporter · kube-state-metrics · platfo
 The Mac resolves these names to loopback. Verify the local TLS certificate
 before trusting it. The [runbook](docs/runbooks/monitoring.md#private-access)
 uses explicit certificate trust and local credentials outside Git.
+For a stale Grafana login use the [admin recovery procedure](docs/runbooks/monitoring.md#recover-grafana-access)
+to keep the database, bootstrap Secret and local client credentials aligned.
 
 Start with the [platform overview](https://grafana.localhost:8443/d/project2027-platform).
 Use its seven upstream links to investigate a node, namespace, workload or
@@ -132,7 +134,7 @@ traffic can leave the verdict unknown. See the [SLO runbook](docs/runbooks/monit
 
 Prometheus stores time series and evaluates rules. The Operator reconciles
 its configuration and StatefulSets. ServiceMonitors select Services and
-their endpoints. PodMonitors select the existing Argo CD and Traefik
+their endpoints. PodMonitors select Argo CD, Traefik, Loki and Alloy
 metrics ports directly. Definitions must be in monitoring with
 `release: monitoring`. Node Exporter measures each Linux node, kubelets
 report container usage, and kube-state-metrics reports Kubernetes object
@@ -143,8 +145,8 @@ to find a workload shortfall. See the [verified PromQL guide](docs/runbooks/moni
 for recorded metrics, resource ratios, restart counters, latency percentiles
 and scrape costs.
 
-Single replicas plus three exporter pods request about 430m CPU and 1104Mi
-memory including reloaders and proxies. All nodes share **one** 4 CPU,
+Monitoring requests 430m CPU and 1104Mi including reloaders and proxies.
+Logging adds 175m CPU and 448Mi across all three nodes. All nodes share **one** 4 CPU,
 8 GiB VM. Prometheus has a 5Gi claim and expires blocks at 3d or 3GB,
 leaving room for the WAL and compaction. Grafana keeps SQLite on 1Gi.
 Claims survive normal workload replacement. Node loss or deletion of
@@ -157,10 +159,12 @@ rules or staging a routing Secret. Slack and email remain inactive.
 
 Run `make monitoring-status` for both revisions, component readiness, PVCs
 and URLs. Use `make monitoring-targets` to find failed scrapes and check the
-two internal connections. If a job is missing check selectors and ports.
+Alertmanager connection and Grafana data sources. Check selectors and ports for missing jobs.
 For pod failures inspect `make monitoring-diagnose` and check pressure with
-`make monitoring-resources`. Before upgrading, back up both stores, check
-CRD compatibility, run `make validate-monitoring` and follow the
+`make monitoring-resources`. Review [resource efficiency](docs/runbooks/monitoring.md#review-resource-efficiency)
+and [verify retention](docs/runbooks/monitoring.md#verify-loki-retention) after the window elapses.
+Before upgrading, back up all three stores, check CRD compatibility,
+run `make validate` and follow the
 [upgrade and recovery sequence](docs/runbooks/monitoring.md#upgrade-and-recover).
 
 ## Planned work

@@ -108,28 +108,85 @@ private="$HOME/.config/project2027/monitoring"
 openssl x509 -in "$private/monitoring.crt" -noout -dates -fingerprint -sha256
 for host in prometheus grafana alertmanager; do
   dscacheutil -q host -a name "$host.localhost"
-  curl --noproxy '*' --cacert "$private/monitoring.crt" -sS -o /dev/null \
+  curl -q --noproxy '*' --cacert "$private/monitoring.crt" -sS -o /dev/null \
     -w "$host %{http_code}\n" "https://$host.localhost:8443/"
 done
-make monitoring-targets
 ```
 
-Expect loopback, two 401s and Grafana redirecting to login. The target
-check uses the local netrc and certificate, checks job counts, unique URLs,
-Alertmanager discovery and readiness, and Grafana's Prometheus data source.
-For browser use verify the fingerprint and trust only the matching certificate
-for SSL in your login Keychain if appropriate. Never disable TLS verification.
-On a private Mac with clipboard sharing disabled, copy one password at a time.
-Clear the clipboard after each paste.
+Expect loopback, two 401s and Grafana redirecting to login. Verify the
+fingerprint before trusting the certificate for SSL in your login Keychain.
+Keep TLS verification enabled. On a private Mac with clipboard sharing
+disabled, copy one password at a time and clear the clipboard after pasting.
 
 ```sh
 pbcopy < "$private/metrics"    # observer for Prometheus and Alertmanager
 pbcopy < /dev/null
-pbcopy < "$private/grafana"    # admin for Grafana
+pbcopy < "$private/grafana"    # admin at bootstrap or after a synchronised reset
 pbcopy < /dev/null
 ```
 
-BasicAuth authenticates the user. The name observer grants no special
+Grafana stores login changes in SQLite on `grafana-data`. The Kubernetes
+Secret and local bootstrap file can still agree after you change your
+password. Use your current password for the browser. Initialization
+preserves the existing database and cannot reset that login.
+
+Run `make monitoring-targets` for the complete client check. For a Grafana
+401 after successful Alertmanager readiness, follow the recovery steps below.
+
+### Recover Grafana access
+
+The Grafana password file feeds the private netrc used by
+`make monitoring-targets`. Changing the password only in the browser
+leaves the CLI and bootstrap Secret behind. Use the recovery command for
+an **approved** reset of this lab’s original admin (user ID 1). This
+replaces the existing password. You may need to sign in again.
+
+First confirm that the API, database and original claim are healthy.
+Reuse the functions from [first installation](#first-installation).
+
+```sh
+make status
+m get deploy monitoring-grafana
+m get pvc grafana-data
+curl -q --noproxy '*' --cacert "$private/monitoring.crt" -fsS \
+  https://grafana.localhost:8443/api/health | jq -e '.database=="ok"'
+```
+
+Expect one Ready replica, the original Bound claim and true. Check TLS,
+routing and backend failures before resetting anything. Keep an encrypted
+backup of the private directory, including the original encryption key.
+Run from the repository root with shell tracing off.
+
+```sh
+make monitoring-reset-grafana CONFIRM=project2027
+make monitoring-targets
+```
+
+The script generates a random password in a private staging directory,
+dry-runs a single-key Secret patch and sends the password to the
+[Grafana CLI](https://grafana.com/docs/grafana/latest/administration/cli/)
+over stdin. It verifies the new administrator login against the running
+database, patches only `admin-password` and updates the two private files.
+No redeploy or database deletion is needed. The running pod may retain its
+original bootstrap environment until replacement. SQLite is authoritative.
+
+Expect the verified login message, healthy targets, Alertmanager discovery
+and readiness, then Grafana reporting OK for Prometheus and, once logging
+is registered, Loki. Use [private access](#private-access) to copy the
+synchronised password for the browser. Refresh your private backup.
+
+If interrupted, keep `$private/.grafana-reset` private and intact. Fix the
+reported cause and rerun the confirmed command to finish with the same
+password. Never restore just an old password file against a changed
+database. For an unexpected user, key, custom netrc or claim, stop and
+reconcile with the original lab backup. For a 403 check permissions.
+For a data source failure after successful authentication, verify the
+[proxy health](#inspect-the-data-path-and-queries) and Service endpoints.
+Never paste a password into a command argument, ticket or Git.
+
+### Metrics access
+
+Traefik BasicAuth protects Prometheus and Alertmanager. The name observer grants no special
 read-only role. Treat Alertmanager access as sensitive because a user can
 silence alerts. Prometheus admin API is off. NetworkPolicy permits ingress
 from Traefik to the three UI ports, Grafana to Prometheus and Prometheus to
@@ -214,7 +271,7 @@ Traefik terminates HTTPS. Grafana proxies the read-only configured
 data source UID `prometheus` to `http://lab-prometheus.monitoring.svc:9090`.
 In a signed-in browser open [data source health](https://grafana.localhost:8443/api/datasources/uid/prometheus/health)
 and expect status OK. Run `sum(up)` in Explore and compare with Prometheus.
-If the CLI returns 401 but this succeeds, check the [saved login](#start-with-coverage).
+If the CLI returns 401 but this succeeds, check [Grafana recovery](#recover-grafana-access).
 Keep passwords out of Git and command arguments.
 
 To see the exact queries, units and legends from the
@@ -316,12 +373,11 @@ still records an up sample. Gaps after sleep or a restart can distort rates.
 There are eight ServiceMonitors and four [PodMonitors](../../observability/prometheus/resources/targets.yaml).
 The six kubelet targets are three nodes times two paths, /metrics and
 /metrics/cadvisor. Use `make monitoring-targets` to check unique URLs,
-including separate reloader ports. A Grafana 401 **after** the target
-list means the data source check could not authenticate if Alertmanager
-readiness already returned OK. Verify the current
-Grafana login separately. In Explore, run `up` against Prometheus to
-check the data source with your signed-in session. The initial admin password file can become stale
-after a password change. Re-running initialization preserves existing Secrets.
+including separate reloader ports. Each node must provide both kubelet
+paths. Once either logging Application is registered, require one Loki
+target and one Alloy target per node. During initial bootstrap wait until
+both are running before checking the complete inventory. For authentication
+failures see [Grafana recovery](#recover-grafana-access).
 
 ### Node and filesystem utilisation
 
@@ -466,14 +522,14 @@ shortfalls. A Deployment scaled to zero is healthy when zero are desired.
 ### Local volumes
 
 ```promql
-kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace="monitoring"} / 1024^3
-kubelet_volume_stats_capacity_bytes{namespace="monitoring"} / 1024^3
-100 * kubelet_volume_stats_used_bytes{namespace="monitoring"} / kubelet_volume_stats_capacity_bytes{namespace="monitoring"}
+kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace=~"monitoring|logging"} / 1024^3
+kubelet_volume_stats_capacity_bytes{namespace=~"monitoring|logging"} / 1024^3
+100 * kubelet_volume_stats_used_bytes{namespace=~"monitoring|logging"} / kubelet_volume_stats_capacity_bytes{namespace=~"monitoring|logging"}
 ```
 
 Compare the requested GiB with reported capacity and filesystem used %.
-Both claims reported the same approximately 98 GiB filesystem during
-verification despite 1 GiB and 5 GiB requests. These local-path metrics
+All three claims share the approximately 98 GiB VM filesystem despite
+1 GiB and 5 GiB requests. These local-path metrics
 cannot tell you the space used by each directory. Use
 `make monitoring-resources` for per-directory usage and VM free space.
 Dividing shared filesystem usage by an individual request is misleading.
@@ -802,7 +858,7 @@ severity or the heartbeat. This replica has ephemeral silence history.
    alert labels, start time, rule and annotations. Review the same window in
    the [overview](https://grafana.localhost:8443/d/project2027-platform).
 2. Check `make monitoring-targets` for missing endpoints and Alertmanager
-   readiness. The final Grafana login check is independent. In Prometheus,
+   readiness. The Grafana data source checks use separate credentials. In Prometheus,
    `prometheus_notifications_alertmanagers_discovered` should show one
    endpoint. Inspect `increase(prometheus_notifications_errors_total[10m])`
    for delivery errors. No series can mean no errors recorded.
@@ -933,11 +989,49 @@ For route isolation use `make monitoring-forward APP=prometheus` on 19090,
 127.0.0.1 for diagnostics and Ctrl-C to close. These bypass Traefik auth.
 Grafana normally requires its HTTPS origin for session cookies.
 
+### Review resource efficiency
+
+Run `make monitoring-resources` for current use and compare with these
+PromQL queries in Explore. Each CPU sample uses the busiest pod per
+container name. The second query shows the largest observed working set.
+The last shows the fraction of CPU scheduling periods with throttling.
+
+```promql
+1000 * quantile_over_time(0.95, (max by(container) (rate(container_cpu_usage_seconds_total{namespace=~"monitoring|logging",container!="",container!="POD",job="kubelet",metrics_path="/metrics/cadvisor"}[2m])))[6h:2m])
+max by(container) (max_over_time(container_memory_working_set_bytes{namespace=~"monitoring|logging",container!="",container!="POD",job="kubelet",metrics_path="/metrics/cadvisor"}[6h])) / 1048576
+100 * sum by(container) (increase(container_cpu_cfs_throttled_periods_total{namespace=~"monitoring|logging",container!="",job="kubelet",metrics_path="/metrics/cadvisor"}[6h])) / sum by(container) (increase(container_cpu_cfs_periods_total{namespace=~"monitoring|logging",container!="",job="kubelet",metrics_path="/metrics/cadvisor"}[6h]))
+```
+
+On 1 January 2027 the six-hour lookback included startup and gaps.
+Logging had under an hour of history. Values are per container.
+
+| Container | p95 CPU / limit (m) | Peak memory / limit (MiB) |
+| --- | ---: | ---: |
+| Prometheus | 96 / 1000 | 329 / 1536 |
+| Grafana | 81 / 400 | 457 / 512 |
+| Loki | 61 / 600 | 93 / 768 |
+| Alloy | 42 / 200 | 111 / 256 |
+| Config reloader | 4 / 100 | 14 / 96 |
+| Exporter RBAC proxy | 6 / 100 | 15 / 96 |
+
+The reloader and proxy were throttled in 49% and 28% of measured periods.
+These percentages do not measure CPU time lost. Both reload success gauges
+were 1 and all exporters were up at inspection. The busiest exporter’s p95
+scrape took 0.89s against a 10s timeout, with isolated stalls. All three
+exporters had successful scrapes throughout the final 20-minute sample. Correlate sustained alerts
+with `prometheus_config_last_reload_successful`, `alertmanager_config_last_reload_successful`,
+`up{job="node-exporter"}` and scrape durations before raising limits.
+Grafana peaked near 89% of its limit. Check sustained memory use during
+a representative dashboard session and after restarts before tightening
+memory. Keep current allocations pending a longer sample. A resource
+change can roll the affected pods and requires a reviewed maintenance plan.
+
 ## Upgrade and recover
 
 1. Save an encrypted backup of the private directory including Grafana's
-   encryption key. Record both revisions and PVC/node mappings with
-   `make monitoring-status` and `m get pvc -o wide`. Before maintenance
+   encryption key. Record the chart and Git revisions and PVC/node mappings
+   with `a get applications -o wide`, `make monitoring-status`, `make logging-status`
+   and `k get pv -o wide`. Before maintenance
    [back up data outside the VM](k3d.md#backup-and-rebuild) using a consistent
    copy during approved downtime. A retained claim is no backup. local-path
    uses Delete reclaim and node loss may be permanent.
@@ -1072,10 +1166,9 @@ make monitoring-targets
 make monitoring-resources
 ```
 
-Allow at least two scrapes. Expect Synced/Healthy, one ready Alloy on each
+Allow at least two scrapes after both Applications are registered. Expect Synced/Healthy, one ready Alloy on each
 node including the server, Loki passing its HTTP `/ready` probe, positive
-ingestion and four added scrape targets. Check [Grafana login](#private-access)
-separately if the final authenticated CLI check returns 401.
+ingestion and four added scrape targets. Use the [recovery guide](#recover-grafana-access) for proxy or authentication failures.
 
 ### What reaches Loki
 
@@ -1117,10 +1210,9 @@ There is no second scrape through /var/log/containers or the Kubernetes API.
 [Loki](../../observability/loki/values.yaml) runs distributor, ingester, querier
 and compactor together. One filesystem copy with WAL, TSDB v13 daily indexes,
 chunks and compaction markers shares a 5Gi claim. The [compactor](https://grafana.com/docs/loki/latest/operations/storage/retention/)
-checks every ten minutes. After 72h, index removal and physical deletion
-differ by at least the configured two-hour delay. Verify with an older
-known timestamp after the window elapses. A short smoke test cannot prove
-expiration. Keep headroom for the WAL, indexes and compaction. local-path
+compacts indexes every ten minutes and schedules retention separately.
+After 72h, deletion follows index removal by at least two hours.
+[Verify both steps](#verify-loki-retention) before relying on expiration. Keep headroom for the WAL, indexes and compaction. local-path
 shares VM disk and the request imposes no hard quota. Unlike distributed
 deployments with replicated ingesters, independent query capacity and shared
 object storage, this lab loses access when its storage node fails.
@@ -1195,6 +1287,69 @@ logs. Traefik and Alertmanager files were read but both containers had
 zero lines in the last hour. A quiet container need not have a Loki stream.
 No exact duplicates appeared in a 1,000-entry sample. After a label change,
 older streams retain the old names until they expire.
+
+### Verify Loki retention
+
+Check a known populated interval twice. On a fresh install choose a time
+after ingestion has started, record the UTC time, positive result and
+claim UID privately, then repeat with the **same** values after the window.
+The original lab returned 1,015 entries for the ten minutes ending
+`2027-01-01T17:33:00Z`. Use this example only on that installation.
+
+Use the [logging functions](#install-and-verify-logging) and the existing
+authenticated Grafana proxy. Confirm the claim and the live data path
+before comparing the same historical window with a recent one.
+
+```sh
+set -o pipefail
+private="$HOME/.config/project2027/monitoring"
+l get pvc storage-loki-0 -o custom-columns='UID:.metadata.uid,PV:.spec.volumeName,STATUS:.status.phase'
+make logging-status
+make monitoring-targets
+loki_count() {
+  curl -q --noproxy '*' --cacert "$private/monitoring.crt" --netrc-file "$private/netrc" \
+    -fsSG https://grafana.localhost:8443/api/datasources/proxy/uid/loki/loki/api/v1/query \
+    --data-urlencode 'query=sum(count_over_time({cluster="project2027"}[10m]))' \
+    --data-urlencode "time=$1" |
+    jq -e 'select(.status=="success" and .data.resultType=="vector") |
+      if .data.result==[] then 0 else (.data.result[0].value[1]|tonumber) end'
+}
+loki_count 2027-01-01T17:33:00Z
+loki_count "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+```
+
+In Prometheus check the time since the last retention pass, run outcomes,
+pending markers and completed marker files. Compare counter increases
+with a baseline recorded before expiration. A pending count of zero by
+itself cannot distinguish successful sweeping from an idle system.
+
+```promql
+time() - loki_compactor_apply_retention_last_successful_run_timestamp_seconds
+loki_compactor_apply_retention_operation_total
+loki_boltdb_shipper_retention_sweeper_marker_files_current
+loki_boltdb_shipper_retention_sweeper_marker_files_deleted_total
+```
+
+Allow 72h from the end of the sample, time
+for chunk flush, index processing and a retention pass, then at least 2h
+for asynchronous deletion. Recheck later if the Mac slept or the VM was
+stopped. The query length limit bounds the span of a request. It does
+not establish expiration. A failed request, a replacement PVC, absent
+fresh data or a shorter query lookback makes an empty result inconclusive.
+
+Verify two outcomes separately on the same volume.
+
+1. **Searchability.** A successful historical zero alongside fresh data
+   shows the original window is no longer searchable. Verify the retention
+   settings with [recovery checks](#recover-logging).
+2. **Physical cleanup.** Check recent successful retention passes, sweeper
+   progress, completed marker files, chunk deletion counters when present
+   and any failures. Account for counter resets on restart. Compare
+   `make monitoring-resources` over time. Continued ingestion can increase
+   directory size even during deletion. Without evidence of deletion,
+   record physical cleanup as unverified. Inspect the compactor and disk
+   headroom before intervening. Never delete files or shorten retention
+   to make the check pass.
 
 ### Recover logging
 

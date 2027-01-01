@@ -35,6 +35,9 @@ local.config.*
 .aws/
 .docker/config.json
 .netrc
+netrc
+**/monitoring/grafana
+.grafana-reset*
 credentials
 credentials.*
 .secrets
