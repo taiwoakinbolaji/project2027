@@ -120,3 +120,21 @@ reconciles its reference and the PrometheusRule. This keeps Secret access
 and AlertmanagerConfig writes outside the workload controller. A routing
 change needs a [pre-merge staging step](../runbooks/monitoring.md#change-routing-safely).
 The previous Secret remains available for rollback. Rules alone require no staging.
+
+## Logging ownership
+
+Use a [dedicated logging project](../../environments/local/projects/logging.yaml)
+for [monolithic Loki](https://grafana.com/docs/loki/latest/setup/install/helm/install-monolithic/)
+and [Alloy](https://grafana.com/docs/alloy/latest/set-up/install/kubernetes/).
+Loki needs StatefulSet writes. Adding those to the monitoring writer would
+also cover Prometheus and Alertmanager, which belong to the Operator.
+Two Applications let us verify the receiver before enabling the senders.
+Both self-heal from main without pruning or cascading finalizers.
+
+Keep namespace, writer, policies and private node directories operator-owned.
+Use no extra cluster permissions. Restrict unauthenticated, single-tenant
+Loki to the local trust boundary. NetworkPolicy permits Alloy, Grafana and
+Prometheus on 3100 and Prometheus to Alloy on 12345, plus DNS and internal
+Loki gRPC. This controls peers and ports, not HTTP paths. Treat these clients
+and Grafana access as trusted. Multi-tenant use needs authentication and
+authorization at the API boundary. See [operations](../runbooks/monitoring.md#centralised-logging).

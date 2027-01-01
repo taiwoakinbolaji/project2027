@@ -37,3 +37,29 @@ metadata:
   name: node-metrics
   namespace: monitoring
 automountServiceAccountToken: true
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: loki
+  namespace: monitoring
+  labels: {release: monitoring}
+spec:
+  namespaceSelector: {matchNames: [logging]}
+  selector:
+    matchLabels: {app.kubernetes.io/name: loki}
+  podMetricsEndpoints:
+    - port: http-metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: alloy
+  namespace: monitoring
+  labels: {release: monitoring}
+spec:
+  namespaceSelector: {matchNames: [logging]}
+  selector:
+    matchLabels: {app.kubernetes.io/name: alloy}
+  podMetricsEndpoints:
+    - port: http-metrics

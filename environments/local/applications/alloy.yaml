@@ -1,0 +1,37 @@
+# Helm renders the chart. Only Argo CD applies it, with values from protected main.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: alloy
+  namespace: argocd
+  annotations:
+    project2027.dev/chart-sha256: e2af4b49a3daac2ef6710c3ee77ea05bee785aa994964b808648a16a90c0147b
+spec:
+  project: logging
+  sources:
+    - repoURL: https://grafana.github.io/helm-charts
+      chart: alloy
+      targetRevision: 1.17.0
+      helm:
+        releaseName: alloy
+        skipCrds: true
+        valueFiles: [$values/observability/alloy/values.yaml]
+    - repoURL: https://github.com/taiwoakinbolaji/project2027.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: logging
+  syncPolicy:
+    automated:
+      enabled: true
+      selfHeal: true
+      prune: false
+      allowEmpty: false
+    retry:
+      limit: 3
+      backoff: {duration: 5s, factor: 2, maxDuration: 20s}
+    syncOptions:
+      - FailOnSharedResource=true
+      - Prune=false
+      - Delete=false

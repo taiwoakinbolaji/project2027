@@ -218,3 +218,11 @@ sufficient requests. Missing daily results during warm-up are expected.
 Run `make monitoring-alerts` and verify Watchdog reaches the heartbeat
 receiver. See [alerting](monitoring.md#alerting) for the one-time Secret
 prerequisite on existing installations and before future routing merges.
+
+## 6. Collect container logs
+
+Follow [centralised logging](monitoring.md#centralised-logging) from main.
+Review privileged host mounts, install the namespace boundary, prepare each
+node with `make logging-init` and verify Loki before registering Alloy.
+Use `make logging-status` and Grafana Explore to check fresh logs.
+Include the logging volume in the backup plan before any cluster rebuild.

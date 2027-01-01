@@ -219,6 +219,15 @@ grafana:
           isDefault: true
           editable: false
           jsonData: {timeInterval: 30s}
+        # Grafana proxies queries inside Kubernetes. Prometheus remains the default.
+        - name: Loki
+          uid: loki
+          type: loki
+          access: proxy
+          url: http://loki.logging.svc:3100
+          isDefault: false
+          editable: false
+          jsonData: {maxLines: 500}
   resources:
     # Six-hour working set before dashboard provisioning was 272Mi median,
     # 374Mi peak. Leave headroom for dashboard queries and startup.

@@ -42,7 +42,8 @@ terminals. Stop at any unexpected result.
 
 | Example | Underlying operation | Expected result |
 | --- | --- | --- |
-| `make ci` | Run the five targeted validation checks below. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
+| `make ci` | Run the six targeted validation checks below. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
+| `make validate-logging` | Render Loki and Alloy and check access and storage. | Both [native configuration checks](monitoring.md#centralised-logging) pass. |
 | `make validate-monitoring` | Render both monitoring sources. Check schemas, permissions, dashboards, rules and routes. | Offline rule fixtures and [receiver checks](monitoring.md#alerting) pass without cluster access. |
 | `make validate-yaml` | Lint repository YAML with the [shared rules](../../.yamllint.yaml). | No errors. Unrendered templates are excluded. |
 | `make validate-kubernetes` | Render Kustomize directories and check those resources and standalone manifests. | Strict Kubeconform summaries show zero errors, invalid or skipped resources. |
@@ -186,6 +187,6 @@ The old cluster was retired with a separate source-only K3d command.
 Credential replacement and the dedicated `make cluster-delete` target
 were exercised only in simulation.
 
-The [monitoring runbook](monitoring.md) covers `make monitoring-*` operations.
+The [monitoring runbook](monitoring.md) covers `make monitoring-*`, `make logging-init` and `make logging-status`.
 `make ci` also runs `make validate-monitoring` with the pinned upstream chart,
 matching Operator and Traefik schemas and checksum-verified promtool.

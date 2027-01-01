@@ -88,6 +88,12 @@ The other learning exercises remain manual. Preserve any claims before namespace
 
 ## Local monitoring
 
+For [centralised logging](docs/runbooks/monitoring.md#centralised-logging),
+register Loki before Alloy, then run `make logging-status`. Select **Loki**
+in [Grafana Explore](https://grafana.localhost:8443/explore). The logging
+namespace has no external endpoint. A single 5Gi claim holds 72h of logs
+subject to ingestion, disk capacity and compaction delay.
+
 [Bootstrap and recovery](docs/runbooks/monitoring.md) covers first installation,
 login, checks and upgrades. The [monitoring Application](environments/local/applications/monitoring.yaml)
 pins **kube-prometheus-stack 96.14.0** (Operator 0.96.0). Argo CD combines it
@@ -98,6 +104,7 @@ CRDs, namespace access and private credentials.
 
 ```text
 Mac browser → loopback 8443 → K3d → Traefik TLS → ClusterIP Services
+Pod logs → Alloy per node → Loki ← Grafana Explore
 Grafana → Prometheus → Alertmanager (local routing, external delivery disabled)
                ↓ scrape every 30s
 API server · kubelets/cAdvisor · Node Exporter · kube-state-metrics · platform pods
@@ -219,7 +226,7 @@ read-only jobs use no cluster credentials and deploy nothing.
 | GitHub check | Local command | Scope |
 | --- | --- | --- |
 | YAML lint | `make validate-yaml` | Repository YAML using [our lint rules](.yamllint.yaml), including the workflow itself |
-| Kubernetes schemas | `make validate-kubernetes`, `make validate-helm`, `make validate-argocd`, `make validate-monitoring` | Check applications, namespace policies, [manual exercises](tests/kubernetes/), the bootstrap chart, version-matched CRD schemas, RBAC, monitoring routes and rules |
+| Kubernetes schemas | `make validate-kubernetes`, `make validate-helm`, `make validate-argocd`, `make validate-monitoring`, `make validate-logging` | Check applications, namespace policies, [manual exercises](tests/kubernetes/), the bootstrap chart, version-matched CRD schemas, RBAC, monitoring routes, rules and native logging configurations |
 
 From the checkout root on macOS, install missing tools and check versions
 against the [tested baseline](docs/runbooks/infrastructure-setup.md#1-install-tools-and-clone).
@@ -236,8 +243,8 @@ make ci
 ```
 
 Expect 16 standard resources, a skip until the first application chart
-is added, four GitOps resources, three lab access objects,
-104 monitoring and bootstrap resources, nine mounted dashboards,
+is added, seven GitOps resources, three lab access objects,
+106 monitoring and bootstrap resources, 16 logging resources, nine mounted dashboards,
 40 project queries, 215 Prometheus rules, rule lifecycle tests and six local routes.
 The [manifest validator](scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
@@ -471,7 +478,7 @@ Empty directories are reserved for planned work. Git retains them via `.gitkeep`
 | [`environments/local/`](environments/local/) | Define namespace governance, Argo CD access, project policy and applications for the local K3d cluster. |
 | `environments/development/`, `environments/staging/`, `environments/production/` | Reserve configuration for future deployment environments. These folders provision no infrastructure. |
 | `platform/` | Reserve space for cert-manager, external-secrets and ingress configuration. K3s currently manages Traefik. |
-| `observability/` | Configure the monitoring stack, discovery, traffic policy and TLS routes. |
+| `observability/` | Configure metrics, logs, discovery, traffic policy and TLS routes. |
 | `applications/` | Package workloads with Kustomize or [Helm](#helm-packaging), including their Service and Ingress. |
 | `scripts/` | Automate repeatable setup, inspection and maintenance tasks. |
 | `tests/` | Simulate infrastructure operations offline and keep manual Kubernetes exercises separate from platform services. |

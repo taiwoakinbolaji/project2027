@@ -1,0 +1,37 @@
+# Helm renders the chart. Only Argo CD applies it, with values from protected main.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: loki
+  namespace: argocd
+  annotations:
+    project2027.dev/chart-sha256: 8db173b87a03755b5c0da88c42006e5524723be2587b403caee9d57b355d36b7
+spec:
+  project: logging
+  sources:
+    - repoURL: https://grafana-community.github.io/helm-charts
+      chart: loki
+      targetRevision: 22.8.4
+      helm:
+        releaseName: loki
+        skipCrds: true
+        valueFiles: [$values/observability/loki/values.yaml]
+    - repoURL: https://github.com/taiwoakinbolaji/project2027.git
+      targetRevision: main
+      ref: values
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: logging
+  syncPolicy:
+    automated:
+      enabled: true
+      selfHeal: true
+      prune: false
+      allowEmpty: false
+    retry:
+      limit: 3
+      backoff: {duration: 5s, factor: 2, maxDuration: 20s}
+    syncOptions:
+      - FailOnSharedResource=true
+      - Prune=false
+      - Delete=false

@@ -92,6 +92,40 @@ api() {
 }
 
 case "$1" in
+  logging-init)
+    # Keep position files when a pod rolls. Never take ownership of existing data.
+    unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_TLS
+    lab_kubectl get nodes -o json | jq -er '.items[].metadata.name' |
+      while read -r node; do
+        [[ $node =~ ^k3d-project2027-(agent|server)-[0-9]+$ ]] || die "Unexpected node: $node"
+        docker --context "$DOCKER_NAME" exec "$node" sh -ec '
+          dir=/var/lib/project2027-alloy
+          test -d /var/log/pods && test ! -L "$dir"
+          if [ ! -e "$dir" ]; then
+            mkdir -m 0700 "$dir"
+            chown 473:0 "$dir"
+          fi
+          test "$(stat -c %u:%g:%a "$dir")" = 473:0:700 && test -d "$dir"
+        ' || die "Check the pod log root and Alloy directory ownership on $node."
+        log "Position directory ready on $node"
+      done
+    ;;
+  logging-status)
+    lab_kubectl -n argocd get applications loki alloy
+    lab_kubectl -n logging get sts,ds,pods,pvc -o wide
+    nodes=$(lab_kubectl get nodes -o json | jq '.items | length')
+    lab_kubectl -n logging get pods -l app.kubernetes.io/name=alloy -o json |
+      jq -e --argjson n "$nodes" '
+        (.items|length)==$n and ([.items[].spec.nodeName]|unique|length)==$n and
+        all(.items[]; any(.status.conditions[]; .type=="Ready" and .status=="True"))
+      ' >/dev/null || die "Expected one ready Alloy pod per node."
+    lab_kubectl -n logging wait --for=condition=Ready pod/loki-0 --timeout=4s
+    # Check actual ingestion rather than inferring it from pod readiness.
+    query=$(jq -nr '"sum(increase(loki_distributor_lines_received_total[5m]))" | @uri')
+    api prometheus "/api/v1/query?query=$query" |
+      jq -er '.data.result[0].value[1] | tonumber | select(.>0) | "Estimated lines received in 5m: \(round)"' ||
+      die "No measured ingestion. Allow two scrapes, then inspect logging targets and forwarding."
+    ;;
   monitoring-init) prepare_secrets ;;
   monitoring-alerts)
     # No annotations, raw configuration or receiver credentials in the output.
@@ -131,23 +165,30 @@ case "$1" in
     api grafana /api/datasources/uid/prometheus/health | jq -e 'select(.status=="OK")'
     ;;
   monitoring-resources)
-    mon top pods --containers
-    mon get pvc
-    colima ssh --profile "$LAB" -- sh -c 'free -m; df -h /var/lib/docker'
-    # local-path uses a directory on the selected K3d node. Resolve the PV
-    # and node from each bound claim rather than guessing the host path.
-    mon get pvc -o json | jq -r '.items[] | select(.status.phase=="Bound") | .spec.volumeName' |
-      while read -r pv; do
-        volume=$(lab_kubectl get pv "$pv" -o json)
-        node=$(jq -er '.spec.nodeAffinity.required.nodeSelectorTerms[].matchExpressions[] |
+    for ns in monitoring logging; do
+      [[ -n $(lab_kubectl get namespace "$ns" --ignore-not-found -o name) ]] || continue
+      lab_kubectl -n "$ns" top pods --containers
+      lab_kubectl -n "$ns" get pvc
+      # local-path uses a directory on the selected K3d node. Resolve the PV
+      # and node from each bound claim rather than guessing the host path.
+      lab_kubectl -n "$ns" get pvc -o json | jq -r '.items[] | select(.status.phase=="Bound") | .spec.volumeName' |
+        while read -r pv; do
+          volume=$(lab_kubectl get pv "$pv" -o json)
+          node=$(jq -er '.spec.nodeAffinity.required.nodeSelectorTerms[].matchExpressions[] |
           select(.key=="kubernetes.io/hostname") | .values[0]' <<<"$volume")
-        dir=$(jq -er '.spec.local.path // .spec.hostPath.path' <<<"$volume")
-        [[ $node =~ ^k3d-project2027-(agent|server)-[0-9]+$ && $dir == /*/"$pv"_monitoring_* ]] ||
-          die "Review unexpected storage location for $pv."
-        docker --context "$DOCKER_NAME" exec "$node" du -sh "$dir"
-      done
+          dir=$(jq -er '.spec.local.path // .spec.hostPath.path' <<<"$volume")
+          [[ $node =~ ^k3d-project2027-(agent|server)-[0-9]+$ && $dir == /*/"$pv"_"${ns}"_* ]] ||
+            die "Review unexpected storage location for $pv."
+          docker --context "$DOCKER_NAME" exec "$node" du -sh "$dir"
+        done
+    done
+    colima ssh --profile "$LAB" -- sh -c 'free -m; df -h /var/lib/docker'
     ;;
   monitoring-diagnose)
+    if [[ -n $(lab_kubectl get ns logging --ignore-not-found -o name) ]]; then
+      lab_kubectl -n logging get svc,endpointslices,networkpolicy,pvc
+      lab_kubectl -n logging get events --sort-by=.lastTimestamp | tail -20
+    fi
     mon get prometheus,alertmanager,servicemonitor,podmonitor,svc,endpointslices
     mon get events --sort-by=.lastTimestamp | tail -25
     lab_kubectl -n argocd get application monitoring -o json | jq '.status | {conditions,resources:[.resources[]?|select(.status!="Synced")]}'
