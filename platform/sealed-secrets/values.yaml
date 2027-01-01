@@ -1,0 +1,30 @@
+# The chart renders only the controller and its two internal Services.
+# Operators install the CRD, ServiceAccount, policy and scoped RBAC first.
+image:
+  tag: "0.41.2@sha256:e63ec6ec2b12a471bf781081bd370a93ca7b7b3999e5b9243341379aeb801d0b"
+serviceAccount: {create: false, name: sealed-secrets}
+rbac:
+  create: false
+  clusterRole: false
+  serviceProxier: {create: false, bind: false}
+# An explicit list limits informers to home plus monitoring. Never watch
+# every plaintext Secret just to repair drift in a single credential.
+additionalNamespaces: [monitoring]
+skipRecreate: true
+watchForSecrets: false
+updateStatus: true
+keyrenewperiod: 720h
+
+resources:
+  requests: {cpu: 25m, memory: 64Mi}
+  limits: {cpu: 250m, memory: 192Mi}
+# Allow time for key generation. The ready endpoint also waits for informers.
+startupProbe: {enabled: true, periodSeconds: 5, failureThreshold: 36, timeoutSeconds: 3}
+livenessProbe: {timeoutSeconds: 3}
+readinessProbe: {enabled: false}
+customReadinessProbe:
+  httpGet: {path: /readyz, port: http}
+  periodSeconds: 5
+  timeoutSeconds: 3
+# Chart defaults enforce non-root, no privilege escalation, read-only root,
+# all capabilities dropped and RuntimeDefault seccomp. CI checks the result.

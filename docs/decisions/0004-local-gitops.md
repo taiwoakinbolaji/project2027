@@ -164,3 +164,23 @@ delete claims or edit the Operator's StatefulSets. Restrict edits to the
 Application, projects and Git sources accordingly. The chart hash is checked
 in CI, the image digest at pull time. Keep self-heal enabled and pruning
 and cascading deletion disabled. See [bootstrap and recovery](../runbooks/monitoring.md#distributed-tracing).
+
+## Protect application credentials
+
+Use the [upstream Sealed Secrets chart](https://github.com/bitnami/sealed-secrets/blob/v0.41.2/README.md)
+in a dedicated restricted namespace. Operators own schema, identity, ingress
+policy and permissions. Argo CD renders the [pinned chart](../../environments/local/applications/sealed-secrets.yaml)
+with [local values](../../platform/sealed-secrets/values.yaml). Its project
+admits only Deployments and Services. Keep write access to the source and
+project tightly reviewed. Anyone able to change controller code or deploy a Pod
+under its identity could extract every key.
+
+The intended flow is operator → strict ciphertext in Git → consumer Application
+→ SealedSecret → controller → Kubernetes Secret → workload. Git can carry
+encrypted desired state without a CI decryption key. The controller still
+depends on recoverable private keys and the cluster still holds usable
+credentials. External Secrets Operator would fetch values from a separate
+provider. AWS Secrets Manager provides managed storage and rotation integrations
+with IAM and usage charges. Vault can issue leased credentials and requires
+its own secure availability and recovery design. None is required for this lab.
+See [operations and recovery](../runbooks/security-basics.md#sealed-secrets).

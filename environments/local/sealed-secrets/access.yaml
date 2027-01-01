@@ -1,0 +1,81 @@
+# Bootstrap owns permissions. The GitOps controller cannot edit its own grants.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: sealed-secrets-writer, namespace: sealed-secrets}
+rules:
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [create, patch, update]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [create, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sealed-secrets-writer, namespace: sealed-secrets}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sealed-secrets-writer}
+subjects:
+  - {kind: ServiceAccount, name: argocd-application-controller, namespace: argocd}
+---
+# The key registry lists labelled keys, checks a legacy name and creates
+# renewed keys. No key delete, update, controller proxy or RBAC writes.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: sealing-keys, namespace: sealed-secrets}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sealing-keys, namespace: sealed-secrets}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: sealing-keys}
+subjects:
+  - {kind: ServiceAccount, name: sealed-secrets, namespace: sealed-secrets}
+---
+# The additional namespace startup probe reads just this namespace object.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: project2027-sealed-secrets}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    resourceNames: [monitoring]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: project2027-sealed-secrets}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: project2027-sealed-secrets}
+subjects:
+  - {kind: ServiceAccount, name: sealed-secrets, namespace: sealed-secrets}
+---
+# Bind this role in exactly the two watched namespaces.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: project2027-sealed-reconciler}
+rules:
+  - apiGroups: [bitnami.com]
+    resources: [sealedsecrets]
+    verbs: [get, list, watch]
+  - apiGroups: [bitnami.com]
+    resources: [sealedsecrets/status]
+    verbs: [update]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create, patch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sealed-reconciler, namespace: sealed-secrets}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: project2027-sealed-reconciler}
+subjects:
+  - {kind: ServiceAccount, name: sealed-secrets, namespace: sealed-secrets}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: sealed-reconciler, namespace: monitoring}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: project2027-sealed-reconciler}
+subjects:
+  - {kind: ServiceAccount, name: sealed-secrets, namespace: sealed-secrets}
