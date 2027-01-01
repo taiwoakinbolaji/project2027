@@ -228,7 +228,8 @@ Neither mechanism is configured on K3d.
   tokens. Traefik explicitly used non-root and RuntimeDefault. CoreDNS
   added `NET_BIND_SERVICE`. The three ServiceLB pods added `NET_ADMIN`
   for networking and disabled token mounting. System requirements vary.
-  Leave these workloads and namespace labels alone.
+  Preserve kube-system and its namespace labels. See the [platform policy and exceptions](../runbooks/security-basics.md#platform-pod-security)
+  for per-namespace admission and host access requirements.
 - **Traffic.** Flannel supplies routes. The [embedded K3s policy controller](https://docs.k3s.io/networking/networking-services#network-policy-controller)
   uses kube-router's policy library to program node filtering. All three
   nodes showed controller startup and `KUBE-ROUTER` hooks. Rules can outlive

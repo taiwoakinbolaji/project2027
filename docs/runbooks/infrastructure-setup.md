@@ -166,6 +166,10 @@ before adding workloads. Complete the
 If the API points to port 6443 or authentication fails, check
 [client selection](k3d.md#missing-kubernetes-context) before provisioning.
 
+Before bootstrapping namespaces review [Pod security](security-basics.md#platform-pod-security).
+Fresh installs use the versioned labels in Git. For existing namespaces
+use the phased procedure there before reapplying any bootstrap manifests.
+
 To reproduce GitOps on a healthy cluster, follow the [Argo CD runbook](argocd.md)
 through installation, [local dashboard TLS](argocd.md#local-dashboard-and-repository-access),
 access review, paused registration and [activation](argocd.md#activate-auto-sync)
@@ -272,3 +276,7 @@ Expect the [workload identity audit](security-basics.md#workload-identity-audit)
 to pass its required and denied access checks. Review sensitive grants even
 when it succeeds. Preserve the operator kubeconfig and existing recovery
 paths. No additional installation or grants are required for this step.
+
+Run `make pod-security` to compare the effective settings with the
+[namespace decisions](security-basics.md#policy-and-compatibility).
+Expect compatibility warnings for Node Exporter and Alloy.

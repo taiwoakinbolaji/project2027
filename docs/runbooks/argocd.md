@@ -46,6 +46,9 @@ make argocd-status
 
 The [installer](../../scripts/argocd.sh) verifies the dedicated environment,
 downloads and verifies the pinned archive and waits up to six minutes.
+On first installation it creates a missing [namespace](../../environments/local/namespaces/argocd/namespace.yaml)
+before running Helm hooks. Existing namespace labels are preserved.
+Use the [phased review](security-basics.md#rollout-and-rollback) for changes.
 A deployed release is reused. Check that the controller StatefulSet and
 the server, repo server and Redis Deployments each have one Ready replica.
 ApplicationSet should read 0/0. A completed Redis setup Job is normal.
