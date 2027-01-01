@@ -216,17 +216,23 @@ case "$1" in
       die "No measured ingestion. Allow two scrapes, then inspect logging targets and forwarding."
     ;;
   tracing-status)
-    lab_kubectl -n argocd get applications tempo alloy monitoring -o json |
-      jq -er '(.items[] | [.metadata.name,.status.sync.status,.status.health.status] | @tsv),
-        (all(.items[]; .status.sync.status=="Synced" and .status.health.status=="Healthy"))' ||
-      die "Inspect GitOps conditions and revisions."
+    # A provisioned Grafana data source may predate its backend. kubectl
+    # can return partial JSON when one of several requested objects is absent.
+    lab_kubectl -n argocd get applications tempo alloy monitoring --ignore-not-found -o json |
+      jq -er '(["tempo","alloy","monitoring"] - [.items[].metadata.name]) as $missing |
+        if ($missing|length)>0 then error("Unregistered Applications: " + ($missing|join(", ")))
+        else (.items[] | [.metadata.name,.status.sync.status,.status.health.status] | @tsv),
+          (if all(.items[]; .status.sync.status=="Synced" and .status.health.status=="Healthy")
+           then "Tracing applications ready" else error("Check sync and health") end) end' ||
+      die "Inspect GitOps registration and revisions. See docs/runbooks/monitoring.md#install-tracing."
     mon wait --for=condition=Ready pod/tempo-0 --timeout=4s
     mon get pvc storage-tempo-0 -o json | jq -er '.status.phase | select(.=="Bound")' ||
       die "Inspect the Tempo claim and node affinity."
+    nodes=$(lab_kubectl get nodes -o json | jq -c '[.items[].metadata.name] | sort')
     lab_kubectl -n logging get endpointslices -l kubernetes.io/service-name=alloy -o json |
-      jq -er '[.items[] | select(([.ports[].port] | contains([4317,4318]))) |
-        .endpoints[] | select(.conditions.ready==true) | .nodeName] | unique | length |
-        select(.>0) | "Ready Alloy nodes serving OTLP: \(.)"' || die "Check Alloy ports and ready endpoints."
+      jq -er --argjson nodes "$nodes" '[.items[] | select(([.ports[].port] | contains([4317,4318]))) |
+        .endpoints[] | select(.conditions.ready==true) | .nodeName] | unique |
+        select(.==$nodes and length>0) | length | "Ready Alloy nodes serving OTLP: \(.)"' || die "Check Alloy ports and ready endpoints."
     grafana_health tempo
     # A fresh matching span proves more than an open socket. Never print payloads.
     query=$(jq -nr '"{ resource.service.name = \"traefik\" }" | @uri')
@@ -266,7 +272,11 @@ case "$1" in
     printf '\n'
     grafana_health prometheus
     if $logging; then grafana_health loki; fi
-    if $tracing; then grafana_health tempo; fi
+    if $tracing; then
+      grafana_health tempo
+    else
+      warn "Tempo Application not registered. Trace collection and the Grafana Tempo connection remain unverified."
+    fi
     ;;
   monitoring-resources)
     for ns in monitoring logging; do
@@ -295,6 +305,21 @@ case "$1" in
     fi
     mon get prometheus,alertmanager,servicemonitor,podmonitor,svc,endpointslices
     mon get events --sort-by=.lastTimestamp | tail -25
+    # Cross-namespace symptoms without dumping pod configuration or log contents.
+    lab_kubectl get events -A --field-selector type=Warning -o json |
+      jq -r '["LAST SEEN","NAMESPACE","OBJECT","REASON","COUNT"],
+        (.items | sort_by(.series.lastObservedTime // .lastTimestamp // .eventTime // .metadata.creationTimestamp) |
+          .[-25:][] | [.series.lastObservedTime // .lastTimestamp // .eventTime // .metadata.creationTimestamp,
+            .metadata.namespace,.involvedObject.name,.reason,(.series.count // .count // 1)]) | @tsv'
+    lab_kubectl get pods -A -o json |
+      jq -r '["NAMESPACE","POD","PHASE","CONTAINER","RESTARTS","CURRENT","LAST EXIT","FINISHED"],
+        (.items[] | select(.status.phase!="Succeeded") | . as $pod |
+          ((.status.initContainerStatuses // []) + (.status.containerStatuses // []) | if length==0 then [{}] else . end)[] |
+          select(.restartCount>0 or .state.waiting or $pod.status.phase!="Running" or
+            (.ready!=true and .state.terminated.reason!="Completed")) |
+          [$pod.metadata.namespace,$pod.metadata.name,$pod.status.phase,.name,.restartCount,
+            (.state.waiting.reason // .state.terminated.reason // $pod.status.reason // .state.running.startedAt),
+            .lastState.terminated.reason,.lastState.terminated.finishedAt]) | @tsv'
     lab_kubectl -n argocd get application monitoring -o json | jq '.status | {conditions,resources:[.resources[]?|select(.status!="Synced")]}'
     ;;
   monitoring-forward)

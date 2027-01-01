@@ -81,3 +81,32 @@ tests:
       - expr: ALERTS
         eval_time: 27m
         exp_samples: []
+
+  - name: Delivery loss is distinct from filtering, retries and counter resets
+    interval: 1m
+    input_series:
+      - series: 'loki_write_dropped_entries_total{namespace="logging",job="monitoring/alloy",pod="a"}'
+        values: '8 0 0 4+0x14'
+      - series: 'loki_write_dropped_entries_total{namespace="logging",job="monitoring/alloy",pod="b"}'
+        values: '0+0x17'
+      - series: 'loki_process_dropped_lines_total{namespace="logging",job="monitoring/alloy",reason="sensitive"}'
+        values: '0+5x17'
+      - series: 'loki_write_batch_retries_total{namespace="logging",job="monitoring/alloy"}'
+        values: '0+1x17'
+    promql_expr_test:
+      - expr: ALERTS{alertname="AlloyLogDeliveryLoss"}
+        eval_time: 2m
+        exp_samples: []
+      - expr: ALERTS{alertname="AlloyLogDeliveryLoss"}
+        eval_time: 4m
+        exp_samples:
+          - labels: 'ALERTS{alertname="AlloyLogDeliveryLoss",alertstate="pending",namespace="logging",job="monitoring/alloy",severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="AlloyLogDeliveryLoss"}
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="AlloyLogDeliveryLoss",alertstate="firing",namespace="logging",job="monitoring/alloy",severity="warning"}'
+            value: 1
+      - expr: ALERTS{alertname="AlloyLogDeliveryLoss"}
+        eval_time: 15m
+        exp_samples: []

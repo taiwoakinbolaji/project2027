@@ -241,3 +241,12 @@ last. Plan for rolling collectors and ingress, and a brief Grafana outage on
 an existing installation. Run `make tracing-status`, `make monitoring-targets`
 and `make logging-status`. Expect a recent trace, 26 up targets, three healthy
 data sources and continued log ingestion. Preserve the fourth claim on rebuild.
+
+## 8. Establish an operational baseline
+
+From the same checkout run the [read-only assessment](monitoring.md#incident-response).
+Compare with [capacity planning](monitoring.md#capacity-planning) after initial
+ingestion and again under representative load. Check missing targets and
+unregistered Applications before interpreting an empty panel. Capture a
+fresh local baseline after changing hosts. No additional controllers, test
+workloads or external receivers are needed.

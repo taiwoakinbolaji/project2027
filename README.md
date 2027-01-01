@@ -165,6 +165,11 @@ Alertmanager routing, silences and inhibition. See the
 [alerting runbook](docs/runbooks/monitoring.md#alerting) before changing
 rules or staging a routing Secret. Slack and email remain inactive.
 
+For [incident triage](docs/runbooks/monitoring.md#incident-response) and
+[capacity planning](docs/runbooks/monitoring.md#capacity-planning), start with
+the platform overview. Check log delivery separately from scrape health.
+`make tracing-status` requires a registered Tempo backend and real traffic.
+
 Run `make monitoring-status` for both revisions, component readiness, PVCs
 and URLs. Use `make monitoring-targets` to find failed scrapes and check the
 Alertmanager connection and Grafana data sources. Check selectors and ports for missing jobs.
@@ -257,7 +262,7 @@ make ci
 Expect 16 standard resources, a skip until the first application chart
 is added, nine GitOps resources, three lab access objects,
 108 monitoring and bootstrap resources, 17 logging and five Tempo resources, nine mounted dashboards,
-40 project queries, 215 Prometheus rules, rule lifecycle tests and six local routes.
+45 project queries, 216 Prometheus rules, rule lifecycle tests and six local routes.
 The [manifest validator](scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
 It renders Kustomizations in `applications/*/` and `tests/kubernetes/*/`.
