@@ -71,7 +71,8 @@ module NetworkPolicy
       backend(objects, "monitoring-kube-state-metrics", "kube-state-metrics", [8080])
       backend(objects, "lab-operator", "kube-prometheus-stack-prometheus-operator", [8080])
       policy.call("monitoring/monitoring-ingress", {}, [])
-      policy.call("monitoring/grafana", apps("grafana"), tcp(3000, traefik, scraper))
+      queries = tcp(9090, scraper) + tcp(3100, peer(apps("loki"), "logging")) + tcp(3200, peer(apps("tempo")))
+      policy.call("monitoring/grafana", apps("grafana"), tcp(3000, traefik, scraper), resolve + queries)
       policy.call("monitoring/prometheus", apps("prometheus"), tcp(9090, traefik, grafana, scraper))
       policy.call("monitoring/alertmanager", apps("alertmanager"), tcp(9093, traefik, scraper))
       policy.call("monitoring/scrape-metrics",
