@@ -280,9 +280,9 @@ hook, an idle controller or an image's filesystem behaviour.
 ### Policy and compatibility
 
 On 1 January 2027, K3s v1.37.4 used containerd 2.3.8-k3s1 on ARM64.
-Only `sealed-secrets` had an enforce label (Restricted, implicit latest).
-No other namespace had PSA labels. The table describes **Git targets**
-for v1.37. All five managed namespaces get Restricted warn and audit.
+Before rollout only `sealed-secrets` had an enforce label (Restricted, implicit latest).
+The other namespaces had no PSA labels. The table describes the verified
+v1.37 rollout. All five managed namespaces have Restricted warn and audit.
 Privileged admits all assessed templates under PSA. Neither an unlabeled
 namespace nor a Pod in it automatically has privileged container mode.
 
@@ -302,6 +302,15 @@ A dedicated agent namespace could allow stricter enforcement around the
 other services. Moving agents changes discovery, RBAC, network rules and
 GitOps ownership. Require a separate approved migration. Never exempt
 all DaemonSets or trust a workload merely because of its name.
+
+After rollout, direct server dry-runs accepted compliant Pods in all
+three enforced namespaces. Restricted rejected privilege escalation in
+platform-lab and sealed-secrets. Baseline rejected host IPC in argocd.
+All 16 platform controller templates passed Pod admission, including
+StatefulSet templates tested with their ordinal-zero claim references.
+Only Node Exporter and Alloy triggered Restricted warnings. The three
+proxy processes had read-only roots, and all 27 scrape targets were up.
+Recheck on upgrades. Verify audit delivery separately.
 
 ### Container and filesystem review
 
@@ -442,27 +451,40 @@ are missing. Check [collection](monitoring.md#verify-collection) before
 changing policy.
 
 Preview the two stages from an up-to-date main in zsh. The helper reads
-only the first document and sends just the namespace name and selected
-labels. Separate field managers keep the two stages independent.
+the first document and passes a namespace name and individual key=value
+arguments to `kubectl label`. It refuses to overwrite conflicting labels.
+The zsh array splits the selected fields at newlines.
+
+**Avoid partial server-side apply for this transition.** In this lab,
+switching a previously client-applied Namespace to a partial apply removed
+omitted fields, including existing enforcement and protection annotations.
+A different field manager and a successful dry-run did not prevent it.
+Check the stored metadata after each phase.
 
 ```sh
 set -o pipefail
 psa_phase() {
-  local phase=$1 mode=$2 file
+  local phase=$1 mode=$2 file selected
+  local -a args
   [[ "$phase" == observe || "$phase" == enforce ]] || return 1
   [[ "$mode" == server || "$mode" == none ]] || return 1
   for file in environments/local/{namespaces/{argocd,platform-lab},logging,monitoring,sealed-secrets}/namespace.yaml; do
-    if [[ "$phase" == enforce ]] && ! grep -q 'pod-security.kubernetes.io/enforce:' "$file"; then continue; fi
-    ruby -ryaml -rjson -e '
+    selected=$(ruby -ryaml -e '
       o = YAML.safe_load(File.read(ARGV.first))
-      abort unless o["kind"] == "Namespace"
       m = o.fetch("metadata")
+      name = File.basename(File.dirname(ARGV.first))
+      abort unless o["kind"] == "Namespace" && m.fetch("name") == name
       modes = ARGV.last == "observe" ? %w[warn audit] : %w[enforce]
-      labels = m.fetch("labels").select { |k,_| modes.any? { |s| k.start_with?("pod-security.kubernetes.io/"+s) } }
-      abort unless labels.size == 2 * modes.size
-      puts JSON.generate(apiVersion:"v1",kind:"Namespace",metadata:{name:m.fetch("name"),labels:labels})
-    ' "$file" "$phase" | lab_api apply --server-side --field-manager="project2027-psa-$phase" \
-      --dry-run="$mode" --validate=strict -f - -o name || return 1
+      exit if modes == ["enforce"] && %w[monitoring logging].include?(name)
+      puts name
+      modes.each do |mode|
+        key = "pod-security.kubernetes.io/" + mode
+        [key, key+"-version"].each { |k| puts k+"="+m.fetch("labels").fetch(k) }
+      end
+    ' "$file" "$phase") || return 1
+    [[ -n "$selected" ]] || continue
+    args=("${(@f)selected}")
+    lab_api label namespace "${args[@]}" --dry-run="$mode" -o name || return 1
   done
 }
 psa_phase observe server
@@ -476,11 +498,41 @@ stronger policy. A dry-run of a label change cannot enforce it on a later
 Pod dry-run.
 
 **Manual changes only after explicit approval.** Keep a record of the
-previous labels from `make pod-security`. Run `psa_phase observe none`
-to add warning and audit labels, then repeat `make pod-security`. Review
-caller warnings through a normal reconciliation and check replacements.
-Only after compatibility review and approval, run `psa_phase enforce none`
-and repeat the checks above. Expect the table's labels, unchanged Pod
+previous labels from `make pod-security`. Verify the three protected
+namespace annotations and pre-existing enforcement before and after
+each stage. This check displays no credential or annotation payload.
+
+```sh
+check_protection() {
+  lab_api get ns logging monitoring sealed-secrets -o json |
+    jq -e '(.items | length)==3 and all(.items[];
+      .metadata.annotations["argocd.argoproj.io/sync-options"]=="Prune=false,Delete=false" and
+      (.metadata.name!="sealed-secrets" or .metadata.labels["pod-security.kubernetes.io/enforce"]=="restricted"))'
+}
+check_protection && psa_phase observe none && check_protection
+make pod-security
+```
+
+Expect true on both sides of the five names. Review caller warnings and
+test replacement templates before enabling enforcement. Stop on any other
+result. For an authorised repair of missing protections use
+`lab_api label namespace sealed-secrets pod-security.kubernetes.io/enforce=restricted`
+and `lab_api annotate namespace logging monitoring sealed-secrets 'argocd.argoproj.io/sync-options=Prune=false,Delete=false'`.
+These commands refuse conflicting values. Require `check_protection` to
+return true before continuing. If client-side apply tracking was also lost,
+restore it from the last reviewed full Namespace document with
+`lab_api apply set-last-applied --create-annotation=true -f "$namespace_file"`
+where `namespace_file` contains only that one prior Namespace. Expect only
+the tracking annotation to change. Never pass a multi-resource file.
+
+After compatibility review and approval run the enforcement phase.
+
+```sh
+check_protection && psa_phase enforce none && check_protection
+make pod-security
+```
+
+Expect true on both sides of three names, the table's labels, unchanged Pod
 identities from the label update and only the documented agent warnings.
 Existing Pods are not evicted. The next Pod admission is what matters.
 Repeat the previews before changing the K3s minor and review all pins.
