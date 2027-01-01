@@ -883,6 +883,137 @@ verify ownership independently before restoring with
 `lab_api label namespace security-lab pod-security.kubernetes.io/enforce=restricted --overwrite`.
 Never relabel an unfamiliar namespace.
 
+## Platform network isolation
+
+Use the [dedicated lab helpers](workload-basics.md#select-the-target)
+from the root in zsh. No scratch namespace is required. The
+[communication matrix](../architecture/kubernetes-cluster.md#network-isolation-and-required-flows)
+explains ownership and exceptions. For an isolated label experiment
+see [the manual lab](#observe-network-isolation).
+
+### Inspect both ends
+
+```sh
+make status
+lab_api get ns --show-labels
+lab_api get networkpolicy -A
+lab_api get deploy,sts,ds,job,cronjob,pods -A -o wide --show-labels
+lab_api get svc,ingress,ingressroutetcp -A
+lab_api get endpointslices -A -o json | jq -r '.items[] |
+  [.metadata.namespace,.metadata.labels["kubernetes.io/service-name"],
+   ([.ports[]?.port]|join(",")),([.endpoints[]?|select(.conditions.ready)|.addresses[]]|join(","))]|@tsv'
+lab_api -n monitoring describe networkpolicy
+lab_api -n argocd describe networkpolicy
+```
+
+Require the dedicated API, three Ready nodes and expected names. Match
+each policy target against Pod labels. Follow Service selectors to ready
+addresses and backend ports. The idle ApplicationSet has no ready address.
+For Flannel, forwarding rules and DNS see [network checks](k3d.md#trace-the-network-layers)
+and [controller evidence](#inspect-the-security-boundary).
+
+Within [a peer](https://kubernetes.io/docs/concepts/services-networking/network-policies/),
+namespace and Pod selectors are AND. Separate peers are OR. A Pod selector
+alone uses the policy's namespace. An empty target selects all Pods there.
+An empty rule grants every path in that direction. A policy with an empty
+rule **list** grants none. Matching allowances add together, independent
+of policy order. Source egress and destination ingress must both allow a
+new connection. Replies are implicit. A second deny cannot cancel a grant.
+
+### Stage and verify ingress
+
+```sh
+make validate
+lab_api apply --dry-run=server --validate=strict -f observability/prometheus/resources/network.yaml -o name
+lab_api -n argocd get applications -o json |
+  jq -r '.items[]|[.metadata.name,.status.sync.status,.status.health.status,
+    (.status.sync.revisions[-1]//.status.sync.revision)]|@tsv'
+make monitoring-targets
+make credentials-status
+make logging-status
+make tracing-status
+```
+
+Require clean [policy checks](../../scripts/network-policy.rb), six
+admission previews, all Applications Synced and Healthy at their reviewed
+revision, working credentials, all scrape targets up (27 at assessment),
+Alertmanager discovery, three working Grafana data sources and recent log
+and trace data. CI uses the existing chart and manifest targets. The
+policy check compares each allowed peer, protocol and port, pins the sole
+server /32 exception and checks rendered backend labels and ports. CI
+and dry-runs cannot demonstrate packet delivery.
+
+1. Compare the baseline with the fresh connections below. Preserve
+   kubeconfig access independent of the dashboard. Stop on pre-existing
+   failures. Review changes and require green PR checks.
+2. On protected main the monitoring Application installs workload
+   allowances at wave -2 before changing monitoring-ingress at -1 to
+   default-deny. Fresh installs use the same waves before workload rollout.
+   Waves order API writes. Allow time for node convergence. Keep pruning
+   disabled. Never apply the GitOps file manually.
+3. Repeat the checks above. Confirm six policies in monitoring, the new
+   Git revision and no target loss. Only then use the [Argo CD upgrade](argocd.md#upgrade-and-troubleshoot)
+   for a reviewed bootstrap values change. No upgrade is needed on a
+   fresh install. Verify TLS, credentials, controller sync and all three
+   Argo metrics targets again.
+
+### Fresh connection checks
+
+```sh
+nginx_http() {
+  lab_api -n platform-lab exec deploy/nginx -- curl -sS --noproxy '*' \
+    --connect-timeout 3 --max-time 5 -o /dev/null -w '%{http_code}\n' "$1"
+}
+lab_api -n platform-lab exec deploy/nginx -- nslookup lab-prometheus.monitoring.svc.cluster.local.
+nginx_http http://nginx.platform-lab.svc/
+nginx_http http://monitoring-grafana.monitoring.svc/api/health || echo 'Check expected monitoring denial'
+nginx_http http://argocd-server.argocd.svc/ || echo 'Check expected server denial'
+for pair in server:8083 application-controller:8082 repo-server:8084; do
+  ip=$(lab_api -n argocd get pods -l "app.kubernetes.io/name=argocd-${pair%:*}" \
+    -o jsonpath='{.items[0].status.podIP}') || break
+  test -n "$ip" || break
+  nginx_http "http://$ip:${pair#*:}/metrics" || echo 'Check expected metrics denial'
+done
+curl -fsS --noproxy '*' --resolve nginx.lab.test:8080:127.0.0.1 \
+  -o /dev/null -w '%{http_code}\n' http://nginx.lab.test:8080/
+```
+
+Run each command independently in an interactive shell. Expected denials
+return a nonzero status. DNS must return the current Prometheus ClusterIP.
+The internal Nginx control and loopback route must each return 200. Direct
+Grafana must fail. Before the Helm change the Argo server redirected
+(307) and all three metrics calls returned 200. Afterward require a
+connection failure (000 with refusal or timeout) on those four calls.
+Any HTTP response, including 401 or 403, means the port was reachable.
+Rule out a bad name, empty EndpointSlice, TLS failure or stopped listener
+using the successful Traefik and Prometheus controls. A stale keepalive
+or a port-forward cannot prove isolation.
+
+### Diagnose and recover networking
+
+| Symptom | Investigation and action |
+| --- | --- |
+| Unknown host | Compare the nslookup answer with kube-dns, Pod resolver, DNS namespace and both 53 protocols. Test the current IP separately. |
+| Empty slice or 503 | Compare the Service selector, Pod readiness and named targetPort. Fix the producing template. Policy changes cannot create endpoints. |
+| Service fails while ready Pod IP succeeds | Recheck translated ports, node placement and kube-proxy. Host or node traffic can take a different path. Check the observed peer after translation. |
+| Both fail or an unexpected source succeeds | Describe all policies in both namespaces. Check AND versus OR, missing namespace selectors, protocol defaults, additional grants and controller hooks. Compare fresh connections from trusted and unrelated sources. |
+| Traefik 504 or GitOps comparison failure | Check route, upstream port and Traefik labels. Inspect Application condition types and compared revision with `make argocd-status`. Check controller → repo server 8081, Redis 6379, DNS and outbound HTTPS including redirects. |
+| Missing scrape, logs or traces | Use [collection troubleshooting](monitoring.md#troubleshoot-collection), `make monitoring-targets logging-status tracing-status` and `make monitoring-diagnose`. Compare actual endpoints with the matrix, especially Alloy → Loki 3100 and Alloy → Tempo 4317. Check `up == 0`, Loki errors and recent ingress spans. |
+
+Run `lab_api get events -A --field-selector type=Warning` locally and
+redact sensitive details. A dropped packet need not generate an event.
+No per-flow or per-policy drop telemetry is assumed.
+
+Recover one boundary at a time. Use the independent API client and
+[Helm rollback](argocd.md#ownership-and-recovery) for a bootstrap regression.
+For monitoring restore the missing exact permission in a reviewed PR.
+Keep the default deny. If a migration needs reversal, reinstate the
+previous reviewed policy contents before retiring any obsolete grants.
+With pruning disabled a removed file leaves live rules. Inspect tracking
+IDs and all additive permissions, require separate approval for removal
+and verify the inventory afterward. Do not delete namespaces or PVCs.
+Repeat all positive and negative checks and compare application revisions.
+
 ## Observe network isolation
 
 [NetworkPolicies](https://kubernetes.io/docs/concepts/services-networking/network-policies/)

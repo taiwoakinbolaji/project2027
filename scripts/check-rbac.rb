@@ -2,6 +2,7 @@
 # grant, including the Cartesian product of groups, resources and verbs.
 require "json"
 require_relative "pod-security"
+require_relative "network-policy"
 
 GROUP = "rbac.authorization.k8s.io"
 READ = %w[get list watch]
@@ -138,6 +139,7 @@ end
 bundle = ARGV.fetch(0)
 objects = JSON.parse(STDIN.read).compact
 abort "Review nested manifest lists in #{bundle}" if objects.any? { |obj| obj["kind"].to_s.end_with?("List") }
+NetworkPolicy.check(objects, bundle)
 accounts = {}
 roles = []
 bindings = []

@@ -9,6 +9,12 @@
 # 100m is one tenth of a CPU core. 256Mi is 256 mebibytes of memory.
 
 global:
+  # The upstream server rule allows every source. Opt in to the three
+  # other chart policies individually and keep the same server policy ID.
+  networkPolicy:
+    create: false
+    metricsNamespaceSelector:
+      matchLabels: {kubernetes.io/metadata.name: monitoring}
   # Helm reuses this hostname in the dashboard URL and Traefik's TLS match.
   domain: argocd.localhost
   image:
@@ -63,6 +69,7 @@ applicationSet:
 # repoServer with live Kubernetes objects. When the Application's sync policy
 # permits a sync, this controller sends the changes to the Kubernetes API.
 controller:
+  networkPolicy: {create: true}
   replicas: 1
   resources:
     requests: {cpu: 100m, memory: 256Mi}
@@ -99,6 +106,30 @@ controller:
 # that encrypted connection to the Service on 443 when the hostname matches.
 # Argo CD terminates TLS using the separately managed argocd-server-tls Secret.
 extraObjects:
+  # A second policy cannot narrow an existing allow-all rule. Replace the
+  # rule in this Helm release while preserving the TLS route and ownership.
+  - apiVersion: networking.k8s.io/v1
+    kind: NetworkPolicy
+    metadata:
+      name: argocd-server
+      namespace: '{{ .Release.Namespace }}'
+    spec:
+      podSelector:
+        matchLabels: {app.kubernetes.io/name: argocd-server, app.kubernetes.io/instance: argocd}
+      policyTypes: [Ingress]
+      ingress:
+        - from:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: kube-system}
+              podSelector:
+                matchLabels: {app.kubernetes.io/name: traefik}
+          ports: [{protocol: TCP, port: 8080}]
+        - from:
+            - namespaceSelector:
+                matchLabels: {kubernetes.io/metadata.name: monitoring}
+              podSelector:
+                matchLabels: {app.kubernetes.io/name: prometheus}
+          ports: [{protocol: TCP, port: 8083}]
   - apiVersion: traefik.io/v1alpha1
     kind: IngressRouteTCP
     metadata:
@@ -142,6 +173,7 @@ server:
 # For Nginx it runs Kustomize on applications/nginx. Namespace policy is
 # maintained separately by the operator under environments/local/namespaces.
 repoServer:
+  networkPolicy: {create: true}
   replicas: 1
   # Rendering tools run inside this pod. If generation fails on larger charts,
   # check the repo-server logs and memory use before increasing the limit.
@@ -153,6 +185,7 @@ repoServer:
 # repeated comparisons can reuse them. Argo CD can rebuild the cache from Git
 # and Kubernetes. Back up the source configuration and required Secrets separately.
 redis:
+  networkPolicy: {create: true}
   image:
     # Redis follows its own release cycle. Review this digest independently
     # when upgrading the Argo CD chart.

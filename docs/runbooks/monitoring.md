@@ -205,9 +205,9 @@ See [adoption and rollback](security-basics.md#adopting-metrics-authentication).
 
 Traefik BasicAuth protects Prometheus and Alertmanager. The name observer grants no special
 read-only role. Treat Alertmanager access as sensitive because a user can
-silence alerts. Prometheus admin API is off. NetworkPolicy permits ingress
-from Traefik to the three UI ports, Grafana to Prometheus and Prometheus to
-scrape and notify. Internal traffic uses Services and EndpointSlices.
+silence alerts. Prometheus admin API is off. [NetworkPolicy](security-basics.md#platform-network-isolation) isolates
+ingress by default. Only explicit workload and port pairs admit UI,
+query, scrape and notification traffic. Internal traffic uses Services and EndpointSlices.
 Node Exporter runs with host networking and read-only host mounts for the
 K3d Linux node root, /proc and /sys. It needs neither privileged mode nor
 host PID access. A TLS proxy on 9100 authenticates projected tokens and
@@ -1847,7 +1847,7 @@ make status
 make logging-status
 make monitoring-resources
 a get applications
-m get networkpolicy tempo monitoring-ingress
+m get networkpolicy
 m get sts,svc,pvc
 k -n kube-system get helmchart traefik
 k -n kube-system get helmchartconfig traefik --ignore-not-found

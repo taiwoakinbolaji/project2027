@@ -180,6 +180,107 @@ See [dashboard setup](../runbooks/argocd.md#local-dashboard-and-repository-acces
 | Ingress | Loopback → K3d → Traefik | The [AWS Load Balancer Controller](https://docs.aws.amazon.com/eks/latest/userguide/aws-load-balancer-controller.html) can provision an ALB for an appropriate Ingress or an NLB for a LoadBalancer Service. Targets may be instances or pod IPs. |
 | Reachability | One VM, no public DNS, local port publications | Scheme, subnets, routing and security groups determine exposure. A local hostname and Traefik class do not provision an AWS endpoint. |
 
+### Network isolation and required flows
+
+The [K3s controller](https://docs.k3s.io/networking/networking-services#network-policy-controller)
+uses kube-router's policy library. Flannel delivers packets and kube-proxy
+translates Services. Neither a NetworkPolicy object nor a forwarding hook
+alone proves enforcement. See [live tests](../runbooks/security-basics.md#platform-network-isolation).
+
+North-south requests enter over loopback through K3d and Traefik. The
+upstream connection originates from Traefik. East-west traffic between
+Pods, including scrapes, usually bypasses ingress authentication. Apply
+least privilege at both ends and still require identity checks, TLS and
+RBAC where supported. Anyone who can create Pods with trusted labels can
+imitate a peer. A label is no substitute for authentication.
+
+On 1 January 2027 the dedicated cluster had nine namespaces, 27 Services
+and 27 EndpointSlices. The CIDRs and node addresses above still matched.
+The matrix pairs observed Service and endpoint ports with the pinned
+configuration. Use the runbook to rediscover IPs and verify real traffic.
+Port declarations alone do not prove a listener is reachable.
+
+Keys below are namespace abbreviations followed by `app.kubernetes.io/name`.
+K = kube-system, A = argocd, M = monitoring, L = logging, S = sealed-secrets,
+P = platform-lab. A names include the prefix `argocd-` and instance
+`argocd`. K DNS uses `k8s-app=kube-dns`, Metrics Server uses
+`k8s-app=metrics-server` and the provisioner uses `app=local-path-provisioner`.
+Operator means M/kube-prometheus-stack-prometheus-operator.
+A single port means Service and backend agree unless marked direct.
+TCP unless specified. The last column gives source egress / destination
+ingress. Open means no applicable restriction in that direction.
+Host means the path crosses a node boundary with implementation-specific
+filtering. Rules describe required paths, including configured but idle ones.
+
+| Source | Destination | Service → backend and purpose | Egress / ingress |
+| --- | --- | --- | --- |
+| Cluster DNS clients | K/DNS | kube-dns 10.43.0.10, UDP and TCP 53, cluster.local | L DNS allowance, other clients open / open |
+| K/DNS | Node-configured upstream resolvers | UDP/TCP 53 for other zones | open / external |
+| A/server, A/application-controller, Redis install hook, K/DNS, K/traefik, K/metrics-server, K/local-path-provisioner, Operator, M/prometheus, M/kube-state-metrics, M/prometheus-node-exporter proxy, S/sealed-secrets | default/kubernetes | 10.43.0.1:443 → 172.18.0.2:6443, authenticated discovery, watches, delegated auth or reconciliation | open or host / host |
+| API aggregation and proxy | K/metrics-server, S/sealed-secrets | 443 → 10250 for metrics, 8080 → 8080 for certificate and validation | host / open or server Flannel 10.42.0.0/32 |
+| K/metrics-server, M/prometheus | Three kubelets | direct 10250 resource metrics, kubelet and cAdvisor | open / host |
+| Host → K/ServiceLB (svccontroller.k3s.cattle.io/svcname=traefik) | K/traefik | 8080 → 80 → 8000 and 8443 → 443 → 8443 | host / open |
+| K/traefik | P/nginx, A/server | nginx 80 and argocd-server 443 → 8080 TLS passthrough | open / open for Nginx, Traefik only for Argo UI |
+| K/traefik | M/grafana, M/prometheus, M/alertmanager | 80 → 3000, 9090, 9093 for HTTPS backends | open / matching Traefik Pod and namespace |
+| A/server, A/application-controller, A/applicationset-controller (zero replicas) | A/repo-server | 8081 manifest generation | open / Helm client list |
+| A/server, A/application-controller, A/repo-server | A/redis | 6379 cache | open / Helm client list |
+| A/repo-server | GitHub and chart hosts below | 443 Git fetch and Helm retrieval | open / external |
+| M/prometheus | A/application-controller, A/server, A/repo-server | direct 8082, 8083, 8084 scrape | open / M namespace for controller and repo, M/prometheus for server |
+| M/prometheus | K/traefik, S/sealed-secrets, L/alloy | direct 9100, 8081, 12345 scrape | open / K open, S and L allow M/prometheus |
+| M/prometheus | API server and M/prometheus-node-exporter | direct 6443 and node IP 9100 HTTPS, exporter proxy → loopback 8100 | open / host |
+| M/prometheus | Operator, M/kube-state-metrics, M/prometheus and M/alertmanager reloaders | 8080 metrics on each backend | open / M/prometheus |
+| M/prometheus | M/grafana, M/prometheus, M/alertmanager | 80 → 3000, 9090, 9093 metrics and alerts | open / M/prometheus |
+| M/grafana | M/prometheus | lab-prometheus 9090 data source | open / M/grafana |
+| M/grafana, M/prometheus | L/loki and M/tempo | 3100 and 3200 query and scrape | open / matching M clients |
+| K/traefik | L/alloy | 4318 HTTP traces, 4317 gRPC also permitted by bootstrap | open / K/traefik |
+| L/alloy | L/loki and M/tempo | 3100 log writes, 4317 OTLP spans | explicit / L/alloy |
+| L/loki | L/loki | gRPC 9095, also Service 9096 → 9095 | explicit / L/loki |
+
+**Ownership and limits.** The [monitoring Application](../../observability/prometheus/resources/network.yaml)
+owns monitoring ingress and Tempo's no-egress policy. Its default deny
+covers ordinary Pods, including future ones. Operator-generated Pods use
+the observed Prometheus and Alertmanager labels. One Alertmanager replica
+needs no peer mesh on 9094. The Operator admission webhook is disabled.
+Only Node Exporter uses host networking. Preserve its TLS, token checks
+and restricted node access. Alloy uses node-mounted logs but Pod networking.
+Neither host processes nor traffic from the local node should be treated
+as isolated by these rules. Kubelet probes and port forwarding are poor
+tests of Pod isolation.
+
+The operator owns [logging](../../environments/local/logging/network.yaml)
+(both directions with shared DNS) and [sealing](../../environments/local/sealed-secrets/namespace.yaml)
+(ingress only). Re-verify the API source /32 on a rebuild. The monitoring
+AppProject is the only workload project permitted to write policies.
+Nginx serves static files with no API token. Its shared lab deliberately
+supports direct client and scheduling exercises. Keep both directions
+open pending an operator-owned lab policy design. Preserve K3s components,
+packaged installer Jobs, default, kube-public and kube-node-lease. No
+CronJobs or admission webhook configurations were present.
+
+[Helm bootstrap](../../bootstrap/argocd/values.yaml) owns Argo ingress.
+The upstream metrics selector accepts a namespace only for controller
+and repo server. Treat monitoring writers as trusted. Redis and repo
+ports use the chart's named container ports. No external Dex, OAuth,
+ApplicationSet webhook traffic or external certificate service is required
+today. The controller still uses the API. Neither named policy ports nor
+authentication by themselves limit outgoing connections.
+
+**External dependencies.** The active [AppProjects](../../environments/local/projects/)
+use github.com, prometheus-community.github.io, grafana.github.io,
+grafana-community.github.io and bitnami.github.io. Redirects and asset
+CDNs can change addresses. Image pulls are node operations. Alertmanager's
+local receiver does not deliver to Slack or SMTP. Map new destinations
+before enabling them. Avoid freezing DNS answers or allowing the entire
+internet on port 443. Standard policies have no FQDN filtering. API
+egress would require checking whether each node sees the Service VIP or
+translated endpoint and verifying all discovery and recovery paths.
+Until then preserve controller egress and RBAC.
+
+For a future comparison, study Cilium DNS policies with Hubble flow
+visibility, Calico enforcement and logging, and Amazon VPC CNI policy
+support on the chosen EKS node types. Evaluate controlled egress proxies
+or AWS Network Firewall for external destinations. None is installed.
+
 ## Security boundaries
 
 The [workload identity audit](../runbooks/security-basics.md#workload-identity-audit)
