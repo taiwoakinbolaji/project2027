@@ -98,7 +98,7 @@ CRDs, namespace access and private credentials.
 
 ```text
 Mac browser → loopback 8443 → K3d → Traefik TLS → ClusterIP Services
-Grafana → Prometheus → Alertmanager (internal discovery, no notifications)
+Grafana → Prometheus → Alertmanager (local routing, external delivery disabled)
                ↓ scrape every 30s
 API server · kubelets/cAdvisor · Node Exporter · kube-state-metrics · platform pods
 ```
@@ -138,6 +138,11 @@ leaving room for the WAL and compaction. Grafana keeps SQLite on 1Gi.
 Claims survive normal workload replacement. Node loss or deletion of
 local-path claims can destroy data. Back up separately.
 
+Use `make monitoring-alerts` to compare pending and firing alerts with
+Alertmanager routing, silences and inhibition. See the
+[alerting runbook](docs/runbooks/monitoring.md#alerting) before changing
+rules or staging a routing Secret. Slack and email remain inactive.
+
 Run `make monitoring-status` for both revisions, component readiness, PVCs
 and URLs. Use `make monitoring-targets` to find failed scrapes and check the
 two internal connections. If a job is missing check selectors and ports.
@@ -149,7 +154,7 @@ CRD compatibility, run `make validate-monitoring` and follow the
 ## Planned work
 
 1. Review certificate management for local HTTPS.
-2. Design notifications and test restoring data after a rebuild.
+2. Connect approved notification destinations and test restoring data after a rebuild.
 3. Evaluate reusable components on AWS EKS with Terraform. Keep cloud
    identity, networking and cost decisions separate from the local lab.
 
@@ -227,8 +232,8 @@ make ci
 
 Expect 16 standard resources, a skip until the first application chart
 is added, four GitOps resources, three lab access objects,
-102 monitoring and bootstrap resources, eight mounted dashboards,
-25 overview queries and 187 Prometheus rules.
+103 monitoring and bootstrap resources, eight mounted dashboards,
+25 overview queries, 193 Prometheus rules, rule lifecycle tests and six local routes.
 The [manifest validator](scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
 It renders Kustomizations in `applications/*/` and `tests/kubernetes/*/`.

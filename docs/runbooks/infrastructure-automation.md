@@ -42,7 +42,8 @@ terminals. Stop at any unexpected result.
 
 | Example | Underlying operation | Expected result |
 | --- | --- | --- |
-| `make ci` | Run the four targeted validation checks below. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
+| `make ci` | Run the five targeted validation checks below. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
+| `make validate-monitoring` | Render both monitoring sources. Check schemas, permissions, dashboards, rules and routes. | Offline rule fixtures and [receiver checks](monitoring.md#alerting) pass without cluster access. |
 | `make validate-yaml` | Lint repository YAML with the [shared rules](../../.yamllint.yaml). | No errors. Unrendered templates are excluded. |
 | `make validate-kubernetes` | Render Kustomize directories and check those resources and standalone manifests. | Strict Kubeconform summaries show zero errors, invalid or skipped resources. |
 | `make validate-helm` | Verify Helm, check dependency pins and locks, lint and render charts, then check their schemas. | All charts pass. Kustomize packages and folders containing only `.gitkeep` are skipped. |

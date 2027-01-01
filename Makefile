@@ -5,7 +5,7 @@ SHELL := /bin/bash
 LIFECYCLE := preflight up status down infra-up cluster-create cluster-start cluster-stop kubeconfig cluster-delete
 MANIFESTS := validate-kubernetes validate-helm render-helm validate-argocd validate-monitoring
 ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard argocd-diff argocd-verify argocd-diagnose
-MONITORING := monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-resources monitoring-diagnose monitoring-forward
+MONITORING := monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-alerts monitoring-resources monitoring-diagnose monitoring-forward
 .PHONY: $(ARGOCD) $(MONITORING)
 .PHONY: help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
 
@@ -52,7 +52,8 @@ help-all: help
 	  'Monitoring' \
 	  '  make validate-monitoring  Check charts, resources, access, dashboards and rules' \
 	  '  make -s monitoring-crds   Print verified Operator CRDs for bootstrap review' \
-	  '  make monitoring-init      Create missing private monitoring Secrets' \
+	  '  make monitoring-init      Create missing private inputs and stage alert routing' \
+	  '  make monitoring-alerts    Compare rule state with routing and suppression' \
 	  '  make monitoring-status    Check all components, Git revisions, PVCs and URLs' \
 	  '  make monitoring-targets   List Prometheus targets and check internal connections' \
 	  '  make monitoring-resources Show CPU, memory and storage usage' \

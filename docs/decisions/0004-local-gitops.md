@@ -112,3 +112,11 @@ from named ConfigMaps mounted by kubelet. The chart supplies upstream JSON
 and Kustomize packages our overview from the existing Git source. Explicit
 mounts avoid a watcher with API access and another always-running container.
 The trade-off is reviewing ConfigMap names and dashboard UIDs at chart upgrades.
+
+Use the existing Secret-backed Alertmanager configuration. The bootstrap
+operator stages an immutable, content-named Secret from the reviewed
+[routing file](../../observability/prometheus/alertmanager.yaml). Argo CD
+reconciles its reference and the PrometheusRule. This keeps Secret access
+and AlertmanagerConfig writes outside the workload controller. A routing
+change needs a [pre-merge staging step](../runbooks/monitoring.md#change-routing-safely).
+The previous Secret remains available for rollback. Rules alone require no staging.

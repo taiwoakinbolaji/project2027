@@ -212,3 +212,6 @@ before interpreting rates. Use a full 15 minutes for the longer examples.
 Sign in to [Grafana](https://grafana.localhost:8443/) and
 [verify the dashboard folders, data source and filters](monitoring.md#grafana-dashboards).
 Argo CD provisions the dashboards during setup. Skip manual imports.
+Run `make monitoring-alerts` and verify Watchdog reaches the heartbeat
+receiver. See [alerting](monitoring.md#alerting) for the one-time Secret
+prerequisite on existing installations and before future routing merges.
