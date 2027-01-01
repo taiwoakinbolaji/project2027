@@ -1045,6 +1045,8 @@ and wait for one Ready pod and Bound claim before enabling any sender.
 
 ```sh
 a apply -f environments/local/applications/loki.yaml
+a wait --for=jsonpath='{.status.sync.status}'=Synced application/loki --timeout=5m
+l rollout status sts/loki --timeout=5m
 a wait --for=jsonpath='{.status.health.status}'=Healthy application/loki --timeout=5m
 inspect_logging loki
 l get pod/loki-0 pvc/storage-loki-0
@@ -1052,12 +1054,16 @@ preview_logging alloy
 inspect_logging alloy
 ```
 
+Check sync **before** health. The Application can briefly report Healthy while
+its first pod is still starting. The rollout waits for the Loki readiness probe.
 Expect Loki Synced/Healthy and only three missing Alloy objects (account,
 configuration, DaemonSet). Stop on unexpected differences. Then activate
 [Alloy](../../environments/local/applications/alloy.yaml).
 
 ```sh
 a apply -f environments/local/applications/alloy.yaml
+a wait --for=jsonpath='{.status.sync.status}'=Synced application/alloy --timeout=5m
+l rollout status ds/alloy --timeout=5m
 a wait --for=jsonpath='{.status.health.status}'=Healthy application/alloy --timeout=5m
 inspect_logging alloy
 l get pods -o wide
@@ -1094,6 +1100,9 @@ There is no second scrape through /var/log/containers or the Kubernetes API.
 - Index cluster, namespace, app (pod name minus standard controller suffixes),
   container and node. Three node names are cheap and useful for placement.
   The app is a naming heuristic. Check it when adding new workload patterns.
+  For ordinal names, strip only the final number during processing to
+  preserve names like `argocd-application-controller`. Changing discovery
+  labels also changes the position key and can cause replay.
   Pod and optional JSON level are structured metadata. Keep filenames, IDs,
   users and timestamps out of the index. Future OTLP pipelines can share
   Alloy after separate permission and capacity review.
@@ -1131,7 +1140,7 @@ sum by (namespace) (count_over_time({cluster="project2027"}[15m]))
 {namespace="platform-lab", app="nginx"}
 {namespace="argocd"} |= "error"
 {namespace=~"argocd|monitoring"} |~ "(?i)warn|timeout|error"
-{namespace="monitoring"} | json | __error__=""
+{cluster="project2027"} | json | __error__=""
 sum by (app) (rate({cluster="project2027"}[5m]))
 sum by (namespace) (bytes_rate({cluster="project2027"}[5m]))
 ```
@@ -1154,7 +1163,9 @@ sum(rate(loki_distributor_bytes_received_total[5m]))
 sum by (reason) (increase(loki_discarded_samples_total[5m]))
 sum(loki_ingester_memory_streams)
 histogram_quantile(0.95, sum by (le,route) (rate(loki_request_duration_seconds_bucket[5m])))
+sum by (pod) (loki_source_file_files_active_total)
 sum by (pod) (rate(loki_write_sent_entries_total[5m]))
+sum(increase(loki_write_batch_retries_total[5m]))
 sum by (reason) (increase(loki_write_dropped_entries_total[5m]))
 sum by (reason) (increase(loki_process_dropped_lines_total[5m]))
 ```
@@ -1166,6 +1177,24 @@ plus working space. Use `make monitoring-resources` for actual directory sizes,
 VM pressure and pod usage, particularly if kubelet volume stats are absent.
 Investigate before 70% of the claim budget is used. Reduce noisy sources
 first. Keep queries narrow (two concurrent, 1,000 entries, Grafana 500 lines).
+
+### Initial measurements
+
+On 1 January 2027 the ARM64 lab ran Loki 3.7.11 (chart 22.8.4) and
+Alloy 1.23.0 (chart 1.17.0). All 25 targets were up. Six minutes in,
+Loki used 35m CPU and 69Mi, Alloy used 54m and 233Mi combined and
+the VM had 4,294Mi available. The claim directory occupied 920 KiB.
+Kubelet volume metrics reflected the shared filesystem, so compare
+directory sizes with `make monitoring-resources` over several days.
+
+The initial sample had 11 in-memory streams and about 234 bytes/s over
+two minutes after startup. That rate implies about 58 MiB of raw logs in
+72 hours before compression and overhead. This short sample cannot
+establish long-term capacity or expiration. All four namespaces returned
+logs. Traefik and Alertmanager files were read but both containers had
+zero lines in the last hour. A quiet container need not have a Loki stream.
+No exact duplicates appeared in a 1,000-entry sample. After a label change,
+older streams retain the old names until they expire.
 
 ### Recover logging
 
