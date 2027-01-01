@@ -1,0 +1,71 @@
+# A single scheduler owns the local blocks. Never scale this filesystem deployment.
+replicas: 1
+serviceAccount:
+  automountServiceAccountToken: false
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile: {type: RuntimeDefault}
+persistence:
+  enabled: true
+  storageClassName: local-path
+  size: 5Gi
+  accessModes: [ReadWriteOnce]
+  enableStatefulSetAutoDeletePVC: false
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+
+tempo:
+  tag: "3.1.2@sha256:9864b014568ad47fb5e8aab0a7b177c93fd4c0de73d80b2d7375a17cf0b0a731"
+  metricsGenerator: {enabled: false}
+  resources:
+    requests: {cpu: 75m, memory: 256Mi}
+    limits: {cpu: 500m, memory: 768Mi}
+  extraEnv:
+    - {name: GOMEMLIMIT, value: 560MiB}
+    - {name: GOMAXPROCS, value: "2"}
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities: {drop: [ALL]}
+  livenessProbe:
+    initialDelaySeconds: 90
+    failureThreshold: 6
+  # The chart dereferences these maps when creating Services. Remove unused
+  # endpoints here and allow only OTLP/gRPC in the actual server configuration.
+  receivers:
+    jaeger:
+      protocols: {grpc: null, thrift_binary: null, thrift_compact: null, thrift_http: null}
+    otlp:
+      protocols: {http: null}
+  retention: 72h
+
+# The upstream default would also start legacy receivers. Explicitly use
+# Tempo 3's single-process write path, local WAL and backend retention workers.
+config: |
+  target: all
+  usage_report:
+    reporting_enabled: false
+  distributor:
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: {{ .Values.tempo.receivers.otlp.protocols.grpc.endpoint }}
+  storage:
+    trace:
+      backend: local
+      local:
+        path: /var/tempo/traces
+      wal:
+        path: /var/tempo/wal
+  backend_scheduler:
+    provider:
+      compaction:
+        compaction:
+          block_retention: {{ .Values.tempo.retention }}
+  backend_worker:
+    compaction:
+      block_retention: {{ .Values.tempo.retention }}

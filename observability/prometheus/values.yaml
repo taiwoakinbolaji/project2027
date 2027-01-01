@@ -227,7 +227,36 @@ grafana:
           url: http://loki.logging.svc:3100
           isDefault: false
           editable: false
-          jsonData: {maxLines: 500}
+          jsonData:
+            maxLines: 500
+            # Keep high-cardinality IDs in the line. $$ survives provisioning.
+            derivedFields:
+              - name: TraceID
+                matcherRegex: '"trace_id":"([a-f0-9]{32})"'
+                datasourceUid: tempo
+                url: '$${__value.raw}'
+                urlDisplayLabel: Open trace
+        - name: Tempo
+          uid: tempo
+          type: tempo
+          access: proxy
+          url: http://tempo.monitoring.svc:3200
+          isDefault: false
+          editable: false
+          jsonData:
+            tracesToLogsV2:
+              datasourceUid: loki
+              spanStartTimeShift: -1m
+              spanEndTimeShift: 1m
+              customQuery: true
+              query: '{namespace="kube-system",container="traefik"} |= "$${__span.traceId}"'
+            tracesToMetrics:
+              datasourceUid: prometheus
+              spanStartTimeShift: -5m
+              spanEndTimeShift: 5m
+              queries:
+                - name: Ingress requests per second
+                  query: 'sum by (entrypoint) (rate(traefik_entrypoint_requests_total{job="monitoring/traefik"}[5m]))'
   resources:
     # Six-hour working set before dashboard provisioning was 272Mi median,
     # 374Mi peak. Leave headroom for dashboard queries and startup.

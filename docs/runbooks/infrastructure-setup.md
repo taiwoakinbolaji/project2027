@@ -231,3 +231,13 @@ Include the logging volume in the backup plan before any cluster rebuild.
 Run `make monitoring-targets` again for all 25 targets and the Grafana
 connections to Prometheus and Loki. Capture a [retention baseline](monitoring.md#verify-loki-retention)
 and compare the same interval after the retention and deletion delays.
+
+## 7. Trace real ingress requests
+
+Use [distributed tracing](monitoring.md#distributed-tracing) after logging.
+Verify monitoring has installed the Tempo policy. Review the scoped writer
+and logging traffic changes, register Tempo, then enable K3s Traefik tracing
+last. Plan for rolling collectors and ingress, and a brief Grafana outage on
+an existing installation. Run `make tracing-status`, `make monitoring-targets`
+and `make logging-status`. Expect a recent trace, 26 up targets, three healthy
+data sources and continued log ingestion. Preserve the fourth claim on rebuild.

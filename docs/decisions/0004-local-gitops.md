@@ -138,3 +138,21 @@ Prometheus on 3100 and Prometheus to Alloy on 12345, plus DNS and internal
 Loki gRPC. This controls peers and ports, not HTTP paths. Treat these clients
 and Grafana access as trusted. Multi-tenant use needs authentication and
 authorization at the API boundary. See [operations](../runbooks/monitoring.md#centralised-logging).
+
+## Tracing ownership
+
+Use the upstream [single-binary Tempo chart](https://github.com/grafana-community/helm-charts/tree/main/charts/tempo)
+in monitoring. The [Tempo AppProject](../../environments/local/projects/tempo.yaml)
+accepts only this chart repository and project Git, with four permitted
+kinds. Keep policy, monitoring and data sources with the monitoring
+Application. Alloy remains the only collector. The [K3s override](../../environments/local/traefik.yaml)
+belongs to the operator because the packaged Helm controller owns Traefik.
+No application controller needs write access to kube-system.
+
+This adds a narrow exception to the StatefulSet boundary above. Kubernetes
+cannot restrict create by resource name. Argo CD can create StatefulSets in
+monitoring but can only patch or update the one named tempo. It cannot
+delete claims or edit the Operator's StatefulSets. Restrict edits to the
+Application, projects and Git sources accordingly. The chart hash is checked
+in CI, the image digest at pull time. Keep self-heal enabled and pruning
+and cascading deletion disabled. See [bootstrap and recovery](../runbooks/monitoring.md#distributed-tracing).

@@ -10,6 +10,15 @@ rules:
   - apiGroups: [apps]
     resources: [deployments, daemonsets]
     verbs: [create, patch, update]
+  # Create cannot use resourceNames. The Tempo project restricts sources.
+  # Only tempo can be updated. Operator StatefulSets stay read-only.
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    verbs: [create]
+  - apiGroups: [apps]
+    resources: [statefulsets]
+    resourceNames: [tempo]
+    verbs: [patch, update]
   - apiGroups: [networking.k8s.io]
     resources: [ingresses, networkpolicies]
     verbs: [create, patch, update]

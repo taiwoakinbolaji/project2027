@@ -94,6 +94,11 @@ in [Grafana Explore](https://grafana.localhost:8443/explore). The logging
 namespace has no external endpoint. A single 5Gi claim holds 72h of logs
 subject to ingestion, disk capacity and compaction delay.
 
+Follow [distributed tracing](docs/runbooks/monitoring.md#distributed-tracing)
+to register [Tempo](environments/local/applications/tempo.yaml) and enable
+the existing Traefik controller last. Check `make tracing-status` and open
+**Explore → Tempo** to follow ingress spans into matching Loki access logs.
+
 [Bootstrap and recovery](docs/runbooks/monitoring.md) covers first installation,
 login, checks and upgrades. The [monitoring Application](environments/local/applications/monitoring.yaml)
 pins **kube-prometheus-stack 96.14.0** (Operator 0.96.0). Argo CD combines it
@@ -105,6 +110,7 @@ CRDs, namespace access and private credentials.
 ```text
 Mac browser → loopback 8443 → K3d → Traefik TLS → ClusterIP Services
 Pod logs → Alloy per node → Loki ← Grafana Explore
+Traefik → Alloy OTLP Service → Tempo ← Grafana Explore
 Grafana → Prometheus → Alertmanager (local routing, external delivery disabled)
                ↓ scrape every 30s
 API server · kubelets/cAdvisor · Node Exporter · kube-state-metrics · platform pods
@@ -134,7 +140,7 @@ traffic can leave the verdict unknown. See the [SLO runbook](docs/runbooks/monit
 
 Prometheus stores time series and evaluates rules. The Operator reconciles
 its configuration and StatefulSets. ServiceMonitors select Services and
-their endpoints. PodMonitors select Argo CD, Traefik, Loki and Alloy
+their endpoints. PodMonitors select Argo CD, Traefik, Loki, Alloy and Tempo
 metrics ports directly. Definitions must be in monitoring with
 `release: monitoring`. Node Exporter measures each Linux node, kubelets
 report container usage, and kube-state-metrics reports Kubernetes object
@@ -146,7 +152,9 @@ for recorded metrics, resource ratios, restart counters, latency percentiles
 and scrape costs.
 
 Monitoring requests 430m CPU and 1104Mi including reloaders and proxies.
-Logging adds 175m CPU and 448Mi across all three nodes. All nodes share **one** 4 CPU,
+Loki and the shared Alloy collectors add 205m CPU and 544Mi across three nodes.
+Tempo requests 75m CPU and 256Mi with a 5Gi claim and 72h retention.
+All nodes share **one** 4 CPU,
 8 GiB VM. Prometheus has a 5Gi claim and expires blocks at 3d or 3GB,
 leaving room for the WAL and compaction. Grafana keeps SQLite on 1Gi.
 Claims survive normal workload replacement. Node loss or deletion of
@@ -163,7 +171,7 @@ Alertmanager connection and Grafana data sources. Check selectors and ports for 
 For pod failures inspect `make monitoring-diagnose` and check pressure with
 `make monitoring-resources`. Review [resource efficiency](docs/runbooks/monitoring.md#review-resource-efficiency)
 and [verify retention](docs/runbooks/monitoring.md#verify-loki-retention) after the window elapses.
-Before upgrading, back up all three stores, check CRD compatibility,
+Before upgrading, back up all four stores, check CRD compatibility,
 run `make validate` and follow the
 [upgrade and recovery sequence](docs/runbooks/monitoring.md#upgrade-and-recover).
 
@@ -230,7 +238,7 @@ read-only jobs use no cluster credentials and deploy nothing.
 | GitHub check | Local command | Scope |
 | --- | --- | --- |
 | YAML lint | `make validate-yaml` | Repository YAML using [our lint rules](.yamllint.yaml), including the workflow itself |
-| Kubernetes schemas | `make validate-kubernetes`, `make validate-helm`, `make validate-argocd`, `make validate-monitoring`, `make validate-logging` | Check applications, namespace policies, [manual exercises](tests/kubernetes/), the bootstrap chart, version-matched CRD schemas, RBAC, monitoring routes, rules and native logging configurations |
+| Kubernetes schemas | `make validate-kubernetes`, `make validate-helm`, `make validate-argocd`, `make validate-monitoring`, `make validate-logging` | Check applications, namespace policies, [manual exercises](tests/kubernetes/), the bootstrap chart, version-matched CRD schemas, RBAC, monitoring routes, rules and native logging and tracing configurations |
 
 From the checkout root on macOS, install missing tools and check versions
 against the [tested baseline](docs/runbooks/infrastructure-setup.md#1-install-tools-and-clone).
@@ -247,8 +255,8 @@ make ci
 ```
 
 Expect 16 standard resources, a skip until the first application chart
-is added, seven GitOps resources, three lab access objects,
-106 monitoring and bootstrap resources, 16 logging resources, nine mounted dashboards,
+is added, nine GitOps resources, three lab access objects,
+108 monitoring and bootstrap resources, 17 logging and five Tempo resources, nine mounted dashboards,
 40 project queries, 215 Prometheus rules, rule lifecycle tests and six local routes.
 The [manifest validator](scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
@@ -482,7 +490,7 @@ Empty directories are reserved for planned work. Git retains them via `.gitkeep`
 | [`environments/local/`](environments/local/) | Define namespace governance, Argo CD access, project policy and applications for the local K3d cluster. |
 | `environments/development/`, `environments/staging/`, `environments/production/` | Reserve configuration for future deployment environments. These folders provision no infrastructure. |
 | `platform/` | Reserve space for cert-manager, external-secrets and ingress configuration. K3s currently manages Traefik. |
-| `observability/` | Configure metrics, logs, discovery, traffic policy and TLS routes. |
+| `observability/` | Configure metrics, logs, traces, discovery, traffic policy and TLS routes. |
 | `applications/` | Package workloads with Kustomize or [Helm](#helm-packaging), including their Service and Ingress. |
 | `scripts/` | Automate repeatable setup, inspection and maintenance tasks. |
 | `tests/` | Simulate infrastructure operations offline and keep manual Kubernetes exercises separate from platform services. |

@@ -43,7 +43,8 @@ terminals. Stop at any unexpected result.
 | Example | Underlying operation | Expected result |
 | --- | --- | --- |
 | `make ci` | Run the six targeted validation checks below. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
-| `make validate-logging` | Render Loki and Alloy and check access and storage. | Both [native configuration checks](monitoring.md#centralised-logging) pass. |
+| `make validate-logging` | Validate Loki, Alloy, Tempo and Traefik telemetry. | All three native configuration checks pass. |
+| `make tracing-status` | Check GitOps, Tempo, endpoints and a recent TraceQL match. | [Verify tracing](monitoring.md#verify-tracing) with real traffic. |
 | `make validate-monitoring` | Render both monitoring sources. Check schemas, permissions, dashboards, rules and routes. | Offline rule fixtures and [receiver checks](monitoring.md#alerting) pass without cluster access. |
 | `make validate-yaml` | Lint repository YAML with the [shared rules](../../.yamllint.yaml). | No errors. Unrendered templates are excluded. |
 | `make validate-kubernetes` | Render Kustomize directories and check those resources and standalone manifests. | Strict Kubeconform summaries show zero errors, invalid or skipped resources. |
@@ -77,7 +78,7 @@ These targets always use the dedicated client, even if the shell selects a diffe
 | `make cluster-start` | For an existing stopped cluster, run `k3d cluster start project2027 --wait --timeout 5m`. | Resumes or verifies the existing cluster, repairs access and waits for health. Missing cluster fails. |
 | `make cluster-stop` | Run `k3d cluster stop project2027` and recheck inventory. | Cluster retained, VM still available. Already stopped or absent is a no-op. |
 | `make kubeconfig` | On a running dedicated cluster, stage a `k3d kubeconfig merge` and verify the result as described below. | Adds or refreshes the project entry without switching an unrelated selection. No cluster restart. |
-| `make monitoring-reset-grafana` | Rotate the original lab administrator password after explicit confirmation. | Follow [Grafana recovery](monitoring.md#recover-grafana-access) and verify both data sources. |
+| `make monitoring-reset-grafana` | Rotate the original lab administrator password after explicit confirmation. | Follow [Grafana recovery](monitoring.md#recover-grafana-access) and verify all provisioned data sources. |
 
 ### Destructive operations
 
@@ -188,6 +189,6 @@ The old cluster was retired with a separate source-only K3d command.
 Credential replacement and the dedicated `make cluster-delete` target
 were exercised only in simulation.
 
-The [monitoring runbook](monitoring.md) covers `make monitoring-*`, `make logging-init` and `make logging-status`.
+The [monitoring runbook](monitoring.md) covers `make monitoring-*`, `make logging-init`, `make logging-status` and `make tracing-status`.
 `make ci` also runs `make validate-monitoring` with the pinned upstream chart,
 matching Operator and Traefik schemas and checksum-verified promtool.
