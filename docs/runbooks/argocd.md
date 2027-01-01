@@ -706,6 +706,11 @@ and diff. Keep force, replace and prune off.
 
 ## Upgrade and troubleshoot
 
+The Helm release owns all four Argo CD policies. Its server rule replaces
+the upstream allow-all under the same name. The controller and repository
+metrics selectors are limited to monitoring. Review [ingress tests](security-basics.md#stage-and-verify-ingress)
+before and after upgrades. Keep direct Kubernetes access for recovery.
+
 Review upstream release notes including CRD compatibility. Update the
 [chart pin](../../bootstrap/argocd/chart.yaml) from the official
 [chart index](https://argoproj.github.io/argo-helm/index.yaml) and review

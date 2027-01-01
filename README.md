@@ -89,6 +89,10 @@ Use [`make pod-security`](docs/runbooks/security-basics.md#platform-pod-security
 to inspect live containers and preview admission without saving labels.
 CI checks the pinned policies, rendered workloads and node agent exceptions.
 
+See the [network isolation checks](docs/runbooks/security-basics.md#platform-network-isolation)
+for allowed traffic, negative tests and recovery. `make validate` checks
+the policies in standard manifests and pinned chart renders.
+
 The [security exercises](tests/kubernetes/security-basics/) use staged
 manifests. Only the reader belongs in `platform-lab`. Admission and traffic
 tests use a disposable `security-lab`. Use dummy data only.

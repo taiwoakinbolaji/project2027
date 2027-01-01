@@ -1,5 +1,5 @@
-# Enforce isolation before the workload starts. Nodes using hostNetwork
-# have their own authenticated exporter proxy outside this policy.
+# Wave -2 installs the narrow allowances before wave -1 closes the old
+# broad paths. No policy here grants access to a host-networked exporter.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -8,29 +8,97 @@ metadata:
   annotations:
     argocd.argoproj.io/sync-wave: "-1"
 spec:
-  # Policies are additive. Keep the general Prometheus allowance off Tempo.
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress: []
+---
+# Traefik terminates HTTPS. Its upstream connection uses the Pod port.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
   podSelector:
-    matchExpressions:
-      - {key: app.kubernetes.io/name, operator: NotIn, values: [tempo]}
+    matchLabels: {app.kubernetes.io/name: grafana}
   policyTypes: [Ingress]
   ingress:
-    - from:
-        - podSelector:
-            matchLabels: {app.kubernetes.io/name: prometheus}
-    - from:
-        - podSelector:
-            matchLabels: {app.kubernetes.io/name: grafana}
-      ports:
-        - {port: 9090}
     - from:
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: kube-system}
           podSelector:
             matchLabels: {app.kubernetes.io/name: traefik}
-      ports:
-        - {port: 3000}
-        - {port: 9090}
-        - {port: 9093}
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+      ports: [{protocol: TCP, port: 3000}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: prometheus}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: grafana}
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+      ports: [{protocol: TCP, port: 9090}]
+---
+# The API and notification listener is separate from reloader metrics.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alertmanager
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: alertmanager}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+      ports: [{protocol: TCP, port: 9093}]
+---
+# Both config reloaders, the Operator and kube-state-metrics expose 8080.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: scrape-metrics
+  namespace: monitoring
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [prometheus, alertmanager, kube-state-metrics, kube-prometheus-stack-prometheus-operator]
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+      ports: [{protocol: TCP, port: 8080}]
 ---
 # No direct ingress route. The monolith needs no external dependencies.
 apiVersion: networking.k8s.io/v1

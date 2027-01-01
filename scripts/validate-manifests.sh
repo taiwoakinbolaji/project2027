@@ -228,7 +228,9 @@ validate_argocd() (
   helm lint "$work/chart.tgz" --strict "${options[@]}"
   # Check chart-owned bindings and the two overridden ClusterRoles in memory.
   helm template argocd "$work/chart.tgz" "${options[@]}" --skip-crds |
-    manifest_array | ruby scripts/check-rbac.rb argocd
+    manifest_array >"$work/argocd.json"
+  ruby scripts/check-rbac.rb argocd <"$work/argocd.json"
+  jq -r '.[] | select(.kind=="NetworkPolicy") | "---", tojson' "$work/argocd.json" | validate_resources
   # Validate the route after Helm expands the hostname and release namespace.
   # The live Traefik CRD is checked separately before installation or upgrade.
   helm template argocd "$work/chart.tgz" "${options[@]}" \
@@ -571,6 +573,11 @@ validate_logging() (
     *) die "Verify logging validator checksums for this platform first." ;;
   esac
   validate_resources environments/local/logging/*.yaml
+  # Policies precede both charts and remain outside their write permissions.
+  ruby -ryaml -r ./scripts/network-policy -e '
+    objects = ARGV.flat_map { |file| YAML.load_stream(File.read(file)) }
+    NetworkPolicy.check(objects, "logging")
+  ' environments/local/logging/*.yaml
   logging_project=$(yaml_json environments/local/projects/logging.yaml)
   jq -e '
     .metadata.name=="logging" and .metadata.namespace=="argocd" and

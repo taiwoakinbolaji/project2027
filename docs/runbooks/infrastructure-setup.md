@@ -205,6 +205,10 @@ client override. For failures see [automation diagnostics](infrastructure-automa
 For loss of infrastructure use the [backup and rebuild procedure](k3d.md#backup-and-rebuild).
 Git restores definitions. Workload data requires separate backups.
 
+Review the [network dependency matrix](../architecture/kubernetes-cluster.md#network-isolation-and-required-flows)
+before extending the platform. After bootstrap, [verify fresh connections](security-basics.md#platform-network-isolation)
+and keep the operator-owned logging policies ahead of the collectors.
+
 ## 5. Bootstrap monitoring
 
 After verifying Argo CD and Nginx, follow the [monitoring runbook](monitoring.md)
