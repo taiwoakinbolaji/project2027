@@ -1,0 +1,256 @@
+# Evaluate the raw Traefik counters directly so retained history is usable on
+# first deployment. Keep only the backend, HTTP status and objective.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: project2027-slo
+  namespace: monitoring
+  labels: {release: monitoring}
+spec:
+  groups:
+    - name: project2027.reliability
+      interval: 1m
+      rules:
+        # A single PodMonitor and Traefik replica are intentional. Reject
+        # overlapping exporters, failed scrapes and incomplete windows.
+        # The longest HTTP series must span the window. Reject a sparse
+        # or disappeared status series, even if another status is healthy.
+        # Require matching successful count and bucket sample totals for latency.
+        - record: service_window:slo_coverage:ratio
+          labels: {window: "24h"}
+          expr: |
+            max by (service) (
+              count_over_time(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik",code=~"[235]..",
+                service=~"monitoring-(lab-prometheus-9090|monitoring-grafana-80)@kubernetes"
+              }[24h])
+            ) / 2880
+            and on () (count(count_over_time(up{job="monitoring/traefik"}[24h])) == 1)
+
+        - record: service_window_code:slo_responses:increase
+          labels: {window: "24h"}
+          expr: |
+            sum by (service, code) (
+              increase(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik",code=~"[235]..",
+                service=~"monitoring-(lab-prometheus-9090|monitoring-grafana-80)@kubernetes"
+              }[24h])
+            )
+            and on () (count(count_over_time(up{job="monitoring/traefik"}[24h])) == 1)
+
+        - record: service_window:slo_complete:ratio
+          labels: {window: "24h"}
+          expr: |
+            (service_window:slo_coverage:ratio{window="24h"} == 1)
+            and on () (sum(sum_over_time(up{job="monitoring/traefik"}[24h])) == 2880)
+            unless on (service) (
+              count_over_time(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik",code=~"[235].."
+              }[24h])
+              unless (
+                (count_over_time(traefik_service_request_duration_seconds_count{
+                  job="monitoring/traefik",code=~"[235].."
+                }[24h]) >= 2)
+                and traefik_service_request_duration_seconds_count{job="monitoring/traefik"}
+              )
+            )
+
+        - record: service_window:slo_fast:increase
+          labels: {window: "24h"}
+          expr: |
+            sum by (service) (
+              increase(traefik_service_request_duration_seconds_bucket{
+                job="monitoring/traefik",code=~"[23]..",le="5.0"
+              }[24h])
+            )
+            and on (service) service_window:slo_complete:ratio{window="24h"}
+            and on (service) (
+              sum by (service) (count_over_time(traefik_service_request_duration_seconds_bucket{
+                job="monitoring/traefik",code=~"[23]..",le="5.0"
+              }[24h]))
+              == sum by (service) (count_over_time(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik",code=~"[23].."
+              }[24h]))
+            )
+
+        - record: service_window:slo_coverage:ratio
+          labels: {window: "1h"}
+          expr: |
+            max by (service) (
+              count_over_time(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik",code=~"[235]..",
+                service=~"monitoring-(lab-prometheus-9090|monitoring-grafana-80)@kubernetes"
+              }[1h])
+            ) / 120
+            and on () (count(count_over_time(up{job="monitoring/traefik"}[1h])) == 1)
+
+        - record: service_window_code:slo_responses:increase
+          labels: {window: "1h"}
+          expr: |
+            sum by (service, code) (
+              increase(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik",code=~"[235]..",
+                service=~"monitoring-(lab-prometheus-9090|monitoring-grafana-80)@kubernetes"
+              }[1h])
+            )
+            and on () (count(count_over_time(up{job="monitoring/traefik"}[1h])) == 1)
+
+        - record: service_window:slo_complete:ratio
+          labels: {window: "1h"}
+          expr: |
+            (service_window:slo_coverage:ratio{window="1h"} == 1)
+            and on () (sum(sum_over_time(up{job="monitoring/traefik"}[1h])) == 120)
+            unless on (service) (
+              count_over_time(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik",code=~"[235].."
+              }[1h])
+              unless (
+                (count_over_time(traefik_service_request_duration_seconds_count{
+                  job="monitoring/traefik",code=~"[235].."
+                }[1h]) >= 2)
+                and traefik_service_request_duration_seconds_count{job="monitoring/traefik"}
+              )
+            )
+
+        - record: service_window:slo_fast:increase
+          labels: {window: "1h"}
+          expr: |
+            sum by (service) (
+              increase(traefik_service_request_duration_seconds_bucket{
+                job="monitoring/traefik",code=~"[23]..",le="5.0"
+              }[1h])
+            )
+            and on (service) service_window:slo_complete:ratio{window="1h"}
+            and on (service) (
+              sum by (service) (count_over_time(traefik_service_request_duration_seconds_bucket{
+                job="monitoring/traefik",code=~"[23]..",le="5.0"
+              }[1h]))
+              == sum by (service) (count_over_time(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik",code=~"[23].."
+              }[1h]))
+            )
+
+        - record: service_window:slo_coverage:ratio
+          labels: {window: "5m"}
+          expr: |
+            max by (service) (
+              count_over_time(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik",code=~"[235]..",
+                service=~"monitoring-(lab-prometheus-9090|monitoring-grafana-80)@kubernetes"
+              }[5m])
+            ) / 10
+            and on () (count(count_over_time(up{job="monitoring/traefik"}[5m])) == 1)
+
+        - record: service_window_code:slo_responses:increase
+          labels: {window: "5m"}
+          expr: |
+            sum by (service, code) (
+              increase(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik",code=~"[235]..",
+                service=~"monitoring-(lab-prometheus-9090|monitoring-grafana-80)@kubernetes"
+              }[5m])
+            )
+            and on () (count(count_over_time(up{job="monitoring/traefik"}[5m])) == 1)
+
+        - record: service_window:slo_complete:ratio
+          labels: {window: "5m"}
+          expr: |
+            (service_window:slo_coverage:ratio{window="5m"} == 1)
+            and on () (sum(sum_over_time(up{job="monitoring/traefik"}[5m])) == 10)
+            unless on (service) (
+              count_over_time(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik",code=~"[235].."
+              }[5m])
+              unless (
+                (count_over_time(traefik_service_request_duration_seconds_count{
+                  job="monitoring/traefik",code=~"[235].."
+                }[5m]) >= 2)
+                and traefik_service_request_duration_seconds_count{job="monitoring/traefik"}
+              )
+            )
+
+        - record: service_window:slo_fast:increase
+          labels: {window: "5m"}
+          expr: |
+            sum by (service) (
+              increase(traefik_service_request_duration_seconds_bucket{
+                job="monitoring/traefik",code=~"[23]..",le="5.0"
+              }[5m])
+            )
+            and on (service) service_window:slo_complete:ratio{window="5m"}
+            and on (service) (
+              sum by (service) (count_over_time(traefik_service_request_duration_seconds_bucket{
+                job="monitoring/traefik",code=~"[23]..",le="5.0"
+              }[5m]))
+              == sum by (service) (count_over_time(traefik_service_request_duration_seconds_count{
+                job="monitoring/traefik",code=~"[23].."
+              }[5m]))
+            )
+
+        # One shared calculation for all three windows. An absent 5xx
+        # series means zero errors only when eligible responses exist.
+        - record: service_window_slo:eligible:increase
+          labels: {slo: availability}
+          expr: sum without (code) (service_window_code:slo_responses:increase)
+        - record: service_window_slo:eligible:increase
+          labels: {slo: latency}
+          expr: sum without (code) (service_window_code:slo_responses:increase{code=~"[23].."})
+        - record: service_window_slo:bad:increase
+          labels: {slo: availability}
+          expr: |
+            sum without (code) (service_window_code:slo_responses:increase{code=~"5.."})
+            or 0 * sum without (code) (service_window_code:slo_responses:increase)
+        - record: service_window_slo:bad:increase
+          labels: {slo: latency}
+          expr: |
+            (service_window_slo:eligible:increase{slo="latency"}
+              - ignoring (slo) service_window:slo_fast:increase) >= 0
+
+        # Keep observed volume visible on incomplete days. Only qualified
+        # measurements may contribute to an objective or burn alert.
+        - record: service_window_slo:bad:ratio
+          expr: |
+            service_window_slo:bad:increase / (
+              (service_window_slo:eligible:increase{window="24h",slo="availability"} >= 1000)
+              or (service_window_slo:eligible:increase{window="24h",slo="latency"} >= 100)
+              or (service_window_slo:eligible:increase{window="1h"} >= 100)
+              or (service_window_slo:eligible:increase{window="5m"} >= 20)
+            )
+            and on (service, window) service_window:slo_complete:ratio
+        - record: service_window_slo:burn:ratio
+          expr: |
+            (service_window_slo:bad:ratio{slo="availability"} / 0.001)
+            or (service_window_slo:bad:ratio{slo="latency"} / 0.01)
+        - record: service_slo:success:ratio24h
+          expr: 1 - service_window_slo:bad:ratio{window="24h"}
+        - record: service_slo:remaining:ratio24h
+          expr: 1 - service_window_slo:burn:ratio{window="24h"}
+
+        # At steady volume, 6x for an hour spends 25% of a day's budget.
+        # Require a qualified day and three estimated bad events in the hour.
+        - alert: ServiceBudgetFastBurn
+          expr: |
+            (service_window_slo:burn:ratio{window="1h"} > 6)
+            and ignoring (window) (service_window_slo:burn:ratio{window="5m"} > 6)
+            and ignoring (window) service_window_slo:burn:ratio{window="24h"}
+            and (service_window_slo:bad:increase{window="1h"} >= 3)
+          for: 2m
+          labels: {severity: critical}
+          annotations:
+            summary: 'Fast {{ $labels.slo }} budget burn on {{ $labels.service }}'
+            description: 'Both 5m and 1h exceed 6x. Inspect sustained errors, latency, volume and the last rollout.'
+            dashboard_url: &dashboard https://grafana.localhost:8443/d/project2027-slo
+            runbook_url: &guide
+              https://github.com/taiwoakinbolaji/project2027/blob/main/docs/runbooks/monitoring.md#service-reliability
+        - alert: ServiceBudgetExhausted
+          expr: |
+            ((service_window_slo:burn:ratio{window="24h"} >= 1)
+              and ignoring (window) (service_window_slo:burn:ratio{window="1h"} > 1))
+            unless on (service, slo) ALERTS{alertname="ServiceBudgetFastBurn",alertstate="firing"}
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: 'Daily {{ $labels.slo }} budget spent on {{ $labels.service }}'
+            description: 'Hourly burn remains above 1x. Check coverage and investigate before further releases.'
+            dashboard_url: *dashboard
+            runbook_url: *guide

@@ -1,5 +1,5 @@
 # validate-monitoring extracts the actual rendered PrometheusRule beside this file.
-rule_files: [project2027.rules.yaml]
+rule_files: [alerts.rules.yaml]
 evaluation_interval: 30s
 tests:
   - name: Ten-minute load windows, recent OOM, GitOps failure and missing discovery

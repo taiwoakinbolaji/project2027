@@ -118,6 +118,11 @@ Use its seven upstream links to investigate a node, namespace, workload or
 scrape problem. The [dashboard runbook](docs/runbooks/monitoring.md#grafana-dashboards)
 explains filters, missing series, Git provisioning and recovery.
 
+Open [Service reliability](https://grafana.localhost:8443/d/project2027-slo)
+to compare Grafana and Prometheus backend availability, five-second latency
+and rolling 24h error budgets. Check coverage first. A sleeping Mac or low
+traffic can leave the verdict unknown. See the [SLO runbook](docs/runbooks/monitoring.md#service-reliability).
+
 Prometheus stores time series and evaluates rules. The Operator reconciles
 its configuration and StatefulSets. ServiceMonitors select Services and
 their endpoints. PodMonitors select the existing Argo CD and Traefik
@@ -232,8 +237,8 @@ make ci
 
 Expect 16 standard resources, a skip until the first application chart
 is added, four GitOps resources, three lab access objects,
-103 monitoring and bootstrap resources, eight mounted dashboards,
-25 overview queries, 193 Prometheus rules, rule lifecycle tests and six local routes.
+104 monitoring and bootstrap resources, nine mounted dashboards,
+40 project queries, 215 Prometheus rules, rule lifecycle tests and six local routes.
 The [manifest validator](scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
 It renders Kustomizations in `applications/*/` and `tests/kubernetes/*/`.

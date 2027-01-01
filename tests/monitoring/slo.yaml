@@ -1,0 +1,128 @@
+# CI extracts the PrometheusRule rendered by Kustomize. No samples reach the cluster.
+rule_files: [slo.rules.yaml]
+evaluation_interval: 1m
+fuzzy_compare: true
+tests:
+  - name: Two services, fast and slow burn, independent latency and no duplicate warning
+    interval: 30s
+    input_series:
+      - series: 'up{job="monitoring/traefik"}'
+        values: '1+0x2951'
+      # Grafana fails 1% and 10% of successful responses take over five seconds.
+      - series: 'traefik_service_request_duration_seconds_count{job="monitoring/traefik",service="monitoring-monitoring-grafana-80@kubernetes",code="200"}'
+        values: '0+990x2920 2891800+1000x30'
+      - series: 'traefik_service_request_duration_seconds_count{job="monitoring/traefik",service="monitoring-monitoring-grafana-80@kubernetes",code="501"}'
+        values: '0+10x2920 29200+0x30'
+      - series: 'traefik_service_request_duration_seconds_bucket{job="monitoring/traefik",service="monitoring-monitoring-grafana-80@kubernetes",code="200",le="5.0"}'
+        values: '0+891x2920 2602720+1000x30'
+      # Prometheus fails 0.2%. All successful responses meet the latency target.
+      - series: 'traefik_service_request_duration_seconds_count{job="monitoring/traefik",service="monitoring-lab-prometheus-9090@kubernetes",code="302"}'
+        values: '0+998x2951'
+      - series: 'traefik_service_request_duration_seconds_count{job="monitoring/traefik",service="monitoring-lab-prometheus-9090@kubernetes",code="500"}'
+        values: '0+2x2951'
+      - series: 'traefik_service_request_duration_seconds_bucket{job="monitoring/traefik",service="monitoring-lab-prometheus-9090@kubernetes",code="302",le="5.0"}'
+        values: '0+998x2951'
+    promql_expr_test:
+      - expr: service_slo:success:ratio24h
+        eval_time: 23h59m
+        exp_samples: []
+      - expr: ALERTS
+        eval_time: 23h59m
+        exp_samples: []
+      - expr: count(ALERTS{alertname="ServiceBudgetFastBurn",alertstate="pending"})
+        eval_time: 24h
+        exp_samples: [{labels: '{}', value: 2}]
+      - expr: sum(service_slo:success:ratio24h{slo="availability",service=~".*grafana.*"})
+        eval_time: 24h
+        exp_samples: [{labels: '{}', value: 0.99}]
+      - expr: sum(service_slo:success:ratio24h{slo="latency",service=~".*grafana.*"})
+        eval_time: 24h
+        exp_samples: [{labels: '{}', value: 0.9}]
+      - expr: sum(service_slo:remaining:ratio24h{slo="availability",service=~".*prometheus.*"})
+        eval_time: 24h
+        exp_samples: [{labels: '{}', value: -1}]
+      - expr: sum(service_slo:remaining:ratio24h{slo="latency",service=~".*prometheus.*"})
+        eval_time: 24h
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: count by (alertname, severity, slo) (ALERTS{alertstate="firing"})
+        eval_time: 24h12m
+        exp_samples:
+          - {labels: '{alertname="ServiceBudgetFastBurn",severity="critical",slo="availability"}', value: 1}
+          - {labels: '{alertname="ServiceBudgetFastBurn",severity="critical",slo="latency"}', value: 1}
+          - {labels: '{alertname="ServiceBudgetExhausted",severity="warning",slo="availability"}', value: 1}
+
+      # Five minutes of healthy requests clear the critical alert despite
+      # the historical overspend. The slow-burn timer starts separately.
+      - expr: ALERTS{alertname="ServiceBudgetFastBurn"}
+        eval_time: 24h26m
+        exp_samples: []
+      - expr: count(service_window_slo:burn:ratio{window="1h",service=~".*grafana.*"} > 6)
+        eval_time: 24h26m
+        exp_samples: [{labels: '{}', value: 2}]
+
+  - name: Reset, absent error series, excluded clients, missing bucket and idle traffic
+    interval: 30s
+    input_series:
+      - series: 'up{job="monitoring/traefik"}'
+        values: '1+0x40'
+      - series: 'traefik_service_request_duration_seconds_count{job="monitoring/traefik",service="monitoring-lab-prometheus-9090@kubernetes",code="200"}'
+        values: '0+10x5 10+10x4 50+0x30'
+      - series: 'traefik_service_request_duration_seconds_count{job="monitoring/traefik",service="monitoring-lab-prometheus-9090@kubernetes",code="404"}'
+        values: '0+100x40'
+      - series: 'traefik_service_request_duration_seconds_count{job="monitoring/traefik",service="monitoring-monitoring-grafana-80@kubernetes",code="503"}'
+        values: '0+10x10 101+0x30'
+    promql_expr_test:
+      - expr: sum(service_window_slo:eligible:increase{window="5m",slo="availability",service=~".*prometheus.*"})
+        eval_time: 5m
+        exp_samples: [{labels: '{}', value: 100}]
+      - expr: sum(service_window_slo:burn:ratio{window="5m",slo="availability",service=~".*prometheus.*"})
+        eval_time: 5m
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: sum(service_window_slo:burn:ratio{window="5m",slo="availability",service=~".*grafana.*"})
+        eval_time: 5m
+        exp_samples: [{labels: '{}', value: 1000}]
+      - expr: service_window_slo:burn:ratio{slo="latency"}
+        eval_time: 5m
+        exp_samples: []
+      - expr: service_window_slo:burn:ratio
+        eval_time: 10m
+        exp_samples: []
+      - expr: ALERTS
+        eval_time: 10m
+        exp_samples: []
+
+  - name: No verdict with scrape gaps, a failed scrape or overlapping targets
+    interval: 30s
+    input_series:
+      - series: 'up{job="monitoring/traefik",instance="a"}'
+        values: '1+0x4 _ 1+0x10 0 1+0x20'
+      - series: 'up{job="monitoring/traefik",instance="b"}'
+        values: '_x23 1+0x12'
+      - series: 'traefik_service_request_duration_seconds_count{job="monitoring/traefik",service="monitoring-lab-prometheus-9090@kubernetes",code="200"}'
+        values: '0+100x40'
+    promql_expr_test:
+      - expr: service_window_slo:burn:ratio
+        eval_time: 5m
+        exp_samples: []
+      - expr: service_window_slo:burn:ratio
+        eval_time: 10m
+        exp_samples: []
+      - expr: service_window_slo:eligible:increase{window="5m"}
+        eval_time: 15m
+        exp_samples: []
+
+  - name: A vanished error series and low volume both keep the verdict unknown
+    interval: 30s
+    input_series:
+      - series: 'up{job="monitoring/traefik"}'
+        values: '1+0x12'
+      - series: 'traefik_service_request_duration_seconds_count{job="monitoring/traefik",service="monitoring-lab-prometheus-9090@kubernetes",code="200"}'
+        values: '0+100x12'
+      - series: 'traefik_service_request_duration_seconds_count{job="monitoring/traefik",service="monitoring-lab-prometheus-9090@kubernetes",code="500"}'
+        values: '0+1x6 stale'
+      - series: 'traefik_service_request_duration_seconds_count{job="monitoring/traefik",service="monitoring-monitoring-grafana-80@kubernetes",code="200"}'
+        values: '0+1x12'
+    promql_expr_test:
+      - expr: service_window_slo:burn:ratio
+        eval_time: 5m
+        exp_samples: []
