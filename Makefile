@@ -5,7 +5,8 @@ SHELL := /bin/bash
 LIFECYCLE := preflight up status down infra-up cluster-create cluster-start cluster-stop kubeconfig cluster-delete
 MANIFESTS := validate-kubernetes validate-helm render-helm validate-argocd validate-monitoring validate-logging
 ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard argocd-diff argocd-verify argocd-diagnose
-MONITORING := monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-alerts monitoring-resources monitoring-diagnose monitoring-forward logging-init logging-status
+MONITORING := monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-alerts monitoring-resources \
+              monitoring-diagnose monitoring-forward monitoring-reset-grafana logging-init logging-status
 .PHONY: $(ARGOCD) $(MONITORING)
 .PHONY: help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
 
@@ -69,6 +70,7 @@ help-all: help
 	  '  make cluster-start        Resume an existing cluster only' \
 	  '  make cluster-stop         Stop the cluster and leave the VM running' \
 	  '  make kubeconfig           Register or repair access without switching contexts' \
+	  '  make monitoring-reset-grafana  Recover the lab admin login (requires confirmation)' \
 	  '' \
 	  'Destructive operations' \
 	  '  make cluster-delete       Permanently delete the cluster and local data after confirmation' \

@@ -207,6 +207,8 @@ After verifying Argo CD and Nginx, follow the [monitoring runbook](monitoring.md
 from protected main. Install the matching Operator CRDs before registering
 the second Application. Never bulk-apply the Applications directory.
 Verify both Applications and the private routes after any rebuild.
+Verify `make monitoring-targets` and keep private credentials outside Git.
+For Grafana credential drift follow [admin recovery](monitoring.md#recover-grafana-access).
 Allow five minutes of scraping, then [check target coverage](monitoring.md#start-with-coverage)
 before interpreting rates. Use a full 15 minutes for the longer examples.
 Sign in to [Grafana](https://grafana.localhost:8443/) and
@@ -226,3 +228,6 @@ Review privileged host mounts, install the namespace boundary, prepare each
 node with `make logging-init` and verify Loki before registering Alloy.
 Use `make logging-status` and Grafana Explore to check fresh logs.
 Include the logging volume in the backup plan before any cluster rebuild.
+Run `make monitoring-targets` again for all 25 targets and the Grafana
+connections to Prometheus and Loki. Capture a [retention baseline](monitoring.md#verify-loki-retention)
+and compare the same interval after the retention and deletion delays.
