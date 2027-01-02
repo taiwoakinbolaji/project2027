@@ -11,7 +11,7 @@ def check_object(obj, name)
   # A new file outside those roots must not silently escape validation.
   if %w[Role RoleBinding ClusterRole ClusterRoleBinding].include?(kind)
     raise "unregistered RBAC" unless name == "tests/kubernetes/security-basics/reader.yaml" ||
-      name.match?(%r{\Aenvironments/local/(?:monitoring/|logging/|sealed-secrets/)?access\.yaml\z})
+      name.match?(%r{\Aenvironments/local/(?:monitoring/|logging/|sealed-secrets/|cert-manager/)?access\.yaml\z})
   end
   if kind.end_with?("List")
     obj.fetch("items").each { |item| check_object(item, name) }

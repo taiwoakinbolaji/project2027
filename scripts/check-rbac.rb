@@ -13,6 +13,9 @@ SEALER = "sealed-secrets/sealed-secrets"
 # Binding namespace/name => subject. A leading slash denotes a cluster binding.
 # Names match the referenced role except for the three mappings below.
 BINDINGS = {
+  "cert-manager/cert-manager-writer" => CONTROLLER,
+  "monitoring/lab-certificate-writer" => CONTROLLER,
+  "argocd/lab-certificate-writer" => CONTROLLER,
   "platform-lab/argocd-lab-writer" => CONTROLLER,
   "platform-lab/argocd-lab-viewer" => "argocd/argocd-server",
   "platform-lab/platform-reader-binding" => "platform-lab/platform-reader",
@@ -34,6 +37,7 @@ BINDINGS = {
 # Core resources use the empty API group. Unknown resources and subresources
 # (including exec, proxy, token minting, admission and RBAC writes) fail closed.
 RESOURCES = {
+  "cert-manager.io" => %w[certificates],
   "" => %w[configmaps events namespaces nodes nodes/metrics persistentvolumeclaims
            persistentvolumes pods resourcequotas limitranges secrets serviceaccounts
            services services/finalizers services/monitoring-prometheus-node-exporter],
@@ -56,6 +60,9 @@ RESOURCES = {
 }.freeze
 
 def allowed?(role, resource, verb, names)
+  if %w[monitoring/lab-certificate-writer argocd/lab-certificate-writer].include?(role)
+    return resource == "certificates" && WRITE.include?(verb)
+  end
   # Own-namespace exceptions from the pinned Argo chart. They must never
   # transfer to the similarly named ClusterRoles or to destination Roles.
   if role.start_with?("argocd/")
@@ -82,7 +89,7 @@ def allowed?(role, resource, verb, names)
   when "platform-lab/pod-reader" then resource == "pods" && READ.include?(verb)
   when "platform-lab/argocd-lab-writer" then %w[deployments services ingresses].include?(resource) && WRITE.include?(verb)
   when "logging/logging-writer" then %w[services configmaps serviceaccounts statefulsets daemonsets].include?(resource) && WRITE.include?(verb)
-  when "sealed-secrets/sealed-secrets-writer" then %w[services deployments].include?(resource) && WRITE.include?(verb)
+  when "sealed-secrets/sealed-secrets-writer", "cert-manager/cert-manager-writer" then %w[services deployments].include?(resource) && WRITE.include?(verb)
   when "monitoring/monitoring-writer"
     return false unless WRITE.include?(verb)
     return verb == "create" || names == ["tempo"] if resource == "statefulsets"
@@ -114,7 +121,7 @@ def allowed?(role, resource, verb, names)
   when "/argocd-server" then resource == "namespaces" && %w[get list].include?(verb)
   when "/argocd-application-controller"
     %w[services resourcequotas limitranges pods namespaces configmaps serviceaccounts persistentvolumeclaims
-       deployments replicasets daemonsets statefulsets ingresses networkpolicies middlewares sealedsecrets
+       deployments replicasets daemonsets statefulsets ingresses networkpolicies middlewares sealedsecrets certificates
        prometheuses alertmanagers servicemonitors podmonitors prometheusrules].include?(resource) && READ.include?(verb)
   else false
   end
@@ -209,7 +216,8 @@ end
 api_clients = %w[argocd/argocd-application-controller argocd/argocd-server
   argocd/argocd-applicationset-controller argocd/argocd-redis-secret-init
   monitoring/lab-operator monitoring/lab-prometheus monitoring/node-metrics
-  monitoring/monitoring-kube-state-metrics sealed-secrets/sealed-secrets]
+  monitoring/monitoring-kube-state-metrics sealed-secrets/sealed-secrets
+  cert-manager/cert-manager cert-manager/cert-manager-webhook cert-manager/cert-manager-cainjector]
 objects.each do |obj|
   spec = obj["spec"]
   next unless spec.is_a?(Hash)

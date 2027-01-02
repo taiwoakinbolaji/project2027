@@ -1,0 +1,13 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: cert-manager, namespace: argocd}
+spec:
+  sourceRepos:
+    - https://github.com/taiwoakinbolaji/project2027.git
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: cert-manager
+  clusterResourceWhitelist: []
+  namespaceResourceWhitelist:
+    - {group: "", kind: Service}
+    - {group: apps, kind: Deployment}

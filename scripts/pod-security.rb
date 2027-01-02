@@ -9,7 +9,7 @@ module PodSecurity
   # privileged label as well as accidentally enforcing a level they cannot meet.
   def self.namespaces(objects, minor)
     policies = {"argocd"=>"baseline", "platform-lab"=>"restricted", "security-lab"=>"restricted",
-                "sealed-secrets"=>"restricted", "logging"=>nil, "monitoring"=>nil}
+                "cert-manager"=>"restricted", "sealed-secrets"=>"restricted", "logging"=>nil, "monitoring"=>nil}
     objects.select { |o| o["kind"] == "Namespace" }.each do |obj|
       name = obj.dig("metadata", "name")
       level = policies.delete(name) { abort "Unexpected or duplicate namespace #{name}" }

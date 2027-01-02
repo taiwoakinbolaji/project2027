@@ -1,0 +1,47 @@
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: cert-manager-writer, namespace: cert-manager}
+rules:
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [create, patch, update]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [create, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: cert-manager-writer, namespace: cert-manager}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cert-manager-writer}
+subjects:
+  - {kind: ServiceAccount, name: argocd-application-controller, namespace: argocd}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: lab-certificate-writer, namespace: monitoring}
+rules:
+  - apiGroups: [cert-manager.io]
+    resources: [certificates]
+    verbs: [create, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: lab-certificate-writer, namespace: monitoring}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: lab-certificate-writer}
+subjects:
+  - {kind: ServiceAccount, name: argocd-application-controller, namespace: argocd}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: lab-certificate-writer, namespace: argocd}
+rules:
+  - apiGroups: [cert-manager.io]
+    resources: [certificates]
+    verbs: [create, patch, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: lab-certificate-writer, namespace: argocd}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: lab-certificate-writer}
+subjects:
+  - {kind: ServiceAccount, name: argocd-application-controller, namespace: argocd}

@@ -280,7 +280,7 @@ validate_argocd() (
     yaml_json "$project" | jq -e '(.spec.roles|length)==0 and (.spec.sourceNamespaces|length)==0 and
       .spec.clusterResourceWhitelist==[] and all(.spec.sourceRepos[];contains("*")|not)' >/dev/null ||
       die "Review project roles, source namespaces and scope: $project"
-    case "$project" in */monitoring.yaml | */logging.yaml | */tempo.yaml | */sealed-secrets.yaml) continue ;; esac
+    case "$project" in */monitoring.yaml | */logging.yaml | */tempo.yaml | */sealed-secrets.yaml | */cert-manager.yaml | */lab-certificates.yaml) continue ;; esac
     yaml_json "$project" | jq -e '
       .apiVersion=="argoproj.io/v1alpha1" and .kind=="AppProject" and .metadata.namespace=="argocd" and
       .metadata.name=="project2027" and .spec.sourceRepos==["https://github.com/taiwoakinbolaji/project2027.git"] and
@@ -292,7 +292,7 @@ validate_argocd() (
   done
   for app in "${apps[@]}"; do
     # The multi-source Applications have separate policy checks below.
-    case "$app" in */monitoring.yaml | */loki.yaml | */alloy.yaml | */tempo.yaml | */sealed-secrets.yaml) continue ;; esac
+    case "$app" in */monitoring.yaml | */loki.yaml | */alloy.yaml | */tempo.yaml | */sealed-secrets.yaml | */cert-manager.yaml | */lab-certificates.yaml) continue ;; esac
     yaml_json "$app" | jq -e --argjson policy "$(yaml_json environments/local/projects/lab.yaml)" '
       .apiVersion=="argoproj.io/v1alpha1" and .kind=="Application" and .metadata.namespace=="argocd" and
       .spec.source.repoURL==$policy.spec.sourceRepos[0] and .spec.destination==$policy.spec.destinations[0] and
@@ -543,7 +543,8 @@ RUBY
         .metadata.annotations["argocd.argoproj.io/sync-options"]=="Prune=false,Delete=false"
        else .metadata.annotations["argocd.argoproj.io/sync-options"]==null end) and
       (if .kind=="Service" then (.spec.type//"ClusterIP")=="ClusterIP" and (.spec.externalIPs|length)==0
-       elif .kind=="Ingress" then .spec.ingressClassName=="traefik" and .spec.tls[0].secretName=="monitoring-tls" and
+       elif .kind=="Ingress" then .spec.ingressClassName=="traefik" and ([.spec.tls[]|.hosts[0]]==[.spec.rules[].host]) and
+         all(.spec.tls[]; (.hosts|length)==1 and .secretName==((.hosts[0]|split(".")[0])+"-managed-tls")) and
          .metadata.annotations["traefik.ingress.kubernetes.io/router.entrypoints"]=="websecure" and
          (if .metadata.name=="metrics" then
            .metadata.annotations["traefik.ingress.kubernetes.io/router.middlewares"]=="monitoring-metrics-auth@kubernetescrd"
@@ -788,9 +789,73 @@ pod_security() {
   done
 }
 
+cert_manager() (
+  local work app digest release chart base
+  work=$(mktemp -d)
+  trap 'rm -rf -- "${work:?}"' EXIT
+  base=environments/local/cert-manager
+  /bin/bash scripts/helm-cli.sh check >&2
+  app=$(yaml_json environments/local/applications/cert-manager.yaml)
+  release=$(jq -er '.metadata.annotations["project2027.dev/chart-version"]|select(test("^v[0-9]+[.][0-9]+[.][0-9]+$"))' <<<"$app")
+  digest=$(jq -er '.metadata.annotations["project2027.dev/chart-sha256"]|select(test("^[a-f0-9]{64}$"))' <<<"$app")
+  chart="$work/cert-manager-$release.tgz"
+  curl -fsSL --retry 3 -o "$work/key.gpg" \
+    https://cert-manager.io/public-keys/cert-manager-keyring-2021-09-20-1020CF3C033D4F35BAE1C19E1226061C665DF13E.gpg
+  echo "3c150100c94f127dc92acbc5d71dc6417cd87b726fc542ea5e15e8f98653284c  $work/key.gpg" | shasum -a 256 -c - >&2
+  helm pull oci://quay.io/jetstack/charts/cert-manager --version "$release" --destination "$work" \
+    --verify --keyring "$work/key.gpg" >&2
+  echo "$digest  $chart" | shasum -a 256 -c - >&2
+  # Upstream uses a v-prefixed chart version. Fail on every other warning.
+  helm lint "$chart" -f platform/cert-manager/values.yaml >"$work/lint" || {
+    cat "$work/lint" >&2; exit 1
+  }
+  if grep -F '[WARNING]' "$work/lint" | grep -Fv "[WARNING] Chart.yaml: version '$release' is not a valid SemVerV2" >&2; then
+    die "Unexpected cert-manager lint warning."
+  fi
+  helm template cert-manager "$chart" --namespace cert-manager --kube-version "$version" -f platform/cert-manager/values.yaml |
+    ruby scripts/cert-manager.rb "$work"
+  if [[ $1 == render-cert-manager ]]; then
+    cat "$work/workloads.yaml"
+    exit
+  fi
+  cmp "$work/workloads.yaml" platform/cert-manager/workloads/workloads.yaml ||
+    die "Regenerate platform/cert-manager/workloads/workloads.yaml with make render-cert-manager."
+  ruby scripts/check-rbac.rb cert-manager <"$work/pods.json"
+  if [[ $1 == cert-manager-bootstrap ]]; then
+    cat "$work/crds.yaml" "$work/access.yaml"
+    exit
+  fi
+  scan_render cert-manager <"$work/workloads.yaml"
+  crd_schemas certificate clusterissuer <"$work/crds.yaml"
+  validate_resources -schema-location "$work/{{.ResourceKind}}-{{.ResourceAPIVersion}}.json" \
+    "$work/workloads.yaml" "$work/access.yaml" "$base"/*.yaml "$base"/certificates/*.yaml
+  ruby scripts/check-certificates.rb "$work/pods.json"
+)
+
+certificate_status() {
+  live_client
+  require_tools openssl
+  local ns name secret
+  lab_kubectl -n cert-manager get deployments
+  lab_kubectl get clusterissuer project2027
+  lab_kubectl get certificates -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,START:.status.notBefore,END:.status.notAfter,RENEW:.status.renewalTime,REVISION:.status.revision'
+  lab_kubectl -n cert-manager get secret project2027-ca -o 'jsonpath={.data.tls\.crt}' |
+    openssl base64 -d -A | openssl x509 -noout -subject -dates -fingerprint -sha256 -checkend 15552000
+  for name in grafana prometheus alertmanager argocd; do
+    ns=monitoring
+    if [[ $name == argocd ]]; then ns=argocd; fi
+    secret=$(lab_kubectl -n "$ns" get certificate "$name" -o json |
+      jq -er 'select(any(.status.conditions[]; .type=="Ready" and .status=="True")) | .spec.secretName')
+    lab_kubectl -n "$ns" get secret "$secret" -o 'jsonpath={.data.tls\.crt}' |
+      openssl base64 -d -A | openssl x509 -noout -issuer -serial -ext subjectAltName -checkend 1209600
+  done
+}
+
 shopt -s nullglob
 case "${1:-}" in
   validate-secrets | sealed-secrets-crd) sealed_chart "$1" ;;
+  cert-manager-bootstrap | render-cert-manager | validate-cert-manager) cert_manager "$1" ;;
+  certificate-status) certificate_status ;;
   validate-kubernetes) validate_kubernetes ;;
   image-inventory) image_inventory ;;
   pod-security) pod_security ;;

@@ -5,6 +5,7 @@ umask 077
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$ROOT"
 private="$HOME/.config/project2027/monitoring"
+trust="$HOME/.config/project2027/project2027-ca.crt"
 
 # Printing the pinned CRDs is offline with respect to Kubernetes. The caller
 # explicitly reviews and applies them separately from the chart resources.
@@ -108,7 +109,7 @@ create_if_missing() {
 }
 
 api() {
-  curl -q --noproxy '*' --netrc-file "${3:-$private/netrc}" --cacert "$private/monitoring.crt" \
+  curl -q --noproxy '*' --netrc-file "${3:-$private/netrc}" --cacert "$trust" \
     --max-time 15 -fsS "https://$1.localhost:8443$2"
 }
 
@@ -209,7 +210,7 @@ check_credentials() {
   ' "$private" "${argo%/*}" "$private"/{monitoring.crt,monitoring.key,node.crt,node.key,grafana,secret-key,metrics,users,netrc} "$argo".{crt,key}
   check_tls_pair monitoring monitoring-tls "$private/monitoring" prometheus.localhost
   check_tls_pair monitoring node-metrics-tls "$private/node" node-metrics.monitoring.svc
-  check_tls_pair argocd argocd-server-tls "$argo" argocd.localhost
+  make certificate-status
   write_netrc "$private/grafana" | cmp -s - "$private/netrc" ||
     die "Client files differ. Inspect the recovery procedure before resetting any login."
   mon get secret grafana-admin -o json |
@@ -221,10 +222,10 @@ check_credentials() {
     die "Grafana rejected the saved admin login. See the monitoring recovery runbook."
   log "Grafana bootstrap files and active admin login verified."
   for host in prometheus alertmanager; do
-    code=$(curl -q --noproxy '*' --max-time 15 --cacert "$private/monitoring.crt" -sS -o /dev/null \
+    code=$(curl -q --noproxy '*' --max-time 15 --cacert "$trust" -sS -o /dev/null \
       -w '%{http_code}' "https://$host.localhost:8443/-/ready")
     [[ $code == 401 ]] || die "Expected a login challenge from $host, received HTTP $code."
-    code=$(curl -q --noproxy '*' --max-time 15 --cacert "$private/monitoring.crt" --netrc-file "$private/netrc" \
+    code=$(curl -q --noproxy '*' --max-time 15 --cacert "$trust" --netrc-file "$private/netrc" \
       -sS -o /dev/null -w '%{http_code}' "https://$host.localhost:8443/-/ready")
     [[ $code == 200 ]] || die "Check $host readiness and metrics authentication (HTTP $code)."
   done
@@ -234,7 +235,7 @@ check_credentials() {
       length==$n and $n>0 and all(.[]; .health=="up" and (.scrapeUrl|startswith("https://")))' >/dev/null ||
     die "Check node-exporter TLS scrapes with make monitoring-targets."
   log "Metrics login challenges, authenticated access and HTTPS node scrapes verified."
-  code=$(curl -q --noproxy '*' --max-time 15 --cacert "$argo.crt" -sS -o /dev/null \
+  code=$(curl -q --noproxy '*' --max-time 15 --cacert "$trust" -sS -o /dev/null \
     -w '%{http_code}' https://argocd.localhost:8443/api/v1/applications)
   [[ $code == 401 ]] || die "Expected Argo CD to reject anonymous API access, received HTTP $code."
   log "Argo CD TLS and anonymous access rejection verified."

@@ -1,0 +1,62 @@
+# The built-in approver cannot authorize tenants. Admit only the four GitOps
+# leaves, and only let the CA controller originate live CertificateRequests.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: project2027-pki
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [cert-manager.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [certificates, certificaterequests, issuers, clusterissuers]
+  variables:
+    - name: controller
+      expression: "request.userInfo.username == 'system:serviceaccount:cert-manager:cert-manager'"
+    - name: gitops
+      expression: "request.userInfo.username == 'system:serviceaccount:argocd:argocd-application-controller'"
+    - name: leaf
+      expression: "request.resource.resource == 'certificates'"
+    - name: s
+      expression: object.spec
+  validations:
+    - expression: >-
+        request.resource.resource != 'issuers' &&
+        (request.resource.resource != 'clusterissuers' ||
+        (object.metadata.name == 'project2027' && has(object.spec.ca) &&
+        object.spec.ca.secretName == 'project2027-ca'))
+      message: Only the operator's project2027 CA is supported.
+    - expression: >-
+        request.resource.resource != 'certificaterequests' || variables.controller ||
+        (request.dryRun == true && object.spec.issuerRef.name != 'project2027')
+      message: Direct requests for lab certificates are forbidden.
+    - expression: >-
+        !variables.leaf || ((variables.gitops || (variables.controller && request.operation == 'UPDATE')) &&
+        ((request.namespace == 'monitoring' && object.metadata.name in ['grafana','prometheus','alertmanager']) ||
+        (request.namespace == 'argocd' && object.metadata.name == 'argocd')) &&
+        variables.s.secretName == (request.namespace == 'argocd' ? 'argocd-server-tls' :
+        object.metadata.name + '-managed-tls') &&
+        variables.s.dnsNames == [object.metadata.name + '.localhost'] &&
+        variables.s.issuerRef.group == 'cert-manager.io' && variables.s.issuerRef.kind == 'ClusterIssuer' &&
+        variables.s.issuerRef.name == 'project2027')
+      message: Check the GitOps identity, namespace, TLS Secret, issuer and DNS name.
+    - expression: >-
+        !variables.leaf || ((!has(variables.s.isCA) || !variables.s.isCA) &&
+        !has(variables.s.commonName) && !has(variables.s.subject) && !has(variables.s.literalSubject) &&
+        !has(variables.s.otherNames) && !has(variables.s.ipAddresses) && !has(variables.s.uris) &&
+        !has(variables.s.emailAddresses) && !has(variables.s.secretTemplate) && !has(variables.s.keystores) &&
+        !has(variables.s.additionalOutputFormats) && !has(variables.s.nameConstraints) &&
+        variables.s.duration == '2160h' && variables.s.renewBefore == '720h' &&
+        variables.s.privateKey.algorithm == 'ECDSA' && variables.s.privateKey.size == 256 &&
+        variables.s.privateKey.rotationPolicy == 'Always' &&
+        variables.s.usages == ['digital signature','server auth'])
+      message: Only rotating P-256 server leaves with a 90-day lifetime and 30-day renewal window are allowed.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: project2027-pki}
+spec:
+  policyName: project2027-pki
+  validationActions: [Deny]
