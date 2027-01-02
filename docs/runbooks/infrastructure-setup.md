@@ -1,5 +1,10 @@
 # Set up the local infrastructure
 
+After logging, tracing and an isolated recovery test, follow the optional
+[security events procedure](security-events.md) for the approved audit
+restart, manual one-node Falco pilot and private dashboard checks.
+Review the failure alerts before rolling out monitoring without sensors.
+
 Use this guide for a fresh checkout or a retained lab. Run commands on an
 Apple Silicon Mac in one zsh terminal, one step at a time. Stop on unexpected
 output. The VM shares four CPUs and 8 GiB RAM across all nodes. Allow for

@@ -1,0 +1,9 @@
+# K3s server only. Keep this drop-in separate from the client kubeconfig.
+kube-apiserver-arg+:
+  - audit-policy-file=/var/lib/rancher/k3s/server/project2027-audit.yaml
+  - audit-log-path=/var/log/project2027-audit/audit.log
+  - audit-log-format=json
+  - audit-log-mode=batch
+  - audit-log-maxsize=20
+  - audit-log-maxbackup=3
+  - audit-log-maxage=3

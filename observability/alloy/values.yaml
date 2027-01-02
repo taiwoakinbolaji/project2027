@@ -162,6 +162,42 @@ alloy:
         }
       }
 
+      // Separate CRI pipeline. Never ship diagnostics or original Falco JSON.
+      local.file_match "runtime" {
+        path_targets = [{
+          __path__ = "/var/log/pods/logging_falco-pilot-*_*/falco/[0-9]*.log",
+          cluster  = "project2027",
+          source   = "falco",
+        }]
+      }
+      loki.source.file "runtime" {
+        targets = local.file_match.runtime.targets
+        forward_to = [loki.process.runtime.receiver]
+      }
+      loki.process "runtime" {
+        forward_to = [loki.write.local.receiver]
+        stage.cri {}
+        stage.json {
+          expressions = {
+            rule = "rule", severity = "priority",
+            scope = "output_fields.\"k8s.ns.name\"",
+            workload = "output_fields.\"k8s.pod.name\"",
+          }
+          drop_malformed = true
+        }
+        stage.template {
+          source = "safe"
+          template = {{`"{{ if .rule }}rule=\"{{ .rule }}\" severity={{ .severity }} scope={{ or .scope \"unknown\" }} workload={{ or .workload \"unknown\" }}{{ else }}discard{{ end }}"`}}
+        }
+        stage.replace {
+          expression = "(?s)^(.+)$"
+          replace = "discard"
+        }
+        stage.output { source = "safe" }
+        stage.drop { expression = "^discard$" }
+        stage.label_drop { values = ["filename", "stream"] }
+      }
+
       loki.write "local" {
         endpoint {
           url                 = "http://loki.logging.svc:3100/loki/api/v1/push"

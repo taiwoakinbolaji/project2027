@@ -292,7 +292,7 @@ validate_argocd() (
   done
   for app in "${apps[@]}"; do
     # The multi-source Applications have separate policy checks below.
-    case "$app" in */monitoring.yaml | */loki.yaml | */alloy.yaml | */tempo.yaml | */sealed-secrets.yaml | */cert-manager.yaml | */lab-certificates.yaml) continue ;; esac
+    case "$app" in */security-events.yaml | */monitoring.yaml | */loki.yaml | */alloy.yaml | */tempo.yaml | */sealed-secrets.yaml | */cert-manager.yaml | */lab-certificates.yaml) continue ;; esac
     yaml_json "$app" | jq -e --argjson policy "$(yaml_json environments/local/projects/lab.yaml)" '
       .apiVersion=="argoproj.io/v1alpha1" and .kind=="Application" and .metadata.namespace=="argocd" and
       .spec.source.repoURL==$policy.spec.sourceRepos[0] and .spec.destination==$policy.spec.destinations[0] and
@@ -357,7 +357,7 @@ check_dashboards() {
     uids = dashboards.map { |d| d.fetch("uid") }
     abort "Invalid or duplicate dashboard UID" unless uids.uniq == uids && uids.all? { |u| u.match?(/\A[\w-]{1,40}\z/) }
     queries = []
-    %w[platform slo].each do |name|
+    %w[platform slo security].each do |name|
       board = dashboards.find { |d| d["uid"] == "project2027-#{name}" }
       abort "Missing or stale #{name}" unless board == JSON.parse(File.read(File.join(ARGV[1], "#{name}.json")))
       if name == "slo"
@@ -377,6 +377,11 @@ check_dashboards() {
           targets.map { |t| t.fetch("refId") }.uniq.size == targets.size
         targets.each do |target|
           expr = target.fetch("expr")
+          if name == "security" && panel.dig("datasource","uid") == "loki"
+            abort "Unexpected security selector" unless expr.include?('{cluster="project2027",source=') &&
+              panel.dig("datasource","type") == "loki" && target["datasource"] == panel["datasource"]
+            next
+          end
           if name == "slo"
             abort "SLO query ignores service" unless expr.include?('service="${service}"')
             expr = expr.gsub('${service}', service.fetch("current").fetch("value"))
@@ -386,6 +391,10 @@ check_dashboards() {
       end
       expected = {"type"=>"prometheus","uid"=>source["uid"]}
       refs = panels.reject { |p| p["type"] == "row" } + board.fetch("templating").fetch("list")
+      if name == "security"
+        abort "Review security data sources" unless refs.all? { |r| [expected,{"type"=>"loki","uid"=>"loki"}].include?(r["datasource"]) }
+        next
+      end
       abort "Invalid dashboard data source" unless refs.all? { |r| r["datasource"] == expected } &&
         panels.flat_map { |p| p.fetch("targets",[]) }.all? { |t| t.fetch("datasource",expected) == expected }
     end
@@ -719,6 +728,7 @@ validate_logging() (
     else
       jq -er '.[]|select(.data["config.alloy"])|.data["config.alloy"]' "$work/items.json" >"$work/config.alloy"
       "$work/$bin" validate "$work/config.alloy"
+      "$work/$bin" validate observability/security/audit.alloy
       jq -e '.[] | select(.kind=="Service" and .metadata.name=="alloy") |
         ([.spec.ports[]|[.port,.targetPort]]|sort)==[[4317,4317],[4318,4318],[12345,12345]]' "$work/items.json" >/dev/null
       for endpoint in 0.0.0.0:4317 0.0.0.0:4318 tempo.monitoring.svc:4317 loki.logging.svc:3100; do
@@ -881,6 +891,22 @@ case "${1:-}" in
   validate-secrets | sealed-secrets-crd) sealed_chart "$1" ;;
   cert-manager-bootstrap | render-cert-manager | validate-cert-manager) cert_manager "$1" ;;
   certificate-status | verify-https) certificate_status "$1" ;;
+  validate-events)
+    pilot=$(kubectl kustomize observability/security | ruby scripts/check-secrets.rb --rendered)
+    validate_resources <<<"$pilot"
+    manifest_array <<<"$pilot" | ruby scripts/check-rbac.rb security-events
+    manifest_array <<<"$pilot" | jq -e '
+      all(.[];.metadata.namespace=="logging") and
+      (map(.kind)|sort)==["ConfigMap","ConfigMap","DaemonSet","DaemonSet","ServiceAccount","ServiceAccount"] and
+      ([.[]|select(.kind=="DaemonSet")|.metadata.name]|sort)==["audit-reader","falco-pilot"] and
+      all(.[]|select(.kind=="ServiceAccount");.automountServiceAccountToken==false)' >/dev/null
+    yaml_json environments/local/applications/security-events.yaml | jq -e '
+      .spec.project=="logging" and .operation==null and .metadata.finalizers==null and
+      .spec.destination=={server:"https://kubernetes.default.svc",namespace:"logging"} and
+      .spec.source=={repoURL:"https://github.com/taiwoakinbolaji/project2027.git",targetRevision:"main",path:"observability/security"} and
+      .spec.syncPolicy=={syncOptions:["FailOnSharedResource=true","Prune=false","Delete=false"]}' >/dev/null
+    scan_render security-events <<<"$pilot"
+    ;;
   validate-kubernetes) validate_kubernetes ;;
   image-inventory) image_inventory ;;
   pod-security) pod_security ;;

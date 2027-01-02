@@ -74,7 +74,7 @@ module NetworkPolicy
       queries = tcp(9090, scraper) + tcp(3100, peer(apps("loki"), "logging")) + tcp(3200, peer(apps("tempo")))
       policy.call("monitoring/grafana", apps("grafana"), tcp(3000, traefik, scraper), resolve + queries)
       policy.call("monitoring/prometheus", apps("prometheus"), tcp(9090, traefik, grafana, scraper))
-      policy.call("monitoring/alertmanager", apps("alertmanager"), tcp(9093, traefik, scraper))
+      policy.call("monitoring/alertmanager", apps("alertmanager"), tcp(9093, traefik, scraper, peer(apps("loki"), "logging")))
       policy.call("monitoring/scrape-metrics",
         apps("prometheus", "alertmanager", "kube-state-metrics", "kube-prometheus-stack-prometheus-operator"),
         tcp(8080, scraper))
@@ -103,8 +103,10 @@ module NetworkPolicy
       loki = peer(apps("loki"))
       policy.call("logging/isolate", {}, [], resolve)
       policy.call("logging/loki", apps("loki"),
-        tcp(3100, peer(apps("alloy")), peer(apps("grafana","prometheus"), "monitoring")) +
-        tcp(9095, loki), tcp(9095, loki))
+        tcp(3100, peer(apps("alloy","audit-reader")), peer(apps("grafana","prometheus"), "monitoring")) +
+        tcp(9095, loki), tcp(9095, loki) + tcp(9093, peer(apps("alertmanager"), "monitoring")))
+      policy.call("logging/audit-reader", apps("audit-reader"), tcp(12345, prom), tcp(3100, loki))
+      policy.call("logging/falco-pilot", apps("falco-pilot"), tcp(8765, prom))
       policy.call("logging/alloy", apps("alloy"), tcp(12345, prom) + tcp(4317, traefik) + tcp(4318, traefik),
         tcp(3100, loki) + tcp(4317, peer(apps("tempo"), "monitoring")))
     when "project", "sealed-secrets"

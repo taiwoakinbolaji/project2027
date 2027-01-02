@@ -1,0 +1,114 @@
+# Each DaemonSet matches exactly one existing node. No host PID or token.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: falco-pilot}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: audit-reader}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: falco-pilot}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: falco-pilot}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: falco-pilot}
+      annotations: {project2027.local/config-version: "2"}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: k3d-project2027-agent-0}
+      serviceAccountName: falco-pilot
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 0
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: falco
+          image: docker.io/falcosecurity/falco:0.45.2@sha256:1562a643953f938e02f47319b5214d93a235f11f646d60e9b8a516fd5a64698e
+          command: [/usr/bin/falco]
+          args: [-c, /etc/project/falco.yaml]
+          env:
+            - {name: HOST_ROOT, value: /host}
+            - name: FALCO_HOSTNAME
+              valueFrom:
+                fieldRef: {fieldPath: spec.nodeName}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL], add: [BPF, PERFMON, SYS_RESOURCE, SYS_PTRACE]}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {cpu: 750m, memory: 768Mi}
+          ports: [{name: metrics, containerPort: 8765}]
+          readinessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /healthz, port: metrics}
+            initialDelaySeconds: 60
+          volumeMounts:
+            - {name: config, mountPath: /etc/project, readOnly: true}
+            - {name: proc, mountPath: /host/proc, readOnly: true}
+            - {name: btf, mountPath: /sys/kernel/btf, readOnly: true}
+            - {name: cri, mountPath: /host/run/k3s/containerd/containerd.sock, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: falco-pilot}
+        - name: proc
+          hostPath: {path: /proc, type: Directory}
+        - name: btf
+          hostPath: {path: /sys/kernel/btf, type: Directory}
+        - name: cri
+          hostPath: {path: /run/k3s/containerd/containerd.sock, type: Socket}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: audit-reader}
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: audit-reader}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: audit-reader}
+      annotations: {project2027.local/config-version: "1"}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: k3d-project2027-server-0}
+      serviceAccountName: audit-reader
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsUser: 0
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: alloy
+          image: docker.io/grafana/alloy@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+          args: [run, /etc/project/audit.alloy, --storage.path=/positions, --disable-reporting, "--server.http.listen-addr=0.0.0.0:12345"]
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            requests: {cpu: 20m, memory: 48Mi}
+            limits: {cpu: 200m, memory: 192Mi}
+          ports: [{name: metrics, containerPort: 12345}]
+          readinessProbe:
+            httpGet: {path: /-/ready, port: metrics}
+          livenessProbe:
+            httpGet: {path: /-/healthy, port: metrics}
+            initialDelaySeconds: 30
+          volumeMounts:
+            - {name: config, mountPath: /etc/project, readOnly: true}
+            - {name: audit, mountPath: /audit, readOnly: true}
+            - {name: positions, mountPath: /positions}
+      volumes:
+        - name: config
+          configMap: {name: audit-reader}
+        - name: audit
+          hostPath: {path: /var/log/project2027-audit, type: Directory}
+        - name: positions
+          emptyDir: {sizeLimit: 32Mi}

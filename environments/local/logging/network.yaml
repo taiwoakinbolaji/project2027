@@ -24,7 +24,8 @@ spec:
   ingress:
     - from:
         - podSelector:
-            matchLabels: {app.kubernetes.io/name: alloy}
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: In, values: [alloy, audit-reader]}
         - namespaceSelector:
             matchLabels: {kubernetes.io/metadata.name: monitoring}
           podSelector:
@@ -40,6 +41,47 @@ spec:
         - podSelector:
             matchLabels: {app.kubernetes.io/name: loki}
       ports: [{port: 9095}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: alertmanager}
+      ports: [{port: 9093}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: audit-reader, namespace: logging}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: audit-reader}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+      ports: [{port: 12345}]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: loki}
+      ports: [{port: 3100}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: falco-pilot, namespace: logging}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: falco-pilot}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: monitoring}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+      ports: [{port: 8765}]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

@@ -8,6 +8,7 @@ configMapGenerator:
     files:
       - dashboards/platform.json
       - dashboards/slo.json
+      - dashboards/security.json
     options:
       disableNameSuffixHash: true
       labels:

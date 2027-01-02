@@ -4,6 +4,8 @@ module PodSecurity
   PREFIX = "pod-security.kubernetes.io/"
   EXPORTER = "monitoring/monitoring-prometheus-node-exporter"
   ALLOY = "logging/alloy"
+  FALCO = "logging/falco-pilot"
+  AUDIT = "logging/audit-reader"
 
   # Mixed namespaces must admit the two host agents. Reject an explicit
   # privileged label as well as accidentally enforcing a level they cannot meet.
@@ -28,6 +30,12 @@ module PodSecurity
   # Only these consumers may see node files. Each tuple fixes the node path,
   # consumer, mount point, read-only flag and mount propagation.
   MOUNTS = {
+    FALCO => [
+      ["/proc", "falco", "/host/proc", true, nil],
+      ["/sys/kernel/btf", "falco", "/sys/kernel/btf", true, nil],
+      ["/run/k3s/containerd/containerd.sock", "falco", "/host/run/k3s/containerd/containerd.sock", true, nil]
+    ],
+    AUDIT => [["/var/log/project2027-audit", "alloy", "/audit", true, nil]],
     EXPORTER => [
       ["/proc", "node-exporter", "/host/proc", true, nil],
       ["/sys", "node-exporter", "/host/sys", true, nil],
@@ -43,12 +51,20 @@ module PodSecurity
     ns, name = obj["metadata"].values_at("namespace", "name")
     id = "#{ns}/#{name}"
     exporter = id == EXPORTER && bundle == "monitoring"
-    agent = obj["kind"] == "DaemonSet" && (exporter || (id == ALLOY && bundle == "alloy"))
+    pilot = bundle == "security-events" && [FALCO,AUDIT].include?(id)
+    agent = obj["kind"] == "DaemonSet" && (exporter || (id == ALLOY && bundle == "alloy") || pilot)
+    if pilot
+      node = id == FALCO ? "agent-0" : "server-0"
+      abort "Review pilot scope" unless agent && pod["nodeSelector"] == {"kubernetes.io/hostname"=>"k3d-project2027-#{node}"} &&
+        pod["automountServiceAccountToken"] == false && pod["securityContext"] ==
+          {"runAsUser"=>0,"seccompProfile"=>{"type"=>"RuntimeDefault"}} &&
+        !pod["nodeName"] && !pod["tolerations"] && !pod["shareProcessNamespace"]
+    end
     abort "Unexpected host namespaces on #{id}" if pod["hostPID"] || pod["hostIPC"] ||
       pod.fetch("hostNetwork", false) != (agent && exporter)
     abort "Unsupported runtime override on #{id}" if pod["runtimeClassName"] || pod.dig("os", "name") == "windows"
     security = pod.fetch("securityContext", {})
-    abort "Review Pod security defaults on #{id}" if security["runAsUser"] == 0 ||
+    abort "Review Pod security defaults on #{id}" if (!pilot && security["runAsUser"] == 0) ||
       security["appArmorProfile"] || security["seLinuxOptions"] || security.dig("windowsOptions", "hostProcess") ||
       (security.key?("seccompProfile") && security.dig("seccompProfile","type") != "RuntimeDefault")
     sysctls = id == "platform-lab/nginx" ? [{"name"=>"net.ipv4.ip_unprivileged_port_start", "value"=>"80"}] : []
@@ -61,7 +77,8 @@ module PodSecurity
     end
     volumes.each do |v|
       if v["hostPath"]
-        abort "Unexpected hostPath on #{id}" unless agent && v.dig("hostPath","type") == (exporter ? nil : "Directory")
+        type = v.dig("hostPath","path").end_with?(".sock") ? "Socket" : "Directory"
+        abort "Unexpected hostPath on #{id}" unless agent && v.dig("hostPath","type") == (exporter ? nil : type)
         host[v["name"]] = v.dig("hostPath", "path")
       elsif (v.keys - %w[name configMap downwardAPI emptyDir persistentVolumeClaim projected secret]).any?
         abort "Unreviewed volume on #{id}"
@@ -83,11 +100,12 @@ module PodSecurity
         label = "#{id}/#{c["name"]}"
         sc = c.fetch("securityContext", {})
         effective = security.merge(sc)
-        abort "Review identity or seccomp on #{label}" unless effective["runAsNonRoot"] == true &&
-          effective["runAsUser"] != 0 && effective.dig("seccompProfile", "type") == "RuntimeDefault"
+        identity = pilot ? effective["runAsUser"] == 0 : effective["runAsNonRoot"] == true && effective["runAsUser"] != 0
+        abort "Review identity or seccomp on #{label}" unless identity && effective.dig("seccompProfile", "type") == "RuntimeDefault"
+        additions = pilot && id == FALCO ? %w[BPF PERFMON SYS_RESOURCE SYS_PTRACE] : []
         abort "Review privilege or filesystem on #{label}" unless !sc["privileged"] &&
           sc["allowPrivilegeEscalation"] == false && sc["readOnlyRootFilesystem"] == true &&
-          sc.dig("capabilities", "drop") == ["ALL"] && Array(sc.dig("capabilities", "add")).empty?
+          sc.dig("capabilities", "drop") == ["ALL"] && Array(sc.dig("capabilities", "add")) == additions
         abort "Review Linux security override on #{label}" if sc["procMount"] == "Unmasked" ||
           effective["seLinuxOptions"] || effective["appArmorProfile"] || effective.dig("windowsOptions","hostProcess")
         Array(c["ports"]).each do |port|
@@ -116,6 +134,7 @@ module PodSecurity
     abort "Review node access on #{id}" unless host.size == expected.size && mounts.sort == expected.sort
     if agent
       expected_names = exporter ? %w[kube-rbac-proxy node-exporter] : ["alloy"]
+      expected_names = ["falco"] if pilot && id == FALCO
       abort "Review node agent containers on #{id}" unless
         pod.fetch("containers").map { |c| c["name"] }.sort == expected_names &&
         Array(pod["initContainers"]).empty? && Array(pod["ephemeralContainers"]).empty?

@@ -1464,6 +1464,11 @@ are operational guidance. They are not part of first-install validation.
 
 ## Centralised logging
 
+The [security events runbook](security-events.md) owns the audit reader,
+Falco pilot, Loki ruler and security dashboard checks. Without the opt-in
+collectors expect missing-source alerts. Confirm coverage separately with
+`make security-status`.
+
 ```text
 Pod stdout/stderr → containerd CRI file inside one K3d node
   → Alloy on that node → loki.logging.svc:3100 → one Loki process → local-path PVC
