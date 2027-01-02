@@ -73,6 +73,10 @@ make argocd-status
 a apply -f environments/local/projects/monitoring.yaml
 ```
 
+Before registering monitoring complete [certificate installation](tls.md#installation)
+and confirm all four leaves are Ready. The operator's monitoring-tls pair
+is retained as rollback material. Traefik consumes the managed leaves.
+
 Initialization creates missing TLS, bcrypt, Grafana and [routing](#change-routing-safely)
 Secrets without overwriting existing ones. Back up the private directory
 below in encrypted storage immediately. Helm updates the Argo CD controller's
@@ -116,16 +120,16 @@ without printing credentials. Use the [local URLs](../../README.md#local-monitor
 
 ```sh
 private="$HOME/.config/project2027/monitoring"
-openssl x509 -in "$private/monitoring.crt" -noout -dates -fingerprint -sha256
+make verify-https
+openssl x509 -in "$HOME/.config/project2027/project2027-ca.crt" -noout -dates -fingerprint -sha256
 for host in prometheus grafana alertmanager; do
   dscacheutil -q host -a name "$host.localhost"
-  curl -q --noproxy '*' --cacert "$private/monitoring.crt" -sS -o /dev/null \
+  curl -q --noproxy '*' --cacert "$HOME/.config/project2027/project2027-ca.crt" -sS -o /dev/null \
     -w "$host %{http_code}\n" "https://$host.localhost:8443/"
 done
 ```
 
-Expect loopback, two 401s and Grafana redirecting to login. Verify the
-fingerprint before trusting the certificate for SSL in your login Keychain.
+Expect loopback, two 401s and Grafana redirecting to login. Use [scoped client trust](tls.md#trust-boundaries) after fingerprint verification.
 Keep TLS verification enabled. On a private Mac with clipboard sharing
 disabled, copy one password at a time and clear the clipboard after pasting.
 
@@ -161,7 +165,7 @@ Reuse the functions from [first installation](#first-installation).
 make status
 m get deploy monitoring-grafana
 m get pvc grafana-data
-curl -q --noproxy '*' --cacert "$private/monitoring.crt" -fsS \
+curl -q --noproxy '*' --cacert "$HOME/.config/project2027/project2027-ca.crt" -fsS \
   https://grafana.localhost:8443/api/health | jq -e '.database=="ok"'
 ```
 
@@ -395,8 +399,8 @@ min(count_over_time(up[5m]))
 min(count_over_time(up[15m]))
 ```
 
-Compare discovered and successful scrapes by job. Expect 21 targets in 10 jobs
-before [logging](#centralised-logging), 25 in 12 jobs after logging and 26 in 13 jobs with Tempo. Add one job and one target after [Sealed Secrets](security-basics.md#sealed-secrets) bootstrap. The third expression lists failed targets. The fourth flags
+Compare discovered and successful scrapes by job. With cert-manager and [Sealed Secrets](security-basics.md#sealed-secrets), expect 25 targets in 12 jobs
+before [logging](#centralised-logging), 29 in 14 jobs after logging and 30 in 15 jobs with Tempo. The third expression lists failed targets. The fourth flags
 repeated job, instance and path combinations for inspection. If an entire job
 disappears it has no series to compare with zero. The fifth returns
 1 only if the Traefik series is missing. Check monitor selectors, ports
@@ -1698,7 +1702,7 @@ l get pvc storage-loki-0 -o custom-columns='UID:.metadata.uid,PV:.spec.volumeNam
 make logging-status
 make monitoring-targets
 loki_count() {
-  curl -q --noproxy '*' --cacert "$private/monitoring.crt" --netrc-file "$private/netrc" \
+  curl -q --noproxy '*' --cacert "$HOME/.config/project2027/project2027-ca.crt" --netrc-file "$private/netrc" \
     -fsSG https://grafana.localhost:8443/api/datasources/proxy/uid/loki/loki/api/v1/query \
     --data-urlencode 'query=sum(count_over_time({cluster="project2027"}[10m]))' \
     --data-urlencode "time=$1" |

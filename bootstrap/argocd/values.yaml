@@ -44,6 +44,8 @@ configs:
         kinds: [Deployment, ReplicaSet, DaemonSet, StatefulSet]
       - apiGroups: [networking.k8s.io]
         kinds: [Ingress, NetworkPolicy]
+      - apiGroups: [cert-manager.io]
+        kinds: [Certificate]
       - apiGroups: [bitnami.com]
         kinds: [SealedSecret]
       - apiGroups: [traefik.io]
@@ -92,6 +94,9 @@ controller:
         verbs: [get, list, watch]
       - apiGroups: [traefik.io]
         resources: [middlewares]
+        verbs: [get, list, watch]
+      - apiGroups: [cert-manager.io]
+        resources: [certificates]
         verbs: [get, list, watch]
       # Discovery sees ciphertext only. Never add core Secrets here.
       - apiGroups: [bitnami.com]

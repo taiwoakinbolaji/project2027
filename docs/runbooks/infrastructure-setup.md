@@ -225,7 +225,10 @@ all three data sources exist. The temporary client is optional.
 
 After verifying Argo CD and Nginx, follow the [monitoring runbook](monitoring.md)
 from protected main. Install the matching Operator CRDs before registering
-monitoring. Bootstrap Sealed Secrets after namespace creation, before monitoring sync. Never bulk-apply the Applications directory.
+monitoring. After namespace creation bootstrap Sealed Secrets and
+[cert-manager and the four HTTPS identities](tls.md#installation) before
+monitoring sync. Restore the CA on rebuild. Check `make certificate-status`
+before syncing monitoring and `make verify-https` afterwards. Never bulk-apply the Applications directory.
 The monitoring Application loads both [stack](../../observability/prometheus/values.yaml)
 and [Grafana](../../observability/grafana/values.yaml) settings. Install Grafana
 only through this Application. For an existing installation with one values
@@ -264,7 +267,7 @@ Review privileged host mounts, install the namespace boundary, prepare each
 node with `make logging-init` and verify Loki before registering Alloy.
 Use `make logging-status` and Grafana Explore to check fresh logs.
 Include the logging volume in the backup plan before any cluster rebuild.
-Run `make monitoring-targets` again for all 26 targets including Sealed Secrets and the Grafana
+Run `make monitoring-targets` again for all 29 targets including Sealed Secrets and the Grafana
 connections to Prometheus and Loki. Capture a [retention baseline](monitoring.md#verify-loki-retention)
 and compare the same interval after the retention and deletion delays.
 

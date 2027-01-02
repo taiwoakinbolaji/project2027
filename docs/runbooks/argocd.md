@@ -77,6 +77,11 @@ will not select the route. See [traffic flow](../architecture/kubernetes-cluster
 
 ### Set up TLS once
 
+This section bootstraps a new server before the lab issuer exists. After
+[managed TLS handoff](tls.md#installation), skip the manual issuance and
+trust steps. Use `make verify-https` and the project CA. Preserve the
+original files for rollback. Never apply a second writer to argocd-server-tls.
+
 Use the dedicated helpers above. In each new terminal define the paths
 and check the host, loopback publication and existing Secret.
 
@@ -244,6 +249,10 @@ appropriate backup protection. Keep TLS verification enabled.
   trust independently of the cluster.
 
 ### Renew the certificate
+
+For cert-manager use [managed renewal](tls.md#renewal) exclusively. The
+following manual procedure is only for the original, operator-owned
+bootstrap configuration. Stop if a Certificate targets this Secret.
 
 Check `openssl x509 -checkend 2592000 -noout -in "$cert"` periodically.
 A nonzero result means expiry within 30 days or an unreadable certificate.

@@ -5,6 +5,22 @@ tests:
   - name: Ten-minute load windows, recent OOM, GitOps failure and missing discovery
     interval: 1m
     input_series:
+      - series: 'up{job="monitoring/cert-manager",pod="controller"}'
+        values: '1+0x30'
+      - series: 'up{job="monitoring/cert-manager",pod="webhook"}'
+        values: '1+0x30'
+      - series: 'up{job="monitoring/cert-manager",pod="cainjector"}'
+        values: '1+0x30'
+      - series: 'certmanager_clusterissuer_ready_status{name="project2027",condition="True"}'
+        values: '1+0x30'
+      - series: 'certmanager_certificate_not_after_timestamp_seconds{issuer_name="project2027",name="grafana"}'
+        values: '7000000+0x30'
+      - series: 'certmanager_certificate_not_after_timestamp_seconds{issuer_name="project2027",name="alertmanager"}'
+        values: '7000000+0x30'
+      - series: 'certmanager_certificate_not_after_timestamp_seconds{issuer_name="project2027",name="prometheus"}'
+        values: '7000000+0x30'
+      - series: 'certmanager_certificate_not_after_timestamp_seconds{issuer_name="project2027",name="argocd"}'
+        values: '7000000+0x30'
       - series: 'up{job="kube-state-metrics"}'
         values: '1+0x30'
       - series: 'up{job="monitoring/traefik"}'
@@ -130,3 +146,17 @@ tests:
       - expr: ALERTS{alertname="SealedSecretReconciliationFailed"}
         eval_time: 9m
         exp_samples: []
+  - name: Persistent readiness failure and certificate nearing expiry
+    interval: 1m
+    input_series:
+      - series: 'certmanager_certificate_not_after_timestamp_seconds{issuer_name="project2027",name="grafana"}'
+        values: '1000000+0x12'
+      - series: 'certmanager_clusterissuer_ready_status{name="project2027",condition="True"}'
+        values: '0+0x12'
+    promql_expr_test:
+      - expr: ALERTS{alertname="LabCertificateExpiring",alertstate="firing"}
+        eval_time: 9m
+        exp_samples: []
+      - expr: count(ALERTS{alertname=~"LabCertificateExpiring|LabCertificateNotReady",alertstate="firing"})
+        eval_time: 11m
+        exp_samples: [{labels: '{}', value: 2}]

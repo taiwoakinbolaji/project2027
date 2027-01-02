@@ -3,7 +3,7 @@ SHELL := /bin/bash
 # Keep lifecycle operations sequential within a single Make invocation.
 .NOTPARALLEL:
 LIFECYCLE := preflight up status down infra-up cluster-create cluster-start cluster-stop kubeconfig cluster-delete
-MANIFESTS := pod-security validate-secrets sealed-secrets-crd \
+MANIFESTS := validate-cert-manager cert-manager-bootstrap render-cert-manager certificate-status verify-https pod-security validate-secrets sealed-secrets-crd \
              validate-kubernetes validate-helm render-helm validate-argocd validate-monitoring validate-logging
 ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard argocd-diff argocd-verify argocd-diagnose
 MONITORING := credentials-status sealed-secrets-status monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-alerts monitoring-resources \
@@ -59,6 +59,12 @@ help-all: help
 	  '  make pod-security         Inspect live Pod settings and preview admission policies' \
 	  '  make rbac-audit           Inspect live identities and verify access boundaries' \
 	  '  make credentials-status   Verify local logins, TLS pairs, expiry and reconciliation' \
+	  '  make validate-cert-manager Check signed chart, permissions and certificates' \
+	  '  make cert-manager-bootstrap Print verified operator resources' \
+	  '  make render-cert-manager  Print GitOps workloads from the signed chart' \
+	  '  make ca-verify            Verify the encrypted signing key backup on macOS' \
+	  '  make verify-https         Verify client trust and compare each served leaf' \
+	  '  make certificate-status   Inspect controllers, issuers and public certificates' \
 	  '  make validate-secrets     Check controller, permissions and encrypted manifests' \
 	  '  make sealed-secrets-crd   Print the verified upstream CRD for bootstrap' \
 	  '  make sealed-secrets-status Check controller and reconciliation health' \
@@ -112,6 +118,11 @@ infra-down: down
 install-helm:
 	@/bin/bash scripts/helm-cli.sh install
 
+.PHONY: ca-create ca-verify ca-restore
+ca-create ca-restore: status
+ca-create ca-verify ca-restore:
+	@swift scripts/lab-ca.swift $@
+
 rbac-audit:
 	@/bin/bash scripts/rbac-audit.sh
 
@@ -141,7 +152,7 @@ validate-security: check-secrets
 # local script checks, simulated lifecycle tests and hooks. Both work with the VM off.
 ci: check-secrets validate-yaml validate-security
 
-validate-manifests: validate-secrets validate-kubernetes validate-helm validate-argocd validate-monitoring validate-logging
+validate-manifests: validate-cert-manager validate-secrets validate-kubernetes validate-helm validate-argocd validate-monitoring validate-logging
 
 # validate-yaml already linted the checkout. Standalone Git hooks still run it.
 validate: ci

@@ -141,3 +141,35 @@ spec:
             description: 'Over 10% exceed five seconds. Check route latency, backend saturation and request volume.'
             dashboard_url: *dashboard
             runbook_url: *guide
+    - name: project2027.pki
+      interval: 30s
+      rules:
+        - alert: LabCertificateExpiring
+          expr: certmanager_certificate_not_after_timestamp_seconds{issuer_name="project2027"} - time() < 14 * 86400
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: '{{ $labels.name }} has less than two weeks remaining'
+            description: 'Renewal is overdue. Inspect the latest CertificateRequest and issuer before forcing a retry.'
+            runbook_url: &pki https://github.com/taiwoakinbolaji/project2027/blob/main/docs/runbooks/tls.md#diagnosis
+        - alert: LabCertificateNotReady
+          expr: |
+            (certmanager_certificate_ready_status{condition="True",issuer_name="project2027"} == 0)
+            or (certmanager_clusterissuer_ready_status{name="project2027",condition="True"} == 0)
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: '{{ $labels.name }} is not Ready'
+            description: 'Check the signer, admission events and request approvals with make certificate-status.'
+            runbook_url: *pki
+        - alert: LabPKICoverageMissing
+          expr: |
+            (count(up{job="monitoring/cert-manager"}) or vector(0)) < 3
+            or (count(certmanager_certificate_not_after_timestamp_seconds{issuer_name="project2027"}) or vector(0)) < 4
+            or absent(certmanager_clusterissuer_ready_status{name="project2027",condition="True"})
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: 'Missing cert-manager targets or certificate metrics'
+            description: 'Check three scrapes, the issuer and four leaves. TargetDown covers failed scrapes.'
+            runbook_url: *pki

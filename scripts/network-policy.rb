@@ -113,6 +113,8 @@ module NetworkPolicy
       policy.call("sealed-secrets/sealed-secrets", {}, tcp(8081, prom) +
         tcp(8080, {"ipBlock"=>{"cidr"=>"10.42.0.0/32"}}))
       if bundle == "project"
+        policy.call("cert-manager/cert-manager", {}, tcp(9402, prom) +
+          tcp(10250, {"ipBlock"=>{"cidr"=>"10.42.0.0/32"}}))
         server = labels("exercise"=>"policy-server")
         client = labels("exercise"=>"policy-client")
         policy.call("security-lab/deny-server-ingress", server, [])

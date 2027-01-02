@@ -22,8 +22,10 @@ metadata:
 spec:
   ingressClassName: traefik
   tls:
-    - hosts: [prometheus.localhost, alertmanager.localhost]
-      secretName: monitoring-tls
+    - hosts: [prometheus.localhost]
+      secretName: prometheus-managed-tls
+    - hosts: [alertmanager.localhost]
+      secretName: alertmanager-managed-tls
   rules:
     - host: prometheus.localhost
       http:
@@ -56,7 +58,7 @@ spec:
   ingressClassName: traefik
   tls:
     - hosts: [grafana.localhost]
-      secretName: monitoring-tls
+      secretName: grafana-managed-tls
   rules:
     - host: grafana.localhost
       http:

@@ -204,7 +204,7 @@ class Assessment
     renders = "#{@work}/renders"
     Dir.mkdir(renders)
     abort "Manifest validation failed" unless system({"SCAN_RENDER_DIR" => renders}, "make", "validate-manifests")
-    required = %w[argocd monitoring loki alloy tempo sealed-secrets kustomize-applications-nginx kustomize-tests-kubernetes-storage-basics]
+    required = %w[argocd monitoring loki alloy tempo sealed-secrets cert-manager kustomize-applications-nginx kustomize-tests-kubernetes-storage-basics]
     abort "Missing security render" unless required.all? { |name| File.size?("#{renders}/#{name}.yaml") }
     inventory(renders)
     @exceptions = exceptions

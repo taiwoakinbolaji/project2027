@@ -1,0 +1,19 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cert-manager
+  namespace: argocd
+  annotations:
+    project2027.dev/chart-version: v1.22.0
+    project2027.dev/chart-sha256: 32282a777ad6a5719960dc9792877520bfa209dd5344e27f642860f28bd19301
+spec:
+  project: cert-manager
+  source:
+    repoURL: https://github.com/taiwoakinbolaji/project2027.git
+    targetRevision: main
+    path: platform/cert-manager/workloads
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: cert-manager
+  syncPolicy:
+    syncOptions: [FailOnSharedResource=true, Prune=false, Delete=false]

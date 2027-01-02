@@ -171,6 +171,13 @@ of CoreDNS. The K3d loopback binding limits access from outside the host.
 Other pods can still reach cluster services. Keep authentication enabled.
 See [dashboard setup](../runbooks/argocd.md#local-dashboard-and-repository-access).
 
+The [private CA](../decisions/0006-local-pki.md) signs four independent
+leaves. Argo CD manages the signed chart workloads and Certificate objects.
+The operator controls the issuer and admission chain. cert-manager writes
+TLS Secrets. Traefik terminates the three monitoring names and Argo CD
+terminates its own. Neither route changes the loopback publication.
+See [internal paths and trust](../runbooks/tls.md#trust-boundaries).
+
 ### K3d and Amazon EKS
 
 | Layer | This K3d lab | Typical EKS with the AWS controllers |
