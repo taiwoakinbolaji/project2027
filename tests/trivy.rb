@@ -18,7 +18,13 @@ Dir.mktmpdir do |work|
   now = Time.now.utc
   db = {"Version" => 2, "UpdatedAt" => now.iso8601}
   raise unless a.fresh?(db)
-  raise if a.fresh?(db.merge("UpdatedAt" => (now - 49 * 3600).iso8601, "DownloadedAt" => now.iso8601))
+  # The normal limit must return on the day the temporary one ends.
+  aged = ->(at, hours) { db.merge("UpdatedAt" => (at - hours * 3600).iso8601, "DownloadedAt" => at.iso8601) }
+  ended = Assessment::TEMPORARY_UNTIL
+  raise unless a.fresh?(aged.call(ended, 47), ended)
+  raise if a.fresh?(aged.call(ended, 49), ended)
+  raise unless a.fresh?(aged.call(ended - 1, 167), ended - 1)
+  raise if a.fresh?(aged.call(ended - 1, 169), ended - 1)
   ref = YAML.safe_load(File.read("infrastructure/local/k3d-config.yaml")).fetch("image")
   a.image(ref, "node")
   must_fail { a.image(ref.split("@").first, "node") }
