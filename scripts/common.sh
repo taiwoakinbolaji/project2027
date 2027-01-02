@@ -38,6 +38,13 @@ yaml_json() {
   ' "$1"
 }
 
+# Use the Kubernetes patch from the K3s image even on runners without a cluster.
+kubernetes_version() {
+  yaml_json "$CLUSTER_YAML" | jq -er '
+    .image | capture(":v(?<version>[0-9]+[.][0-9]+[.][0-9]+)-k3s[0-9]+@sha256:[a-f0-9]{64}$").version
+  ' || die "Cannot derive Kubernetes version from the pinned K3s image in $CLUSTER_YAML."
+}
+
 # The workload writer cannot read or write Secrets. Bind a reviewed routing
 # file to its exact bootstrap name for CI, first installation and rollback.
 ALERT_POLICY="$ROOT/observability/prometheus/alertmanager.yaml"

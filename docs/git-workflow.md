@@ -97,7 +97,7 @@ read-only jobs use no cluster credentials and deploy nothing.
 
 | GitHub check | Local command | Scope |
 | --- | --- | --- |
-| YAML lint | `make check-secrets`, `make validate-docs`, `make validate-yaml` | Kubernetes credential policy, documentation links, redacted Gitleaks history scan in CI and repository YAML using [our lint rules](../.yamllint.yaml), including the workflow itself |
+| YAML lint | `make check-secrets`, `make validate-docs`, `make validate-yaml` | Kubernetes credential policy, documentation links and Make targets, redacted Gitleaks history scan in CI and repository YAML using [our lint rules](../.yamllint.yaml), including the workflow itself |
 | Kubernetes schemas | `make validate-manifests` | Check applications, namespace policies, [manual exercises](../tests/kubernetes/), the bootstrap chart, version-matched CRD schemas, RBAC, monitoring routes, rules, logging, tracing, pilot scope and offline readiness tests |
 
 On PRs, weekly and manual runs, **Kubernetes schemas** runs
@@ -125,9 +125,10 @@ Expect every Kubeconform summary to report zero invalid, error and skipped
 resources, each Prometheus rule check and test to report `SUCCESS`, and a
 Helm skip until the first application chart is added. The output prints
 current resource, dashboard, query and rule counts.
-The [manifest validator](../scripts/validate-manifests.sh)
-derives `1.37.4` from the [K3s image](../infrastructure/local/k3d-config.yaml).
-It renders Kustomizations in `applications/*/` and `tests/kubernetes/*/`.
+The [shared validator settings](../scripts/validate/shared.sh)
+derive `1.37.4` from the [K3s image](../infrastructure/local/k3d-config.yaml).
+The [workload validator](../scripts/validate/workloads.sh)
+renders Kustomizations in `applications/*/` and `tests/kubernetes/*/`.
 It checks plain YAML in `environments/local/{argocd,platform-lab}/` and standalone
 exercises, including multi-document RBAC. Keep standalone exercises directly
 under `tests/kubernetes/` or in a direct child without a Kustomization.
@@ -238,9 +239,9 @@ starts, check network access and retry `pre-commit install-hooks`.
 ## Documentation links
 
 `make validate-docs` checks relative links and heading anchors in Markdown,
-plus document paths named by alerts, scripts and Make. It works offline and
-does not contact external sites. A failure prints the file, line and missing
-path or heading. Update every reference when you move or rename a heading,
+plus document paths and Make targets named by alerts, scripts and runbooks.
+It works offline and does not contact external sites. A failure prints the
+file, line and missing path, heading or target. Update every reference when you move or rename a heading,
 because alert `runbook_url` values reach operators during an incident.
 
 ## YAML scope

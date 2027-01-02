@@ -1,8 +1,12 @@
 # Check relative links and heading anchors in Markdown, plus the repository
-# documents named by alerts, scripts and Make. External URLs are not contacted.
+# documents and Make targets named by alerts, scripts and runbooks. External
+# URLs are not contacted.
+require "pathname"
 DOCUMENT = %r{(?:README|AGENTS|docs/[\w/-]+)\.md(?:#[\w-]+)?}
 
 files = IO.popen(%w[git ls-files -z --cached --others --exclude-standard], &:read).split("\0").select { |f| File.file?(f) }
+# Ignored files exist here but not in a clean checkout, so they do not count.
+tracked = files.flat_map { |f| Pathname.new(f).ascend.map(&:to_s) }.uniq
 markdown, others = files.partition { |f| f.end_with?(".md") }
 
 # Headings inside fenced examples are not anchors. Repeats receive a suffix.
@@ -28,7 +32,7 @@ end
 errors, count = [], 0
 check = lambda do |source, number, path, anchor|
   count += 1
-  if !File.exist?(path)
+  if !tracked.include?(path.chomp("/"))
     errors << "#{source}:#{number}: missing #{path}"
   elsif anchor && anchors.key?(path) && !anchors[path].include?(anchor)
     errors << "#{source}:#{number}: no heading ##{anchor} in #{path}"
@@ -49,6 +53,19 @@ others.each do |file|
   File.readlines(file, encoding: "UTF-8").each.with_index(1) do |line, number|
     next unless line.valid_encoding?
     line.scan(DOCUMENT) { |target| check.call(file, number, *target.split("#", 2).values_at(0, 1)) }
+  end
+end
+
+# Code spans and command lines in Markdown, and hyphenated names elsewhere.
+targets = File.read("Makefile").scan(/^([a-z][a-z-]*):/).flatten
+files.each do |file|
+  command = file.end_with?(".md") ? /(?:\A|`)make (?:-[sn] )?([a-z][a-z-]*)/ : /\bmake (?:-[sn] )?([a-z]+(?:-[a-z]+)+)/
+  File.readlines(file, encoding: "UTF-8").each.with_index(1) do |line, number|
+    next unless line.valid_encoding?
+    line.scan(command).flatten.each do |target|
+      count += 1
+      errors << "#{file}:#{number}: no Make target #{target}" unless targets.include?(target)
+    end
   end
 end
 
