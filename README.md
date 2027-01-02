@@ -57,6 +57,7 @@ listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
 | [Backup and recovery](docs/runbooks/disaster-recovery.md) | Encrypted host snapshots, isolated restore checks, retention preview and recovery scenarios |
 | [Persistent storage](docs/runbooks/storage-basics.md) | Trace a [node-local volume](docs/architecture/kubernetes-cluster.md#where-local-data-lives), replace a StatefulSet pod and verify a file restore |
 | [Security basics](docs/runbooks/security-basics.md) | Test a namespace reader, Pod Security Admission, traffic isolation and disposable Secrets |
+| [Production readiness](docs/runbooks/security-basics.md#private-production-readiness-review) | Run `make production-readiness` for a private K3s CIS 2.0 review and evidence report on the completed lab. |
 | [Engineering standards](AGENTS.md) and [Git workflow](docs/git-workflow.md) | Maintenance, review and conventional commits |
 
 ## Implementation status
@@ -154,6 +155,8 @@ CRDs, namespace access and private credentials.
 ```text
 Mac browser → loopback 8443 → K3d → Traefik TLS → ClusterIP Services
 Pod logs → Alloy per node → Loki ← Grafana Explore
+K3s audit → server Alloy → Loki ruler → local Alertmanager
+Single Falco pilot → node Alloy → Loki
 Traefik → Alloy OTLP Service → Tempo ← Grafana Explore
 Grafana → Prometheus → Alertmanager (local routing, external delivery disabled)
                ↓ scrape every 30s
@@ -184,7 +187,8 @@ traffic can leave the verdict unknown. See the [SLO runbook](docs/runbooks/monit
 
 Prometheus stores time series and evaluates rules. The Operator reconciles
 its configuration and StatefulSets. ServiceMonitors select Services and
-their endpoints. PodMonitors select Argo CD, Traefik, Loki, Alloy, Tempo and Sealed Secrets
+their endpoints. PodMonitors select Argo CD, Traefik, Loki, Alloy, Tempo,
+Sealed Secrets, cert-manager and the optional security collectors'
 metrics ports directly. Definitions must be in monitoring with
 `release: monitoring`. Node Exporter measures each Linux node, kubelets
 report container usage, and kube-state-metrics reports Kubernetes object
@@ -197,6 +201,9 @@ and scrape costs.
 
 Monitoring requests 430m CPU and 1104Mi including reloaders and proxies.
 Loki and the shared Alloy collectors add 205m CPU and 544Mi across three nodes.
+The audit reader and Falco pilot together request another 120m CPU and 304Mi.
+After their manual sync, run `make security-status` before the private
+readiness review. See [Security events](https://grafana.localhost:8443/d/project2027-security).
 Tempo requests 75m CPU and 256Mi with a 5Gi claim and 72h retention.
 All nodes share **one** 4 CPU,
 8 GiB VM. Prometheus has a 5Gi claim and expires blocks at 3d or 3GB,
@@ -287,11 +294,13 @@ read-only jobs use no cluster credentials and deploy nothing.
 | GitHub check | Local command | Scope |
 | --- | --- | --- |
 | YAML lint | `make check-secrets`, `make validate-yaml` | Kubernetes credential policy, redacted Gitleaks history scan in CI and repository YAML using [our lint rules](.yamllint.yaml), including the workflow itself |
-| Kubernetes schemas | `make validate-kubernetes`, `make validate-helm`, `make validate-argocd`, `make validate-secrets`, `make validate-monitoring`, `make validate-logging` | Check applications, namespace policies, [manual exercises](tests/kubernetes/), the bootstrap chart, version-matched CRD schemas, RBAC, monitoring routes, rules and native logging and tracing configurations |
+| Kubernetes schemas | `make validate-manifests` | Check applications, namespace policies, [manual exercises](tests/kubernetes/), the bootstrap chart, version-matched CRD schemas, RBAC, monitoring routes, rules, logging, tracing, pilot scope and offline readiness tests |
 
 On PRs, weekly and manual runs, **Kubernetes schemas** runs
-`make validate-security`. This includes the manifest checks above and
-scans the same renders, repository and image digests. See the
+`make validate-security`. The manifest checks include offline readiness
+tests and Nginx rollout, resource and probe checks. Live reports stay on
+the operator Mac. Trivy scans the same renders, repository and image digests.
+See the
 [gate and reports](docs/runbooks/security-basics.md#security-gate-and-reports).
 
 From the checkout root on macOS, install missing tools and check versions

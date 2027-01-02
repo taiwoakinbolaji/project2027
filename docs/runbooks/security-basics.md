@@ -1,6 +1,7 @@
 # Security basics on project2027
 
 For cluster-independent scans go to [vulnerability management](#vulnerability-management).
+For a fully configured lab use the [private review](#private-production-readiness-review).
 
 Work in one macOS zsh terminal from the checkout root. Run
 [Select the target](workload-basics.md#select-the-target) first. It defines
@@ -21,6 +22,141 @@ Never apply or delete this directory as a unit. Only `reader.yaml` targets
 `platform-lab`. Everything else uses a new `security-lab`. No Service,
 Ingress, external traffic, token generation or infrastructure changes
 are needed. The two labs can run independently.
+
+## Private production readiness review
+
+Use a trusted Apple Silicon Mac with FileVault, the completed
+[infrastructure setup](infrastructure-setup.md), an unlocked login
+Keychain and existing monitoring credentials. No extra packages are
+needed. This uses the backup runner's Python 3 standard library baseline,
+the local clients and the existing lab identities. See
+[ADR 0008](../decisions/0008-private-readiness.md) for the benchmark version
+and why the assessment runs on the operator host.
+
+From the checkout root in a dedicated zsh session run the following.
+The initial validation refreshes the local scan and checks the same GitOps
+inputs as CI. Allow time for registry downloads. For routine reassessment
+reuse only a current scan of the same checkout. Check its timestamp and
+database date. Revalidate after any change to images or dependencies.
+
+```sh
+set -eo pipefail
+set +x
+umask 077
+export KUBECONFIG="$HOME/.kube/project2027.yaml"
+export DOCKER_CONTEXT=colima-project2027
+test "$(kubectl config current-context)" = k3d-project2027
+make status
+make validate
+make production-readiness
+```
+
+The command prints only the location of a fresh private directory under
+`~/.config/project2027/assessments/`. Substitute its basename below.
+Inspect both files locally. Keep them off Git, public artifacts, chat,
+shared terminals and support bundles. Report names and subjects can reveal
+access relationships even without credentials. Keep prior evidence while
+an incident or review is open. No automatic upload, expiry or overwrite.
+
+```sh
+review="$HOME/.config/project2027/assessments/review-REPLACE"
+stat -f '%Lp %N' "$review" "$review"/{report.md,readiness.json}
+jq -e '(.cis.controls | length)==126 and
+  (.cis.counts | [.[]] | add)==126 and
+  (.decision=="NO-GO" or .decision=="REVIEW REQUIRED")' "$review/readiness.json"
+less "$review/report.md"
+```
+
+Expect 0700 on the directory, 0600 on both files and true for the
+completeness check. Zero exit means collection completed. Check the
+decision, P0 issues, failed health checks and all manual reviews.
+Unresolved critical findings block promotion even when a lab-specific
+CI gate passed. A package match needs applicability review. Compare with
+the [existing remediation queue](#remediation-queue). No live approval,
+restart, configuration change or compliance certificate follows the run.
+
+### Evidence and limits
+
+* The operator runs the existing status checks before reading Docker and
+  the API. The collector selects Linux ARM64 K3s, the three expected nodes,
+  the dedicated client and loopback API. It reads limited metadata through
+  Docker exec, current-launch flags from at most 20,000 log lines, kubelet
+  configz via the authenticated node proxy, and capacity and process counts
+  via Colima SSH. No new mounts, workload identities or packages.
+  Docker, node proxy, Pod exec and impersonation are sensitive privileges.
+  Never grant them to a CI runner. Raw responses stay in process memory.
+* The JSON contains an ordered K3s guide crosswalk. PASS and FAIL concern
+  the stated test. WARN needs evidence or manual judgment. NA identifies
+  absent architecture such as static control plane manifests, Windows or
+  etcd. INFO is reserved for context. Evaluate the SQLite parent directories,
+  owner, token, encryption state and node trust independently. Explicit
+  settings and observed UIDs differ from missing values. Absence of an
+  admission plugin does not exclude an equivalent custom control.
+* Compare the role inventory, flagged rules, binding scopes and active
+  containers with [effective access](#workload-identity-audit). The
+  existing audit uses non-persistent authorization reviews. Role names
+  beginning with `-/` are cluster scoped. A namespaced binding still limits
+  a referenced ClusterRole. Check aggregation, delegated authority and
+  resource names before proposing changes. Preserve tested break-glass
+  access. See [Kubernetes RBAC guidance](https://kubernetes.io/docs/concepts/security/rbac-good-practices/).
+* Network evidence includes live selectors, both directions, kernel rule
+  presence and one [fresh connection test](#fresh-connection-checks) from
+  the existing application. A reachable Nginx control, DNS, ready endpoints
+  and successful routed Grafana health must accompany the direct connection
+  failure. This cannot establish all-path isolation. Review the
+  [flow matrix](../architecture/kubernetes-cluster.md#network-isolation-and-required-flows)
+  and [host networking caveats](https://kubernetes.io/docs/concepts/services-networking/network-policies/)
+  before proposing default deny. No temporary client is created.
+* Inspect placement, workloads, volume permissions, requests and limits
+  alongside [shared capacity](../architecture/kubernetes-cluster.md#count-the-shared-vm-once).
+  Init, sidecar and host agent exceptions need workload-specific review.
+  A populated dashboard, heartbeat, active sensor process or audit flag
+  alone cannot demonstrate notification delivery or protected event retention.
+  The review sends no test messages. It runs `make audit-status` and
+  `make security-status` even if the optional pilot is absent. A gap
+  remains visible in the private report. The review records launch
+  limits, kernel activity and drops over five minutes and attributed
+  Nginx identity notices over one hour. Missing counters are unknown.
+  The assessment checks both pilot accounts for unexpected container
+  overrides and compares their declared image digests with the local scan.
+  A quiet workload can have no notices. Only the separate approved
+  [security test](security-events.md#investigation) generates a new notice.
+  The read-only network checks themselves produce API exec events.
+  Compare live checks with the [rollout record](security-events.md#pilot-evidence-on-2-january-2027).
+* The collector lists Restic snapshots and reads historical status.
+  It neither captures nor restores. Confirm the snapshot ID and measured
+  test scope in the [recovery record](disaster-recovery.md#verification-record).
+  A new [encryption configuration](https://docs.k3s.io/security/secrets-encryption)
+  needs a server restart and recovery of matching provider material. The current
+  backup path stops if that boundary changes. Extend and test it before
+  enabling encryption. Audit policy flags and admission changes also need
+  an approved server maintenance window. Kubelet changes require a separate
+  node plan. Do not apply host hardening scripts to the shared kernel.
+
+### Reassessment and recovery
+
+`make validate-readiness` exercises synthetic evidence without the cluster.
+`make validate-kubernetes` verifies the rendered application's rolling
+strategy, probes and resource fields. Both run through the existing
+manifest checks on push, pull request, weekly and manual workflows. Use
+the private live target after an approved rollout. Compare results with
+the previous dated report before closing a finding.
+
+If collection stops, use the reported phase. Check `make status` and
+`kubectl get nodes` for target or version drift, then the relevant
+`make rbac-audit`, `make monitoring-targets`, `make logging-status`,
+`make tracing-status`, `make security-status`, `make verify-https` or `make backup-list` locally.
+For missing startup history record WARN and wait for the next planned
+restart. Do not restart for evidence alone. Check FileVault and private
+directory ownership before retrying storage failures. Keep raw logs private.
+Ignore incomplete directories and rerun to a new one. Close the dedicated
+shell to restore previous context selections. The assessment needs no
+cluster rollback. Revert tooling through review and preserve private evidence.
+
+The local January 2027 verification exercised the offline tests, live
+collection, path controls, access reviews and private report checks.
+No policy changes, external delivery, full recovery drill or control plane
+restart were tested as part of this review.
 
 ## Inspect the security boundary
 
@@ -68,19 +204,20 @@ add together. A rule flag alone does not indicate who can exercise it.
 
 ### Verified inventory
 
-On 1 January 2027 the fully populated K3s v1.37.4 lab had **71 ServiceAccounts,
-19 Roles, 24 RoleBindings, 89 ClusterRoles and 74 ClusterRoleBindings**.
-All 28 bootstrap roles and bindings in the four local access files matched
-live rules, references and subjects. Counts change when running manual labs.
+On 2 January 2027 the K3s v1.37.4 lab with the pilot had **77 ServiceAccounts,
+28 Roles, 33 RoleBindings, 94 ClusterRoles and 79 ClusterRoleBindings**.
+Counts change when running manual labs. The earlier four-file bootstrap
+comparison covered 28 matching roles and bindings before certificate onboarding.
 
 | Namespace | Accounts | Roles / bindings | Primary owner |
 | --- | ---: | ---: | --- |
 | kube-system | 48 | 6 / 8 | Kubernetes control loops, K3s add-ons and installers |
 | kube-public | 1 | 1 / 1 | Bootstrap signer |
 | default, kube-node-lease | 1 each | 0 / 0 each | Built-in default accounts |
-| argocd | 6 | 5 / 5 | Operator-installed Helm release and Redis hook |
-| monitoring | 8 | 3 / 4 | GitOps charts, operator bootstrap and sealed target |
-| logging | 3 | 1 / 1 | Loki and Alloy charts, bootstrap writer |
+| argocd | 6 | 7 / 7 | Operator-installed Helm release, Redis hook and certificate access |
+| monitoring | 8 | 5 / 6 | GitOps charts, operator bootstrap, certificates and sealed target |
+| logging | 5 | 1 / 1 | Loki, Alloy, manual pilot and bootstrap writer |
+| cert-manager | 4 | 5 / 5 | [Certificate bootstrap](tls.md#bootstrap-and-sync) |
 | platform-lab | 1 | 1 / 2 | Bootstrap Nginx writer and viewer |
 | sealed-secrets | 2 | 2 / 3 | Operator bootstrap |
 
@@ -102,6 +239,7 @@ resource grant. The chart owns its accounts unless the row says otherwise.
 | `monitoring-kube-state-metrics` | `project2027-kube-state-metrics` lists and watches selected core and apps resources, including volume metadata, for the enabled collectors. |
 | `monitoring-grafana`, `lab-alertmanager`, `tempo` | None. Mounted configuration, provisioned dashboards and network endpoints suffice. Operator generates Alertmanager Pods. |
 | logging/alloy, logging/loki | None. Alloy tails mounted node files and receives OTLP. Loki uses local storage. Limit host mounts independently of API access. |
+| logging/audit-reader, logging/falco-pilot | No API token or dedicated role. Check Secret listing, Pod creation and node proxy denials. Node socket authority remains separate from Kubernetes RBAC. |
 | sealed-secrets/sealed-secrets | Bootstrap account. `sealing-keys` reads/lists/creates registry Secrets. `sealed-metrics-auth` gets/updates only monitoring/metrics-auth. Two `sealed-reconciler` RoleBindings use `project2027-sealed-reconciler` for encrypted resources, status and events. Cluster binding `project2027-sealed-secrets` gets only the monitoring Namespace. |
 | Nginx on platform-lab/default | None. Two replicas have automount disabled. The optional [reader](#grant-only-pod-reads) is absent. Never grant its role to default. |
 
@@ -119,8 +257,9 @@ No unrelated running Pods share a privileged account. No extra account
 would reduce current API access for Nginx or Redis. Revisit before adding
 an API client, an IAM association or identity-specific policy.
 
-Of 71 accounts, 53 inherited automount, 11 enabled and 7 disabled it.
-13 of 27 running Pods projected API tokens, 14 did not. Projections requested
+Of 77 accounts, 54 inherited automount, 14 enabled and 9 disabled it.
+16 of 32 running Pods had a projected token mounted in a standard container.
+The original baseline projections requested
 3,607 seconds with audience omitted (API default). The issued expiry can differ from that request. No tokens were opened
 and metadata filtering found no legacy token Secrets. A completed installer Pod also had
 a projection in its spec. See [authentication and rotation](../architecture/kubernetes-cluster.md#security-boundaries).
@@ -136,15 +275,17 @@ chart upgrade before removing access required by other containers.
    additional configured accounts or project roles were observed. Protect the
    [bootstrap login](argocd.md#sign-in). No human login change was tested.
 2. [AppProjects](../../environments/local/projects/) restrict source and target.
-   All five use the project Git repository and only the in-cluster server.
+   All seven local projects use the project Git repository and only the in-cluster server.
    `project2027` allows three Nginx kinds in platform-lab. `monitoring` adds
    Prometheus Community and 14 kinds in monitoring. `logging` adds Grafana
    and Grafana Community repositories and five kinds in logging. `tempo`
    adds Grafana Community and four kinds in monitoring. `sealed-secrets`
    adds Bitnami and only Service and Deployment in sealed-secrets. No cluster
-   kinds allowed. The six [Applications](../../environments/local/applications/)
-   select main and pinned charts where used, with auto-sync and self-healing
-   on, prune and allowEmpty off. The [default project](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
+   kinds allowed. The two [certificate projects](tls.md#trust-boundaries)
+   separate controller workloads from leaf resources. Of nine
+   [Applications](../../environments/local/applications/), six use auto-sync
+   and self-healing with pruning off. The two certificate Applications and
+   `security-events` require manual sync. The [default project](https://argo-cd.readthedocs.io/en/stable/user-guide/projects/)
    still allows wildcard sources, destinations and cluster kinds. No Application
    uses it. Restrict its use during onboarding and review lockdown separately.
 3. Kubernetes enforces the controller's own grants. Projects do not constrain
@@ -153,9 +294,10 @@ chart upgrade before removing access required by other containers.
 
 ### Verify decisions and investigate risk
 
-The [live review matrix](../../scripts/rbac-audit.sh) checked 56 decisions.
-16 required operations succeeded, 39 restrictions held and one inspection
-reported the Traefik exception. A warning requires review even on exit 0.
+The [live review matrix](../../scripts/rbac-audit.sh) checked 71 decisions
+with the pilot. 17 required operations succeeded, 51 restrictions held
+and three reviews covered Traefik and cert-manager. Six denials apply
+specifically to the two security accounts. A warning requires review even on exit 0.
 A missing account, failed review or unexpected decision fails the command.
 These are point checks. A passing review does not simulate admission,
 prove a successful reconciliation or exhaust every resource name.
@@ -225,10 +367,10 @@ At review the preceding hour showed zero 403 increase, no 401 series,
 no matching log counts and a Synced condition of 1. No recent Kubernetes
 Event matched denial terms. Six latest GitOps operations succeeded.
 Absence of a series is inconclusive. Alloy sanitises messages and replaces
-sealing logs with a fixed marker. No API [audit logging](https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/)
-was verified. A future change needs an explicit K3s API audit policy,
-metadata-only sensitive operations, protected log or webhook storage,
-rotation, access controls and tests for collection gaps and redaction.
+sealing logs with a fixed marker. That baseline predates the
+[metadata audit rollout](security-events.md). The general Pod selector
+above excludes security streams. Run `make security-status` and use
+the separate audit queries for API denials.
 
 For denied sync check the three [authority layers](#gitops-authority).
 Compare `lab_api diff -f environments/local/monitoring/access.yaml` for
@@ -284,7 +426,7 @@ hook, an idle controller or an image's filesystem behaviour.
 On 1 January 2027, K3s v1.37.4 used containerd 2.3.8-k3s1 on ARM64.
 Before rollout only `sealed-secrets` had an enforce label (Restricted, implicit latest).
 The other namespaces had no PSA labels. The table describes the verified
-v1.37 rollout. All five managed namespaces have Restricted warn and audit.
+v1.37 rollout and subsequent additions. Managed namespaces have Restricted warn and audit.
 Privileged admits all assessed templates under PSA. Neither an unlabeled
 namespace nor a Pod in it automatically has privileged container mode.
 
@@ -294,7 +436,8 @@ namespace nor a Pod in it automatically has privileged container mode.
 | [sealed-secrets](../../environments/local/sealed-secrets/namespace.yaml) | Restricted already active. Direct Pod dry-runs confirmed admission and rejection. | Keep Restricted and pin its minor. |
 | [argocd](../../environments/local/namespaces/argocd/namespace.yaml) | Running Pods passed both previews. All six chart Pod templates passed a Restricted dry-run using the sealed namespace's default account with token injection off. | Baseline first. Review the next real install, Redis hook and upgrade before promoting. |
 | [monitoring](../../environments/local/monitoring/namespace.yaml) | Node Exporter prevents both levels. Other current Pods had no reported violations. | Warning and audit only. |
-| [logging](../../environments/local/logging/namespace.yaml) | Alloy prevents both levels. Loki is compatible. | Warning and audit only. |
+| [logging](../../environments/local/logging/namespace.yaml) | Alloy and both security agents require host mounts. Loki is compatible. | Warning and audit only. |
+| [cert-manager](../../environments/local/cert-manager/namespace.yaml) | Controller workloads use the reviewed security contexts. | Restricted. |
 | kube-system | ServiceLB prevents Baseline and Restricted. CoreDNS, local-path and metrics-server also fail Restricted. | Preserve K3s policy. Do not change it for this lab. |
 | default, kube-public, kube-node-lease | No workload sample. | Leave system and unused namespaces alone. |
 
@@ -305,7 +448,7 @@ other services. Moving agents changes discovery, RBAC, network rules and
 GitOps ownership. Require a separate approved migration. Never exempt
 all DaemonSets or trust a workload merely because of its name.
 
-After rollout, direct server dry-runs accepted compliant Pods in all
+In the original pre-certificate rollout, direct server dry-runs accepted compliant Pods in all
 three enforced namespaces. Restricted rejected privilege escalation in
 platform-lab and sealed-secrets. Baseline rejected host IPC in argocd.
 All 16 platform controller templates passed Pod admission, including
@@ -316,10 +459,9 @@ Recheck on upgrades. Verify audit delivery separately.
 
 ### Container and filesystem review
 
-The inventory covered 13 Deployments, five StatefulSets, three DaemonSets,
-three completed installer Jobs, no CronJobs and no ephemeral containers.
-Of 35 running container processes across 27 Pods, none used privileged
-container mode. Seven ran as UID 0, all in kube-system. No Pod used host PID
+The post-pilot inventory covered 16 Deployments, five StatefulSets and five DaemonSets.
+Of 40 running container processes across 32 Pods, none used privileged
+container mode. Nine ran as UID 0 including both security agents. No Pod used host PID
 or IPC. The outer K3d node containers themselves are privileged Docker
 containers sharing one Colima kernel. Node access is consequential even
 when the inner process is non-root.
@@ -339,7 +481,8 @@ drops capabilities, prevents privilege gain and separates writable mounts.
 | GitOps Sealed Secrets | Controller 1001:0, read-only root and temporary directory. Preserve key access via its scoped API identity. No host mount. |
 | GitOps monitoring | Operator and kube-state-metrics 65534:65534. Prometheus, Alertmanager and their init/sidecar reloaders 1000:2000. Read-only roots. Reloaders write generated config to shared scratch. Prometheus has a claim, Alertmanager uses ephemeral state. |
 | GitOps Grafana, Loki, Tempo | 472:472, 10001:10001 and 10001:10001 respectively. Read-only roots. Grafana needs temporary and search directories plus its data claim. Loki needs temporary space and its claim. Tempo writes to its claim. Measure scratch use before adding caps that could interrupt startup or ingestion. |
-| GitOps Node Exporter | 65534:65534. Node interface metrics require host networking. The proxy uses 9100 and health port 8888, with loopback probes to the exporter on 8100. Host networking increases listener exposure. Only the exporter reads node /proc, /sys and / via read-only mounts. Root uses HostToContainer propagation. No host PID. Narrower collectors can lose filesystem visibility. Keep TLS and delegated checks. |
+| GitOps Node Exporter | 65534:65534. Node interface metrics require host networking. The proxy uses 9100 and health port 8888, with loopback probes to the exporter on 8100. Host networking increases listener exposure. The exporter reads node /proc, /sys and / via read-only mounts. Root uses HostToContainer propagation. No host PID. Narrower collectors can lose filesystem visibility. Keep TLS and delegated checks. |
+| Manual security Application | The server Alloy reader runs as root with all capabilities dropped. The pilot uses the agent CRI socket, proc, BTF and four capabilities. Keep the [exact boundaries](security-events.md#pilot-boundary) and inspect actual placement. |
 | GitOps Alloy | 473:0 reads root:root 0750 node log directories at /var/log/pods read-only. Only /var/lib/project2027-alloy (473:0, 0700) is writable for positions. Host logs can contain sensitive material. Retain filtering and limit mount scope. Changing GID or dropping the directory requires a verified alternative for permissions and resume offsets. |
 | K3s Traefik and Helm installers | Traefik 65532:65532 uses /data and /tmp scratch, no host network. Retained Helm Pod reported 1000:1000. Installer templates drop ALL and use RuntimeDefault with writable cache and temporary mounts. Review packaged upgrades separately. |
 | K3s ServiceLB for Traefik | Six root containers use NET_ADMIN, host ports 80/443 and net.ipv4.ip_forward for forwarding. Writable roots, broad effective capabilities and no seccomp filter. Protect host ports and system writer access. Removing these permissions can break ingress. |

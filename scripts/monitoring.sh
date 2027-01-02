@@ -255,8 +255,9 @@ check_credentials() {
 }
 
 check_target_coverage() {
-  local nodes=$1 logging=$2 tracing=$3 sealed=$4
-  jq -er --argjson nodes "$nodes" --argjson logging "$logging" --argjson tracing "$tracing" --argjson sealed "$sealed" '
+  local nodes=$1 logging=$2 tracing=$3 sealed=$4 security=$5
+  jq -er --argjson nodes "$nodes" --argjson logging "$logging" --argjson tracing "$tracing" --argjson sealed "$sealed" \
+    --argjson security "$security" '
     .data.activeTargets |
     (sort_by(.labels.job)[] | [.labels.job,.scrapeUrl,.health] | @tsv),
     (group_by(.labels.job) | map({key:.[0].labels.job,value:length}) | from_entries) as $jobs |
@@ -266,7 +267,9 @@ check_target_coverage() {
       + if $logging then {"monitoring/loki":1,"monitoring/alloy":$nodes} else {} end
       + if $sealed then {"monitoring/sealed-secrets":1} else {} end
       + if $tracing then {"monitoring/tempo":1} else {} end) as $expected |
-    if ($jobs | contains($expected) | not) then error("Check missing jobs or replica counts: \($jobs)")
+    if $security and ([.[]|select(.labels.job=="monitoring/security-events")|.labels.sensor] |
+        sort != ["audit-reader","falco-pilot"]) then error("Check both security PodMonitor targets")
+    elif ($jobs | contains($expected) | not) then error("Check missing jobs or replica counts: \($jobs)")
     elif ([.[] | .labels | select(.job=="kubelet")] | group_by(.node) |
       length!=$nodes or any(.[]; .[0].node==null or (map(.metrics_path)|sort)!=["/metrics","/metrics/cadvisor"]))
       then error("Expected kubelet and cAdvisor metrics for each node")
@@ -277,7 +280,7 @@ check_target_coverage() {
 
 security_count() {
   local q
-  q=$(jq -nr --arg expr "sum(count_over_time($1 [2m])) or vector(0)" '$expr|@uri')
+  q=$(jq -nr --arg expr "sum(count_over_time($1 [${2:-2m}])) or vector(0)" '$expr|@uri')
   api grafana "/api/datasources/proxy/uid/loki/loki/api/v1/query?query=$q" |
     jq -er 'select(.status=="success") | .data.result[0].value[1] | tonumber'
 }
@@ -285,17 +288,42 @@ security_count() {
 case "$1" in
   security-status)
     make audit-status
-    lab_kubectl -n logging get ds falco-pilot audit-reader -o json |
-      jq -e '(.items|length)==2 and all(.items[]; .status.desiredNumberScheduled==1 and .status.numberReady==1)' >/dev/null
-    api prometheus /api/v1/targets?state=active | jq -e '
-      [.data.activeTargets[]|select(.labels.job=="monitoring/security-events" and .health=="up")|.labels.sensor]
-      | sort == ["audit-reader","falco-pilot"]' >/dev/null
-    api grafana /api/dashboards/uid/project2027-security | jq -e '.dashboard.panels|length==14' >/dev/null
-    for source in k8s_audit falco; do
-      count=$(security_count "{cluster=\"project2027\",source=\"$source\"}")
-      log "$source records in two minutes: $count"
-      ((count > 0)) || die "Check security pipeline freshness."
-    done
+    lab_kubectl -n argocd get application security-events -o json |
+      jq -e '.spec.project=="logging" and .spec.source.path=="observability/security" and
+        .spec.destination.namespace=="logging" and .spec.syncPolicy.automated==null and
+        .status.sync.status=="Synced" and .status.health.status=="Healthy"' >/dev/null ||
+      die "Review manual security-events ownership and sync health."
+    # The API mirrors serviceAccountName in the deprecated serviceAccount field.
+    # Remove only an identical alias before reusing the offline Pod and RBAC checks.
+    lab_kubectl -n logging get ds/falco-pilot ds/audit-reader sa/falco-pilot sa/audit-reader -o json |
+      jq -e '.items | select(length==4 and all(.[]; if .kind=="ServiceAccount" then
+        .automountServiceAccountToken==false else
+        .status.observedGeneration==.metadata.generation and .status.desiredNumberScheduled==1 and
+        .status.updatedNumberScheduled==1 and .status.numberReady==1 and (.status.numberMisscheduled//0)==0 end))
+        | map(if .kind=="DaemonSet" then .spec.template.spec |=
+          (if .serviceAccount==.serviceAccountName then del(.serviceAccount) else . end) else . end)' |
+      ruby scripts/check-rbac.rb security-events || die "Check pilot rollout, placement, accounts and host access."
+    api prometheus '/api/v1/targets?state=active' | jq -e '
+      [.data.activeTargets[]|select(.labels.job=="monitoring/security-events")]
+      | (map(.labels.sensor)|sort)==["audit-reader","falco-pilot"] and all(.[];.health=="up")' >/dev/null ||
+      die "Check the two security scrapes."
+    api grafana /api/dashboards/uid/project2027-security |
+      jq -e --slurpfile expected observability/grafana/dashboards/security.json '
+        def queries: [.panels[]|[.id,.datasource.uid,.targets[].expr]] | sort;
+        (.dashboard|queries)==($expected[0]|queries)' >/dev/null || die "Review security dashboard queries."
+    audit=$(security_count '{cluster="project2027",source="k8s_audit"}')
+    heartbeats=$(security_count '{cluster="project2027",source="falco"} |= "Falco internal: metrics snapshot"')
+    log "Last two minutes: $audit audit records, $heartbeats Falco heartbeats."
+    ((audit > 0 && heartbeats > 0)) || die "Check security pipeline freshness."
+    api grafana /api/datasources/proxy/uid/loki/prometheus/api/v1/rules |
+      jq -e '[.data.groups[]|select(.name=="project2027.events")|.rules[]|select(.health=="ok")|.name]
+        | sort==["AuditStreamMissing","ClusterAuthorizationChanged","CriticalRuntimeDetection",
+          "RepeatedAPIForbidden","RuntimeStreamMissing"]' >/dev/null || die "Check Loki security rule evaluation."
+    api prometheus /api/v1/rules |
+      jq -e '[.data.groups[]|select(.name=="project2027.security")|.rules[]|select(.health=="ok")|.name]
+        | sort==["FalcoPilotUnavailable","SecurityEventCollectionFailure"]' >/dev/null ||
+      die "Check Prometheus security rule evaluation."
+    log "Security rules evaluated successfully. Check active alerts and delivery separately."
     make monitoring-alerts
     ;;
   security-test)
@@ -306,19 +334,21 @@ case "$1" in
     [[ $pod == nginx-* ]] || die "No unique Nginx target on the pilot."
     expr="{cluster=\"project2027\",source=\"falco\"} |= \"Project Nginx identity utility\" |= \"scope=platform-lab\" |= \"workload=$pod\""
     [[ $(security_count "$expr") == 0 ]] || die "Wait for the last test to leave the two-minute window."
+    # Readiness probes also use exec. Exclude their earlier audit activity.
+    start=$SECONDS
     lab_kubectl -n platform-lab exec "$pod" -c nginx -- id >/dev/null
     for ((i = 0; i < 18; i++)); do
       sleep 5
       count=$(security_count "$expr")
       if ((count > 0)); then
         [[ $count == 1 ]] || die "Duplicate detection. Review sensor placement."
-        [[ $(security_count '{cluster="project2027",source="k8s_audit"} |= "sub=exec " |= "scope=platform-lab "') -gt 0 ]] ||
-          die "No matching audit event."
+        audit=$(security_count '{cluster="project2027",source="k8s_audit"} |= "sub=exec " |= "scope=platform-lab " |= "code=101 "' "$((SECONDS - start + 1))s")
+        ((audit > 0)) || continue
         log "One attributed detection and matching namespace exec activity."
         exit
       fi
     done
-    die "No attributed detection. Check metadata and shared-kernel visibility."
+    die "Missing detection or fresh exec audit activity. Check collection lag, metadata and shared-kernel visibility."
     ;;
   logging-init)
     # Keep position files when a pod rolls. Never take ownership of existing data.
@@ -429,7 +459,10 @@ case "$1" in
     sealed=false
     registered=$(lab_kubectl -n argocd get application sealed-secrets --ignore-not-found -o name)
     if [[ -n $registered ]]; then sealed=true; fi
-    api prometheus '/api/v1/targets?state=active' | check_target_coverage "$nodes" "$logging" "$tracing" "$sealed"
+    security=false
+    registered=$(lab_kubectl -n argocd get application security-events --ignore-not-found -o name)
+    if [[ -n $registered ]]; then security=true; fi
+    api prometheus '/api/v1/targets?state=active' | check_target_coverage "$nodes" "$logging" "$tracing" "$sealed" "$security"
     api prometheus /api/v1/alertmanagers | jq -er '.data.activeAlertmanagers | select(length>0) | "Alertmanager discovered"'
     api alertmanager /-/ready
     printf '\n'

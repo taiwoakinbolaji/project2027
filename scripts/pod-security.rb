@@ -7,7 +7,7 @@ module PodSecurity
   FALCO = "logging/falco-pilot"
   AUDIT = "logging/audit-reader"
 
-  # Mixed namespaces must admit the two host agents. Reject an explicit
+  # Mixed namespaces must admit the reviewed host agents. Reject an explicit
   # privileged label as well as accidentally enforcing a level they cannot meet.
   def self.namespaces(objects, minor)
     policies = {"argocd"=>"baseline", "platform-lab"=>"restricted", "security-lab"=>"restricted",

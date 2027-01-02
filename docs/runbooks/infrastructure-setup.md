@@ -283,7 +283,7 @@ Verify monitoring has installed the Tempo policy. Review the scoped writer
 and logging traffic changes, register Tempo, then enable K3s Traefik tracing
 last. Plan for rolling collectors and ingress, and a brief Grafana outage on
 an existing installation. Run `make tracing-status`, `make monitoring-targets`
-and `make logging-status`. Expect a recent trace, 27 up targets including Sealed Secrets, three healthy
+and `make logging-status`. Expect a recent trace, 30 up targets including cert-manager and Sealed Secrets, three healthy
 data sources and continued log ingestion. Preserve the fourth claim on rebuild.
 
 ### Protect the completed lab
@@ -295,6 +295,16 @@ initialization. For an existing repository use `make backup-status`.
 Create and verify a snapshot, then run `make restore-test`. This checks
 files in isolation. A full rebuild needs separate authorization. The
 LaunchAgent stays disabled until explicitly enabled.
+
+### Verify security events before assessing readiness
+
+For the approved pilot follow [security events](security-events.md) in
+order. On a retained cluster begin with `make audit-status` and inspect
+the existing Application before considering installation. Do not repeat
+the one-time enable or create steps on a running pilot. Verify
+`make security-status` and `make monitoring-targets`. Expect nine healthy
+Applications and 32 up targets. A deliberately omitted pilot will leave a
+coverage gap in the assessment. The review never installs it.
 
 ## 8. Establish an operational baseline
 
@@ -313,4 +323,12 @@ paths. No additional installation or grants are required for this step.
 
 Run `make pod-security` to compare the effective settings with the
 [namespace decisions](security-basics.md#policy-and-compatibility).
-Expect compatibility warnings for Node Exporter and Alloy.
+Expect compatibility warnings for Node Exporter, Alloy and, when installed,
+the root-only audit reader and Falco pilot.
+
+Finish with the [private production readiness review](security-basics.md#private-production-readiness-review).
+From the root in the same terminal, run `make validate` for current local
+scan evidence, then `make production-readiness`. Expect a private report
+directory. No extra scanner, host mount, CI credential or controller is
+required. Keep the evidence off Git and check the decision before proposing
+any changes. Running the assessment has no deployment step.
