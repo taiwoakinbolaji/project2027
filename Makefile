@@ -17,6 +17,7 @@ install-helm: ## Install or upgrade the shared Helm CLI
 ##@ Daily operations *
 up: ## Start the lab, creating missing resources
 status: ## Check VM, Docker, cluster, API, nodes, pods and storage
+urls: ## Show the URL, login name and state of every service
 backup: ## Capture an encrypted recovery set
 down: ## Stop the cluster and VM, retaining data
 
@@ -134,6 +135,9 @@ argocd-install argocd-upgrade argocd-status argocd-dashboard argocd-diff argocd-
 	@/bin/bash scripts/argocd.sh $@
 
 # Running services
+urls:
+	@/bin/bash scripts/urls.sh
+
 monitoring-crds monitoring-status monitoring-targets monitoring-alerts monitoring-resources \
 monitoring-diagnose monitoring-forward logging-init logging-status tracing-status:
 	@/bin/bash scripts/monitoring.sh $@

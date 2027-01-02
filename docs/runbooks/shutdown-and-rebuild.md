@@ -42,9 +42,13 @@ make status
 Expect three Ready nodes. Wait a few minutes for the pods, then check the apps.
 
 ```sh
+make urls
 make argocd-verify
 make monitoring-targets
 ```
+
+`make urls` prints the address of Grafana, Argo CD, Prometheus and the rest,
+and shows `ready` for each one that answers.
 
 ## Part B: delete everything and rebuild
 
@@ -268,6 +272,8 @@ make security-status
 Expect nine Applications and 32 targets.
 
 ## Sign in after a rebuild
+
+Run `make urls` to see every address and whether it is ready.
 
 | Site | User | Password |
 | --- | --- | --- |

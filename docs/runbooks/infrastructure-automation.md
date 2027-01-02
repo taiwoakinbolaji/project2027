@@ -69,6 +69,7 @@ Use `make -n TARGET` to print the command without running it.
 | [monitoring.sh](../../scripts/monitoring.sh) | Metrics, logging and tracing health | Yes |
 | [monitoring-logins.sh](../../scripts/monitoring-logins.sh) | Create, verify and recover private monitoring credentials | Yes |
 | [security-events.sh](../../scripts/security-events.sh) | Falco pilot, audit stream and security alerts | Yes |
+| [urls.sh](../../scripts/urls.sh) | Addresses of the published services, read only | Yes |
 | [inspect.sh](../../scripts/inspect.sh) | Images, Pod security and certificates, read only | Yes |
 | [audit.sh](../../scripts/audit.sh), [rbac-audit.sh](../../scripts/rbac-audit.sh) | K3s audit policy, live identities and grants | Yes, except `audit-validate` |
 | [backup.py](../../scripts/backup.py), [lab-ca.swift](../../scripts/lab-ca.swift) | Recovery sets and the signing CA | Yes, except `ca-verify` |

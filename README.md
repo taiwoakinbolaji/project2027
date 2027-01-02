@@ -34,6 +34,7 @@ checks, Helm previews, advanced operations and recovery.
 | `make preflight` | Check tools, configuration and ownership before starting the lab. |
 | `make up` | Start the lab when you also authorise creating missing resources. For [resume only](docs/runbooks/infrastructure-setup.md#returning-to-a-known-cluster), use the retained cluster procedure. |
 | `make status` | Inspect a running lab without repairing or restarting it. |
+| `make urls` | Show every service address, its login name and whether it answers. Run it after `make up`. |
 | `make backup` | After [approved setup](docs/runbooks/disaster-recovery.md#first-setup), capture K3s and Grafana online with matching recovery credentials. |
 | `make validate` | Run the full repository checks before committing. No running cluster is needed. Review any formatter edits. |
 | `make down` | Stop the cluster and its VM when finished. The cluster is retained. |
@@ -47,7 +48,8 @@ listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
 ### Open the lab
 
 Complete the [dashboard](docs/runbooks/argocd.md#local-dashboard-and-repository-access)
-and [HTTPS](docs/runbooks/tls.md) setup once before signing in.
+and [HTTPS](docs/runbooks/tls.md) setup once before signing in. Run `make urls`
+to list the addresses configured on your running lab.
 
 | Local URL | Use it for |
 | --- | --- |
