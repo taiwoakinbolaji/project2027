@@ -7,6 +7,10 @@ metadata:
     argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   secretName: argocd-server-tls
+  # Argo CD only reloads Secrets that participate in settings notifications.
+  secretTemplate:
+    labels:
+      app.kubernetes.io/part-of: argocd
   dnsNames: [argocd.localhost]
   issuerRef: {group: cert-manager.io, kind: ClusterIssuer, name: project2027}
   duration: 2160h

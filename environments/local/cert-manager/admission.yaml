@@ -25,12 +25,12 @@ spec:
     - expression: >-
         request.resource.resource != 'issuers' &&
         (request.resource.resource != 'clusterissuers' ||
-        (object.metadata.name == 'project2027' && has(object.spec.ca) &&
-        object.spec.ca.secretName == 'project2027-ca'))
+        (object.metadata.name == 'project2027' && has(variables.s.ca) &&
+        variables.s.ca.secretName == 'project2027-ca'))
       message: Only the operator's project2027 CA is supported.
     - expression: >-
         request.resource.resource != 'certificaterequests' || variables.controller ||
-        (request.dryRun == true && object.spec.issuerRef.name != 'project2027')
+        (request.dryRun == true && variables.s.issuerRef.name != 'project2027')
       message: Direct requests for lab certificates are forbidden.
     - expression: >-
         !variables.leaf || ((variables.gitops || (variables.controller && request.operation == 'UPDATE')) &&
@@ -46,7 +46,10 @@ spec:
         !variables.leaf || ((!has(variables.s.isCA) || !variables.s.isCA) &&
         !has(variables.s.commonName) && !has(variables.s.subject) && !has(variables.s.literalSubject) &&
         !has(variables.s.otherNames) && !has(variables.s.ipAddresses) && !has(variables.s.uris) &&
-        !has(variables.s.emailAddresses) && !has(variables.s.secretTemplate) && !has(variables.s.keystores) &&
+        !has(variables.s.emailAddresses) && !has(variables.s.keystores) &&
+        (request.namespace == 'argocd' ?
+        (variables.s.secretTemplate.labels == {'app.kubernetes.io/part-of':'argocd'} &&
+        !has(variables.s.secretTemplate.annotations)) : !has(variables.s.secretTemplate)) &&
         !has(variables.s.additionalOutputFormats) && !has(variables.s.nameConstraints) &&
         variables.s.duration == '2160h' && variables.s.renewBefore == '720h' &&
         variables.s.privateKey.algorithm == 'ECDSA' && variables.s.privateKey.size == 256 &&

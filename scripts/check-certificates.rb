@@ -48,6 +48,10 @@ names.each do |name|
   cert = read("#{base}/certificates/#{name}.yaml")
   ns = name == "argocd" ? name : "monitoring"
   spec = cert.fetch("spec")
+  if name == "argocd"
+    abort "Check Argo CD reload label" unless
+      spec.delete("secretTemplate") == {"labels"=>{"app.kubernetes.io/part-of"=>"argocd"}}
+  end
   abort "Review TLS contract for #{name}" unless cert["kind"] == "Certificate" &&
     cert.dig("metadata","name") == name && cert.dig("metadata","namespace") == ns &&
     cert.dig("metadata","annotations") == {"argocd.argoproj.io/sync-options"=>"Prune=false,Delete=false"} &&

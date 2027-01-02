@@ -44,6 +44,10 @@ STDIN.read.split(/^---\s*$/).each do |raw|
       elsif name.end_with?("-certificates", "-clusterissuers")
         rules.reject! { |r| r["apiGroups"] == ["acme.cert-manager.io"] }
         rules.each { |r| r["verbs"] = read if r["resources"] == ["secrets"] }
+        # v1.22's shared informer watches Challenges even with the ACME controllers off.
+        if name.end_with?("-certificates")
+          rules << {"apiGroups"=>["acme.cert-manager.io"], "resources"=>["challenges"], "verbs"=>%w[list watch]}
+        end
       elsif name.include?("approve:")
         abort "Unexpected signer" unless rules == [{"apiGroups"=>["cert-manager.io"], "resources"=>["signers"],
           "verbs"=>["approve"], "resourceNames"=>["clusterissuers.cert-manager.io/project2027"]}]

@@ -52,7 +52,7 @@ func prepare() throws {
     guard !FileManager.default.fileExists(atPath: anchor.path),
           !FileManager.default.fileExists(atPath: archive.path) else { stop("Existing CA material. Verify or recover it.") }
     let key = run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-384"])
-    let cert = run(["openssl", "req", "-new", "-x509", "-sha384", "-key", "-", "-days", "1825",
+    let cert = run(["openssl", "req", "-new", "-x509", "-sha384", "-key", "/dev/stdin", "-days", "1825",
                     "-subj", "/CN=project2027 Local CA v1",
                     "-addext", "basicConstraints=critical,CA:TRUE,pathlen:0",
                     "-addext", "keyUsage=critical,keyCertSign,cRLSign",
