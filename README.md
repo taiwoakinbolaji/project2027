@@ -84,7 +84,7 @@ Delivery column says otherwise. Plan a reviewed handover before moving them.
 
 | Task | Runbooks |
 | --- | --- |
-| Build and run | [Setup](docs/runbooks/infrastructure-setup.md), [Make targets](docs/runbooks/infrastructure-automation.md), [Colima](docs/runbooks/colima.md), [K3d](docs/runbooks/k3d.md) |
+| Build and run | [Setup](docs/runbooks/infrastructure-setup.md), [shut down and rebuild](docs/runbooks/shutdown-and-rebuild.md), [Make targets](docs/runbooks/infrastructure-automation.md), [Colima](docs/runbooks/colima.md), [K3d](docs/runbooks/k3d.md) |
 | Deliver changes | [Argo CD](docs/runbooks/argocd.md), [Helm](docs/runbooks/helm.md), [one-time migrations](docs/runbooks/migrations.md) |
 | Observe | [Monitoring](docs/runbooks/monitoring.md), [logging](docs/runbooks/logging.md), [tracing](docs/runbooks/tracing.md), [SLOs, alerts and incidents](docs/runbooks/reliability.md) |
 | Secure | [Platform security](docs/runbooks/platform-security.md), [Sealed Secrets](docs/runbooks/sealed-secrets.md), [TLS](docs/runbooks/tls.md), [image scanning](docs/runbooks/vulnerability-management.md), [security events](docs/runbooks/security-events.md) |

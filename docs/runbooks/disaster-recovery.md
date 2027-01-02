@@ -344,8 +344,9 @@ suspected. Never put staging material into a pull request.
   repository and credentials first. Recreate the pinned runtime outside
   the failed storage only with explicit authorization. Choose either the
   matched control-plane procedure above or a clean Git rebuild. Never
-  blend independent cluster states. For the clean path follow
-  [setup](infrastructure-setup.md) and [operator recovery](sealed-secrets.md#protect-the-operator-files).
+  blend independent cluster states. For a clean rebuild on the same Mac use the
+  [command sequence](shutdown-and-rebuild.md#part-b-delete-everything-and-rebuild).
+  Otherwise follow [setup](infrastructure-setup.md) and [operator recovery](sealed-secrets.md#protect-the-operator-files).
   Restore private files before generating anything. Bootstrap Argo CD,
   namespaces and RBAC, CRDs, key registries, issuer and leaf certificates
   in dependency order. Restore Grafana before resuming monitoring writes,

@@ -506,17 +506,19 @@ private client backups. Repeat [name and port checks](#check-names-and-ports)
 and verify no matching resources remain. Investigate any leftovers
 without pruning unrelated data.
 
-For an approved rebuild, use a fresh private destination in your existing
-client directory. The former credentials are stale even if the URL is
-reused. Stop on any failure.
+For an approved rebuild, move the old client file aside first. Its credentials
+are stale even though the URL is reused. Keep the standard path for the new
+file, because the scripts for Argo CD, monitoring and backup read only that one.
+Stop on any failure.
 
 ```sh
-rebuild_config=$(mktemp "$HOME/.kube/project2027-rebuild.XXXXXXXX") &&
-  export KUBECONFIG="$rebuild_config" &&
+export KUBECONFIG="$HOME/.kube/project2027.yaml"
+mv "$KUBECONFIG" "$KUBECONFIG.old-$(date +%Y%m%d%H%M%S)" &&
   make preflight && make cluster-create && make status
 ```
 
-Record the new file path privately for future shells. Repeat [full
+To delete the Colima VM as well, or to reinstall the platform afterwards,
+follow [shut down and rebuild](shutdown-and-rebuild.md). Repeat [full
 verification](#verify-readiness-and-ingress), check the new UID, then
 restore workloads and test their data. If provisioning fails, inspect
 remaining objects before retrying the last reviewed configuration.

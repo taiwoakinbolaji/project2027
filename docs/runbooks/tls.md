@@ -108,13 +108,9 @@ monitoring auto-sync must see all three new Secrets **before** merging
 route changes.
 
 ```sh
-sync_pki() {
-  kubectl apply -f "environments/local/projects/$1.yaml"
-  kubectl apply -f "environments/local/applications/$1.yaml"
-  kubectl -n argocd patch application "$1" --type=merge \
-    -p '{"operation":{"sync":{"revision":"main","prune":false}}}'
-}
-sync_pki cert-manager
+source scripts/lab-shell.sh
+argo apply -f environments/local/projects/cert-manager.yaml
+sync_app cert-manager
 kubectl -n argocd get application cert-manager
 kubectl -n cert-manager get deployments,pods
 .local/cmctl check api --wait=2m
@@ -182,7 +178,8 @@ SealedSecret or second Argo source may write these TLS Secrets.
 test -s "$p/argocd/argocd.localhost.key"
 kubectl -n argocd get secret argocd-server-tls -o 'jsonpath={.data.tls\.crt}' |
   openssl base64 -d -A | cmp - "$p/argocd/argocd.localhost.crt"
-sync_pki lab-certificates
+argo apply -f environments/local/projects/lab-certificates.yaml
+sync_app lab-certificates
 kubectl -n argocd get applications
 kubectl get certificaterequests -A
 make certificate-status
