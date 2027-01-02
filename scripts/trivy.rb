@@ -12,6 +12,12 @@ class Assessment
   REPORT = ".local/security.json"
   LEVELS = %w[CRITICAL HIGH MEDIUM LOW UNKNOWN].freeze
   PLATFORM = "linux/arm64"
+  MAX_AGE_HOURS = 48
+  # Temporary: Trivy stopped publishing its database on 31 December 2026, see
+  # https://github.com/aquasecurity/trivy-db/issues/731. The normal limit
+  # returns by itself. Revert this change once publishing resumes.
+  TEMPORARY_AGE_HOURS = 168
+  TEMPORARY_UNTIL = Time.utc(2027, 1, 8)
   PIN = %r{\A(docker\.io|quay\.io|registry\.k8s\.io|ghcr\.io|ecr-public\.aws\.com)/[a-z0-9./_-]+(:[\w.-]+)?@(sha256:[a-f0-9]{64})\z}
 
   def initialize(work)
@@ -42,13 +48,17 @@ class Assessment
       "--db-repository", "ghcr.io/aquasecurity/trivy-db:2",
       "--db-repository", "mirror.gcr.io/aquasec/trivy-db:2")
     db = JSON.parse(File.read("#{CACHE}/db/metadata.json"))
-    abort "Invalid or stale Trivy database (48h maximum)" unless fresh?(db) && File.size?("#{CACHE}/db/trivy.db")
+    abort "Invalid or stale Trivy database (#{max_age_hours}h maximum)" unless fresh?(db) && File.size?("#{CACHE}/db/trivy.db")
     db.slice("Version", "UpdatedAt", "NextUpdate", "DownloadedAt")
   end
 
-  def fresh?(db)
-    age = Time.now - Time.iso8601(db.fetch("UpdatedAt"))
-    db["Version"] == 2 && age.between?(-300, 48 * 3600)
+  def max_age_hours(now = Time.now)
+    now < TEMPORARY_UNTIL ? TEMPORARY_AGE_HOURS : MAX_AGE_HOURS
+  end
+
+  def fresh?(db, now = Time.now, hours = max_age_hours(now))
+    age = now - Time.iso8601(db.fetch("UpdatedAt"))
+    db["Version"] == 2 && age.between?(-300, hours * 3600)
   end
 
   def image(ref, owner, managed = true)
@@ -189,6 +199,9 @@ class Assessment
       line = "#{key}: " + LEVELS.map { |level| "#{level} #{counts.fetch(level, []).size}" }.join(", ")
       line += ", fix available #{findings.count { |v| !v["FixedVersion"].to_s.empty? }}" if key == :vulnerabilities
       summary << line
+    end
+    unless fresh?(db, Time.now, MAX_AGE_HOURS)
+      summary << "WARNING: database older than #{MAX_AGE_HOURS}h. Newer vulnerabilities are not covered."
     end
     summary << "Blocked targets: #{blocked.size}"
     File.write(REPORT, JSON.generate(version: @version, database: db, created: Time.now.utc.iso8601,
