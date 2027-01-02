@@ -59,6 +59,15 @@ branch push alone does not exercise it. Inspect the proposed merge report,
 including advisory findings and any exception evidence. Use **Actions → CI →
 Run workflow** to repeat a full assessment or investigate Monday's run.
 
+**Temporary database limit.** The gate normally rejects a vulnerability
+database older than 48 hours. Trivy [stopped publishing](https://github.com/aquasecurity/trivy-db/issues/731)
+on 31 December 2026, so the [scanner](../scripts/trivy.rb) accepts seven
+days until 8 January 2027 UTC and then returns to 48 hours by itself. While
+it relies on an older database the job summary prints a warning, because
+vulnerabilities published since then are not covered. Revert this change and
+rerun the scan as soon as publishing resumes. If it has not resumed by
+8 January, review the risk again before extending the date.
+
 To reproduce protection after both jobs have run, open repository
 **Settings → Branches**. Protect `main`, require a pull request and both
 status checks from GitHub Actions, and require an up-to-date branch.
