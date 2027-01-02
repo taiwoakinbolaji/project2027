@@ -108,9 +108,6 @@ helm_charts() {
       fi
       continue
     fi
-    if [[ -f "$chart/.gitkeep" && $(find "$chart" -mindepth 1 -maxdepth 1 -print) == "$chart/.gitkeep" ]]; then
-      continue
-    fi
     [[ -f "$chart/Chart.yaml" ]] || die "Missing $chart/Chart.yaml."
     metadata=$(yaml_json "$chart/Chart.yaml")
     # Build dependencies from the reviewed lock. Resolving new versions belongs

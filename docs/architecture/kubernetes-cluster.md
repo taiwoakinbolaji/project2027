@@ -1,17 +1,20 @@
 # Local Kubernetes cluster
 
-The server writes bounded metadata audit files to its Docker log volume.
-A dedicated Alloy reader sends selected fields to Loki. One Falco agent
-observes the shared kernel and the existing Alloy agents collect its JSON.
-See [ADR 0009](../decisions/0009-security-events.md) for trust boundaries,
-manual sync ownership and the limits of attribution.
-
 The [K3d definition](../../infrastructure/local/k3d-config.yaml) describes one
 cluster named `project2027`. Its target is the dedicated [Colima Docker host](local-infrastructure.md).
 See [ADR 0002](../decisions/0002-cluster-topology.md) for the topology decision
 and the [K3d runbook](../runbooks/k3d.md) for creation and verification.
 
-See the [traffic flow](#trace-a-request) for the API, ingress and internal paths.
+See the [traffic flow](#trace-a-request) for the API, ingress and internal paths
+and the [component map](../../README.md#how-the-parts-fit-together) for what runs
+on the cluster and who owns it.
+
+The optional security pilot adds two collectors. The server writes bounded
+metadata audit files to its Docker log volume and a dedicated Alloy reader
+sends selected fields to Loki. One Falco agent observes the shared kernel
+and the existing Alloy agents collect its JSON.
+See [ADR 0009](../decisions/0009-security-events.md) for trust boundaries,
+manual sync ownership and the limits of attribution.
 
 ## Configuration contract
 
@@ -150,7 +153,8 @@ client pod ───► nginx ClusterIP:80 ──► kube-proxy ──► Nginx 
    accepts empty Services. The [Nginx route](../../applications/nginx/ingress.yaml)
    selects only the HTTP `web` entry point. K3s owns the shared controller.
    The route stays with the application because its host and backend
-   Service belong to Nginx. Reserve `platform/ingress/` for shared settings.
+   Service belong to Nginx. Shared controller settings live in
+   [traefik.yaml](../../environments/local/traefik.yaml).
    Traefik resolves the named Service and normally [targets pod IPs directly](https://doc.traefik.io/traefik/reference/routing-configuration/kubernetes/ingress/).
    The diagram's Service lookup describes configuration, while an internal
    client connecting to the ClusterIP actually uses Service forwarding.

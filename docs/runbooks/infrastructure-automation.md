@@ -51,7 +51,7 @@ terminals. Stop at any unexpected result.
 | `make validate-monitoring` | Render the stack with both values files and build the monitoring Kustomization. Check schemas, permissions, [dashboards](monitoring.md#provision-verify-and-recover), rules and routes. | Values match the Application order. Rule fixtures and [receiver checks](monitoring.md#alerting) pass without cluster access. |
 | `make validate-yaml` | Lint repository YAML with the [shared rules](../../.yamllint.yaml). | No errors. Unrendered templates are excluded. |
 | `make validate-kubernetes` | Render Kustomize directories and check those resources and standalone manifests. | Strict Kubeconform summaries show zero errors, invalid or skipped resources. |
-| `make validate-helm` | Verify Helm, check dependency pins and locks, lint and render charts, then check their schemas. | All charts pass. Kustomize packages and folders containing only `.gitkeep` are skipped. |
+| `make validate-helm` | Verify Helm, check dependency pins and locks, lint and render charts, then check their schemas. | All charts pass. Kustomize packages are skipped. |
 | `make validate-argocd` | Verify the archive, lint the chart, check rendered dashboard routing and extract the two Argo CD CRD schemas. | The TLS route, GitOps policies, custom resources and namespace access pass without cluster access. |
 | `make render-helm` | Preview [Helm packages](../../README.md#helm-packaging) locally. Add `APP=name` to select one chart. For Nginx run `kubectl kustomize applications/nginx`. | YAML on stdout when present. Unknown names fail. Keep output private. |
 
