@@ -173,3 +173,42 @@ spec:
             summary: 'Missing cert-manager targets or certificate metrics'
             description: 'Check three scrapes, the issuer and four leaves. TargetDown covers failed scrapes.'
             runbook_url: *pki
+    - name: project2027.backup
+      interval: 30s
+      rules:
+        - alert: ProjectBackupOverdue
+          expr: |
+            (time() - project2027_backup_last_success_timestamp_seconds{job="node-exporter"} > 36 * 3600)
+            or absent(project2027_backup_last_success_timestamp_seconds{job="node-exporter"})
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: 'No recent project2027 backup'
+            description: 'Run make backup-status and check the schedule and last successful snapshot.'
+            runbook_url: &recovery
+              https://github.com/taiwoakinbolaji/project2027/blob/main/docs/runbooks/disaster-recovery.md#diagnosis
+        - alert: ProjectBackupFailed
+          expr: |
+            (project2027_backup_repository_available{job="node-exporter"} == 0)
+            or (project2027_backup_last_verify_failure_timestamp_seconds{job="node-exporter"}
+              > project2027_backup_last_verify_timestamp_seconds{job="node-exporter"})
+            or (project2027_backup_last_failure_timestamp_seconds{job="node-exporter"}
+              > project2027_backup_last_success_timestamp_seconds{job="node-exporter"})
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: 'Backup failed or repository inaccessible'
+            description: 'Check the host log, Keychain and free space. Preserve the last verified snapshot.'
+            runbook_url: *recovery
+        - alert: ProjectRestoreTestOverdue
+          expr: |
+            (time() - project2027_backup_last_restore_test_timestamp_seconds{job="node-exporter"} > 31 * 86400)
+            or (project2027_backup_last_restore_failure_timestamp_seconds{job="node-exporter"}
+              > project2027_backup_last_restore_test_timestamp_seconds{job="node-exporter"})
+            or absent(project2027_backup_last_restore_test_timestamp_seconds{job="node-exporter"})
+          for: 15m
+          labels: {severity: warning}
+          annotations:
+            summary: 'Missing, failed or overdue isolated restore test'
+            description: 'Check repository integrity and perform an isolated restore test on the approved Mac.'
+            runbook_url: *recovery

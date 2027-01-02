@@ -379,6 +379,12 @@ alone does not tell you which image is running.
 
 ### Where local data lives
 
+As of 2 January 2027 four claims share the VM disk. A Mac process reads
+the K3s and Grafana SQLite databases via Colima SSH and encrypts a
+[recovery set](../runbooks/disaster-recovery.md) outside the VM. Only
+numeric status returns to node-exporter. Prometheus, Loki and Tempo
+history remains local. See the [storage decision](../decisions/0007-local-recovery.md).
+
 On 29 December 2026 the only StorageClass was the default
 [`local-path`](https://docs.k3s.io/storage). Its provisioner
 `rancher.io/local-path` was Ready on agent 0. No PV, PVC, CSI driver or

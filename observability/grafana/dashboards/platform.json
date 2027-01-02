@@ -1173,6 +1173,80 @@
           "range": true
         }
       ]
+    },
+    {
+      "id": 33,
+      "type": "row",
+      "title": "Recovery · project2027 Mac",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {"x": 0, "y": 62, "w": 24, "h": 1}
+    },
+    {
+      "id": 34,
+      "type": "stat",
+      "title": "Last backup age",
+      "description": "Time since the last completed encrypted snapshot. Target under 24 hours.",
+      "gridPos": {"x": 0, "y": 63, "w": 8, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s", "noValue": "No data", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 86400}, {"color": "red", "value": 129600}]}}, "overrides": []},
+      "options": {"reduceOptions": {"values": false, "calcs": ["lastNotNull"], "fields": ""}, "colorMode": "value", "graphMode": "none", "textMode": "value"},
+      "targets": [{"refId": "A", "expr": "time() - max(project2027_backup_last_success_timestamp_seconds{job=\"node-exporter\"} > 0)", "legendFormat": "Last backup age", "format": "time_series", "instant": true, "range": false}]
+    },
+    {
+      "id": 35,
+      "type": "stat",
+      "title": "Backup duration",
+      "description": "Wall time of the latest backup attempt including SQLite checks.",
+      "gridPos": {"x": 8, "y": 63, "w": 8, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s", "noValue": "No data", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"reduceOptions": {"values": false, "calcs": ["lastNotNull"], "fields": ""}, "colorMode": "value", "graphMode": "none", "textMode": "value"},
+      "targets": [{"refId": "A", "expr": "max(project2027_backup_duration_seconds{job=\"node-exporter\"})", "legendFormat": "Backup duration", "format": "time_series", "instant": true, "range": false}]
+    },
+    {
+      "id": 36,
+      "type": "stat",
+      "title": "Recovery set",
+      "description": "Logical bytes in the last backup before compression and deduplication.",
+      "gridPos": {"x": 16, "y": 63, "w": 8, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "bytes", "noValue": "No data", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"reduceOptions": {"values": false, "calcs": ["lastNotNull"], "fields": ""}, "colorMode": "value", "graphMode": "none", "textMode": "value"},
+      "targets": [{"refId": "A", "expr": "max(project2027_backup_size_bytes{job=\"node-exporter\"})", "legendFormat": "Recovery set", "format": "time_series", "instant": true, "range": false}]
+    },
+    {
+      "id": 37,
+      "type": "stat",
+      "title": "Failed backups",
+      "description": "Cumulative failed attempts recorded on this Mac. Check backup-status after a failure.",
+      "gridPos": {"x": 0, "y": 68, "w": 8, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "noValue": "No data", "color": {"mode": "fixed", "fixedColor": "blue"}}, "overrides": []},
+      "options": {"reduceOptions": {"values": false, "calcs": ["lastNotNull"], "fields": ""}, "colorMode": "value", "graphMode": "none", "textMode": "value"},
+      "targets": [{"refId": "A", "expr": "max(project2027_backup_failures_total{job=\"node-exporter\"})", "legendFormat": "Failed backups", "format": "time_series", "instant": true, "range": false}]
+    },
+    {
+      "id": 38,
+      "type": "stat",
+      "title": "Repository at last probe",
+      "description": "Last host check only. An unavailable Mac cannot publish a fresh result.",
+      "gridPos": {"x": 8, "y": 68, "w": 8, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short", "noValue": "No data", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": null}, {"color": "green", "value": 1}]}, "mappings": [{"type": "value", "options": {"0": {"text": "Unavailable"}, "1": {"text": "Available"}}}]}, "overrides": []},
+      "options": {"reduceOptions": {"values": false, "calcs": ["lastNotNull"], "fields": ""}, "colorMode": "value", "graphMode": "none", "textMode": "value"},
+      "targets": [{"refId": "A", "expr": "min(project2027_backup_repository_available{job=\"node-exporter\"})", "legendFormat": "Repository at last probe", "format": "time_series", "instant": true, "range": false}]
+    },
+    {
+      "id": 39,
+      "type": "stat",
+      "title": "Last restore test age",
+      "description": "Age of the last successful isolated restore. This does not verify a cluster rebuild.",
+      "gridPos": {"x": 16, "y": 68, "w": 8, "h": 5},
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s", "noValue": "No data", "color": {"mode": "thresholds"}, "thresholds": {"mode": "absolute", "steps": [{"color": "green", "value": null}, {"color": "orange", "value": 2592000}, {"color": "red", "value": 2678400}]}}, "overrides": []},
+      "options": {"reduceOptions": {"values": false, "calcs": ["lastNotNull"], "fields": ""}, "colorMode": "value", "graphMode": "none", "textMode": "value"},
+      "targets": [{"refId": "A", "expr": "time() - max(project2027_backup_last_restore_test_timestamp_seconds{job=\"node-exporter\"} > 0)", "legendFormat": "Last restore test age", "format": "time_series", "instant": true, "range": false}]
     }
   ]
 }

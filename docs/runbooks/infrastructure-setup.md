@@ -281,6 +281,16 @@ an existing installation. Run `make tracing-status`, `make monitoring-targets`
 and `make logging-status`. Expect a recent trace, 27 up targets including Sealed Secrets, three healthy
 data sources and continued log ingestion. Preserve the fourth claim on rebuild.
 
+### Protect the completed lab
+
+After all four claims, the sealing registry and lab CA are ready, complete
+[backup setup](disaster-recovery.md#first-setup). Install the pinned
+Restic client, review `make backup-inventory` and obtain approval before
+initialization. For an existing repository use `make backup-status`.
+Create and verify a snapshot, then run `make restore-test`. This checks
+files in isolation. A full rebuild needs separate authorization. The
+LaunchAgent stays disabled until explicitly enabled.
+
 ## 8. Establish an operational baseline
 
 From the same checkout run the [read-only assessment](monitoring.md#incident-response).

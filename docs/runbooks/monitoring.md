@@ -897,6 +897,12 @@ severity or the heartbeat. This replica has ephemeral silence history.
 
 ### Investigate an alert
 
+For ProjectBackupFailed, ProjectBackupOverdue or ProjectRestoreTestOverdue,
+use the [host recovery checks](disaster-recovery.md#diagnosis). Node-exporter
+reads the dedicated textfile directory from its existing read-only mount.
+Run `make backup-status` to refresh after starting the lab. The Recovery row
+in Platform overview covers the last observed host state.
+
 1. Run `make monitoring-status` and `make monitoring-alerts`. Locate the
    alert labels, start time, rule and annotations. Review the same window in
    the [overview](https://grafana.localhost:8443/d/project2027-platform).

@@ -5,6 +5,12 @@ tests:
   - name: Ten-minute load windows, recent OOM, GitOps failure and missing discovery
     interval: 1m
     input_series:
+      - series: 'project2027_backup_last_success_timestamp_seconds{job="node-exporter"}'
+        values: '1+0x30'
+      - series: 'project2027_backup_last_restore_test_timestamp_seconds{job="node-exporter"}'
+        values: '1+0x30'
+      - series: 'project2027_backup_repository_available{job="node-exporter"}'
+        values: '1+0x30'
       - series: 'up{job="monitoring/cert-manager",pod="controller"}'
         values: '1+0x30'
       - series: 'up{job="monitoring/cert-manager",pod="webhook"}'
@@ -160,3 +166,15 @@ tests:
       - expr: count(ALERTS{alertname=~"LabCertificateExpiring|LabCertificateNotReady",alertstate="firing"})
         eval_time: 11m
         exp_samples: [{labels: '{}', value: 2}]
+  - name: Backup repository unavailable with missing success and restore signals
+    interval: 1m
+    input_series:
+      - series: 'project2027_backup_repository_available{job="node-exporter"}'
+        values: '0+0x16 1+0x3'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname=~"ProjectBackup.*|ProjectRestoreTestOverdue",alertstate="firing"})
+        eval_time: 16m
+        exp_samples: [{labels: '{}', value: 3}]
+      - expr: ALERTS{alertname="ProjectBackupFailed",alertstate="firing"}
+        eval_time: 18m
+        exp_samples: []
