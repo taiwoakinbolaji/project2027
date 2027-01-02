@@ -208,6 +208,8 @@ Git restores definitions. Workload data requires separate backups.
 Review the [network dependency matrix](../architecture/kubernetes-cluster.md#network-isolation-and-required-flows)
 before extending the platform. After bootstrap, [verify fresh connections](security-basics.md#platform-network-isolation)
 and keep the operator-owned logging policies ahead of the collectors.
+[Verify Grafana egress](security-basics.md#verify-grafana-egress) after
+all three data sources exist. The temporary client is optional.
 
 ## 5. Bootstrap monitoring
 

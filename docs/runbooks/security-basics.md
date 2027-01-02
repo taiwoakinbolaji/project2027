@@ -989,6 +989,101 @@ Rule out a bad name, empty EndpointSlice, TLS failure or stopped listener
 using the successful Traefik and Prometheus controls. A stale keepalive
 or a port-forward cannot prove isolation.
 
+### Verify Grafana egress
+
+Run the [ingress checks](#stage-and-verify-ingress) first. The second
+change adds egress to the existing grafana policy. On fresh installs the
+final policy arrives before the Deployment. Never remove enforcement to
+create a baseline. Check actual Grafana access with `make monitoring-targets`.
+
+**Optional, explicit approval required.** Grafana lacks a shell. The
+following zsh check reuses the pinned [network client](../../tests/kubernetes/network-client.yaml).
+The Pod gets Grafana's network permissions through the name label. It has
+no instance label, service account token, credentials or mounted data.
+Use it only for readiness and DNS tests. Stop if quotas are tight, any
+selector could adopt it or any admission mutation adds access. Remove
+it immediately after testing. Its 15-minute deadline stops execution,
+but the Pod object still needs cleanup.
+
+```sh
+set -o pipefail
+probe_spec() {
+  ruby -ryaml -rjson -e '
+    o=YAML.safe_load(File.read("tests/kubernetes/network-client.yaml"))
+    o["metadata"]={"generateName"=>"policy-check-", "namespace"=>"monitoring",
+      "labels"=>{"app.kubernetes.io/name"=>"grafana","exercise"=>"policy-check"}}
+    o["spec"].delete("affinity")
+    o["spec"]["activeDeadlineSeconds"]=900
+    puts JSON.generate(o)'
+}
+probe_labels=$(probe_spec | jq '.metadata.labels')
+lab_api -n monitoring get svc,rs,sts,ds -o json | jq -e --argjson labels "$probe_labels" '
+  [.items[] | (.spec.selector.matchLabels // .spec.selector) as $s |
+   select($s!=null and ($s|length)>0 and ($labels|contains($s)))] | length==0'
+lab_api -n monitoring get quota,limitrange
+probe_spec | lab_api -n monitoring create --dry-run=server -f - -o json |
+  jq '[.metadata.labels,.spec.automountServiceAccountToken,.spec.volumes,.spec.activeDeadlineSeconds]'
+```
+
+Require true for the selector check, capacity for one 10m/8Mi request
+and 50m/32Mi limit, only the two expected labels, token mounting false,
+no volumes and a 900-second deadline. Check for expression selectors
+manually if controllers change. Use the generated name and UID for this
+session only.
+
+```sh
+created=$(probe_spec | lab_api -n monitoring create -f - -o json)
+probe=$(jq -er '.metadata.name' <<<"$created")
+probe_uid=$(jq -er '.metadata.uid' <<<"$created")
+lab_api -n monitoring wait --for=condition=Ready "pod/$probe" --timeout=70s
+lab_api -n monitoring get endpointslice -o json |
+  jq -e --arg uid "$probe_uid" 'all(.items[].endpoints[]?;.targetRef.uid!=$uid)'
+```
+
+Require Ready and true. Use fresh processes for each test. On first
+adoption compare before and after the reviewed PR reaches main and the
+monitoring Application syncs. The same client must still be running.
+
+```sh
+dns_ip=$(lab_api -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}')
+lab_api -n monitoring exec "$probe" -- nc -vz -w 3 "$dns_ip" 53
+probe_test() {
+  lab_api -n monitoring exec "$probe" -- sh -ec '
+    nslookup lab-prometheus.monitoring.svc.cluster.local.
+    for target in lab-prometheus.monitoring.svc:9090/-/ready loki.logging.svc:3100/ready tempo.monitoring.svc:3200/ready; do
+      echo "$target"
+      wget -T 4 -qO - "http://$target"
+    done
+    wget -T 4 -O /dev/null http://nginx.platform-lab.svc:80/
+  '
+}
+probe_test
+```
+
+Expect a TCP connection to CoreDNS, a successful DNS lookup and three
+ready responses. Nginx has no ingress isolation. The last request must
+fail at connect time after enforcement, even while
+`nginx_http http://nginx.platform-lab.svc/` returns 200. An expired Pod,
+DNS error, missing executable or HTTP error is inconclusive. Confirm the
+policy includes Egress with `lab_api -n monitoring describe networkpolicy grafana`.
+The client proves selector behaviour. Separately verify real dashboard
+and data source traffic after sync.
+
+```sh
+if [[ "$probe" == policy-check-* && -n "$probe_uid" ]] &&
+  [[ $(lab_api -n monitoring get pod "$probe" -o jsonpath='{.metadata.uid}') == "$probe_uid" ]]; then
+  lab_api -n monitoring delete pod "$probe" --wait --timeout=60s
+  lab_api -n monitoring get pod "$probe" --ignore-not-found -o name
+fi
+```
+
+Expect only the generated Pod deleted and no final name. On an identity
+mismatch stop and investigate. Never delete by the Grafana label.
+To roll back this stage restore the previously reviewed ingress-only
+grafana spec and matching CI expectation through a reviewed PR. This
+reopens outbound traffic and needs explicit approval. Prefer correcting
+a specific missing peer. Verify the three data sources and ingress first.
+
 ### Diagnose and recover networking
 
 | Symptom | Investigation and action |

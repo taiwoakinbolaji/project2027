@@ -23,7 +23,7 @@ metadata:
 spec:
   podSelector:
     matchLabels: {app.kubernetes.io/name: grafana}
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - namespaceSelector:
@@ -33,6 +33,29 @@ spec:
         - podSelector:
             matchLabels: {app.kubernetes.io/name: prometheus}
       ports: [{protocol: TCP, port: 3000}]
+  # No Kubernetes API token, dashboard sidecar or external data source.
+  # Same-namespace Pod selectors stay local. DNS and Loki require both labels.
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports: [{protocol: UDP, port: 53}, {protocol: TCP, port: 53}]
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+      ports: [{protocol: TCP, port: 9090}]
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: logging}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: loki}
+      ports: [{protocol: TCP, port: 3100}]
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: tempo}
+      ports: [{protocol: TCP, port: 3200}]
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

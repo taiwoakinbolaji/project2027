@@ -214,7 +214,7 @@ filtering. Rules describe required paths, including configured but idle ones.
 
 | Source | Destination | Service → backend and purpose | Egress / ingress |
 | --- | --- | --- | --- |
-| Cluster DNS clients | K/DNS | kube-dns 10.43.0.10, UDP and TCP 53, cluster.local | L DNS allowance, other clients open / open |
+| Cluster DNS clients | K/DNS | kube-dns 10.43.0.10, UDP and TCP 53, cluster.local | L and M/grafana DNS allowances, other DNS clients open / open |
 | K/DNS | Node-configured upstream resolvers | UDP/TCP 53 for other zones | open / external |
 | A/server, A/application-controller, Redis install hook, K/DNS, K/traefik, K/metrics-server, K/local-path-provisioner, Operator, M/prometheus, M/kube-state-metrics, M/prometheus-node-exporter proxy, S/sealed-secrets | default/kubernetes | 10.43.0.1:443 → 172.18.0.2:6443, authenticated discovery, watches, delegated auth or reconciliation | open or host / host |
 | API aggregation and proxy | K/metrics-server, S/sealed-secrets | 443 → 10250 for metrics, 8080 → 8080 for certificate and validation | host / open or server Flannel 10.42.0.0/32 |
@@ -230,14 +230,14 @@ filtering. Rules describe required paths, including configured but idle ones.
 | M/prometheus | API server and M/prometheus-node-exporter | direct 6443 and node IP 9100 HTTPS, exporter proxy → loopback 8100 | open / host |
 | M/prometheus | Operator, M/kube-state-metrics, M/prometheus and M/alertmanager reloaders | 8080 metrics on each backend | open / M/prometheus |
 | M/prometheus | M/grafana, M/prometheus, M/alertmanager | 80 → 3000, 9090, 9093 metrics and alerts | open / M/prometheus |
-| M/grafana | M/prometheus | lab-prometheus 9090 data source | open / M/grafana |
-| M/grafana, M/prometheus | L/loki and M/tempo | 3100 and 3200 query and scrape | open / matching M clients |
+| M/grafana | M/prometheus | lab-prometheus 9090 data source | explicit / M/grafana |
+| M/grafana, M/prometheus | L/loki and M/tempo | 3100 and 3200 query and scrape | M/grafana explicit, M/prometheus open / matching M clients |
 | K/traefik | L/alloy | 4318 HTTP traces, 4317 gRPC also permitted by bootstrap | open / K/traefik |
 | L/alloy | L/loki and M/tempo | 3100 log writes, 4317 OTLP spans | explicit / L/alloy |
 | L/loki | L/loki | gRPC 9095, also Service 9096 → 9095 | explicit / L/loki |
 
 **Ownership and limits.** The [monitoring Application](../../observability/prometheus/resources/network.yaml)
-owns monitoring ingress and Tempo's no-egress policy. Its default deny
+owns monitoring ingress, Grafana egress and Tempo's no-egress policy. Its default deny
 covers ordinary Pods, including future ones. Operator-generated Pods use
 the observed Prometheus and Alertmanager labels. One Alertmanager replica
 needs no peer mesh on 9094. The Operator admission webhook is disabled.
@@ -264,6 +264,14 @@ ports use the chart's named container ports. No external Dex, OAuth,
 ApplicationSet webhook traffic or external certificate service is required
 today. The controller still uses the API. Neither named policy ports nor
 authentication by themselves limit outgoing connections.
+
+**Grafana egress.** The existing [Grafana policy](../../observability/prometheus/resources/network.yaml)
+permits only DNS and the three [configured data sources](../../observability/grafana/values.yaml)
+for ordinary Pod traffic. The current install has local authentication,
+mounted dashboards, SQLite, no API token and no discovery sidecars.
+External plugin downloads, OAuth, remote renderers and notification APIs
+would require a separate review. DNS access itself can disclose query names.
+No Pod policy can guarantee isolation from its own node.
 
 **External dependencies.** The active [AppProjects](../../environments/local/projects/)
 use github.com, prometheus-community.github.io, grafana.github.io,
