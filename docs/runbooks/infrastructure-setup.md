@@ -1,10 +1,5 @@
 # Set up the local infrastructure
 
-After logging, tracing and an isolated recovery test, follow the optional
-[security events procedure](security-events.md) for the approved audit
-restart, manual one-node Falco pilot and private dashboard checks.
-Review the failure alerts before rolling out monitoring without sensors.
-
 Use this guide for a fresh checkout or a retained lab. Run commands on an
 Apple Silicon Mac in one zsh terminal, one step at a time. Stop on unexpected
 output. The VM shares four CPUs and 8 GiB RAM across all nodes. Allow for
@@ -192,7 +187,6 @@ of Nginx auto-sync and self-healing. Existing installations also require
 that activation step after a policy merge. Finish with
 [revision and health verification](argocd.md#verify-auto-sync).
 Use [the local environment](../../environments/local/) for registration.
-The development, staging and production directories are reserved for future use.
 On a rebuilt cluster restore the dashboard TLS Secret from the protected
 local files. A normal stop and resume preserves it.
 `make up` provisions the cluster only. After onboarding, use Argo CD as
@@ -297,6 +291,10 @@ files in isolation. A full rebuild needs separate authorization. The
 LaunchAgent stays disabled until explicitly enabled.
 
 ### Verify security events before assessing readiness
+
+This step is optional. It needs logging, tracing and an isolated recovery
+test first, and an approved server restart for auditing. Review the failure
+alerts before rolling out monitoring without sensors.
 
 For the approved pilot follow [security events](security-events.md) in
 order. On a retained cluster begin with `make audit-status` and inspect

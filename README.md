@@ -6,10 +6,6 @@ runs Docker. [K3d](docs/architecture/kubernetes-cluster.md) runs a K3s server
 and two agents on that single host. Both definitions live in
 [infrastructure/local](infrastructure/local/).
 
-The [security events runbook](docs/runbooks/security-events.md) covers
-opt-in K3s auditing, the single-agent Falco pilot and private monitoring.
-The pilot cannot establish independent coverage of all three nodes.
-
 ## Quick start
 
 **New checkout?** Use the [setup guide](docs/runbooks/infrastructure-setup.md)
@@ -47,11 +43,15 @@ listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
 
 | Guide | Responsibility |
 | --- | --- |
+| [Infrastructure setup](docs/runbooks/infrastructure-setup.md) | Install tools and build the complete lab in order |
 | [Make and Bash](docs/runbooks/infrastructure-automation.md) | Targets, safety checks, diagnostics and validation |
 | [Colima](docs/runbooks/colima.md) | VM lifecycle, configuration drift and Docker connectivity |
 | [K3d](docs/runbooks/k3d.md) | Cluster operations, access recovery, verification and rebuilding |
 | [Argo CD](docs/runbooks/argocd.md) | Bootstrap GitOps, inspect Nginx auto-sync and pause or recover delivery |
 | [Health baseline](docs/architecture/kubernetes-cluster.md#initial-health-baseline) | Interpret node capacity, system usage and startup warnings |
+| [Monitoring](docs/runbooks/monitoring.md) | Metrics, dashboards, alerts, logs, traces, incidents and capacity |
+| [TLS](docs/runbooks/tls.md) | Private CA, certificate renewal, trust and recovery |
+| [Security events](docs/runbooks/security-events.md) | Opt-in K3s auditing and the single-node Falco pilot, which cannot cover all three nodes independently |
 | [Workload basics](docs/runbooks/workload-basics.md) | Run the Nginx lab and practise [quota admission](docs/runbooks/workload-basics.md#namespace-governance) and [pod scheduling](docs/runbooks/workload-basics.md#scheduling-lab) |
 | [Networking and ingress](docs/runbooks/workload-basics.md#networking-and-ingress) | Trace [traffic paths](docs/architecture/kubernetes-cluster.md#trace-a-request) through pod IPs, DNS, Services and the local Traefik route |
 | [Backup and recovery](docs/runbooks/disaster-recovery.md) | Encrypted host snapshots, isolated restore checks, retention preview and recovery scenarios |
@@ -59,6 +59,29 @@ listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
 | [Security basics](docs/runbooks/security-basics.md) | Test a namespace reader, Pod Security Admission, traffic isolation and disposable Secrets |
 | [Production readiness](docs/runbooks/security-basics.md#private-production-readiness-review) | Run `make production-readiness` for a private K3s CIS 2.0 review and evidence report on the completed lab. |
 | [Engineering standards](AGENTS.md) and [Git workflow](docs/git-workflow.md) | Maintenance, review and conventional commits |
+
+## How the parts fit together
+
+Each component keeps its settings, operator-applied setup and delivery
+policy in separate places because different identities own them. Start with
+the row for the component you want to change. The linked name opens its runbook.
+
+| Component | Namespace | Delivery | Settings | Applied by the operator | Check |
+| --- | --- | --- | --- | --- | --- |
+| [Argo CD](docs/runbooks/argocd.md) | argocd | Helm, by the operator | [bootstrap/argocd](bootstrap/argocd/) | [Namespace](environments/local/namespaces/argocd/) | `make argocd-status` |
+| [Nginx](docs/runbooks/argocd.md#verify-auto-sync) | platform-lab | [Auto-sync](environments/local/applications/nginx.yaml) | [applications/nginx](applications/nginx/) | [Namespace and quota](environments/local/namespaces/platform-lab/), [access](environments/local/access.yaml) | `make argocd-verify` |
+| [Prometheus, Alertmanager and Grafana](docs/runbooks/monitoring.md) | monitoring | [Auto-sync](environments/local/applications/monitoring.yaml) | [Prometheus](observability/prometheus/), [Grafana](observability/grafana/) | [Namespace and access](environments/local/monitoring/) | `make monitoring-status` |
+| [Loki and Alloy](docs/runbooks/monitoring.md#centralised-logging) | logging | Auto-sync, [Loki](environments/local/applications/loki.yaml) then [Alloy](environments/local/applications/alloy.yaml) | [Loki](observability/loki/), [Alloy](observability/alloy/) | [Namespace, access and network](environments/local/logging/) | `make logging-status` |
+| [Tempo](docs/runbooks/monitoring.md#distributed-tracing) | monitoring | [Auto-sync](environments/local/applications/tempo.yaml) | [observability/tempo](observability/tempo/) | [Monitoring access](environments/local/monitoring/) | `make tracing-status` |
+| [Falco pilot and audit reader](docs/runbooks/security-events.md) | logging | [Manual sync](environments/local/applications/security-events.yaml) | [observability/security](observability/security/) | [K3s audit policy](platform/audit/) | `make security-status` |
+| [Sealed Secrets](docs/runbooks/security-basics.md#sealed-secrets) | sealed-secrets | [Auto-sync](environments/local/applications/sealed-secrets.yaml) | [platform/sealed-secrets](platform/sealed-secrets/) | [Namespace and access](environments/local/sealed-secrets/) | `make sealed-secrets-status` |
+| [cert-manager](docs/runbooks/tls.md) | cert-manager | [Manual sync](environments/local/applications/cert-manager.yaml) | [platform/cert-manager](platform/cert-manager/) | [Namespace, access and issuer](environments/local/cert-manager/) | `make certificate-status` |
+| [HTTPS certificates](docs/runbooks/tls.md#bootstrap-and-sync) | monitoring, argocd | [Manual sync](environments/local/applications/lab-certificates.yaml) | [Certificates](environments/local/cert-manager/certificates/) | Issuer above | `make verify-https` |
+| [Traefik](docs/runbooks/monitoring.md#distributed-tracing) | kube-system | K3s | [traefik.yaml](environments/local/traefik.yaml) | The same file | `make status` |
+
+[AppProjects](environments/local/projects/) limit what each Application may
+deploy. Paths in the Settings column are read live by Argo CD unless the
+Delivery column says otherwise. Plan a reviewed handover before moving them.
 
 ## Implementation status
 
@@ -318,10 +341,10 @@ make install-trivy
 make ci
 ```
 
-Expect 17 standard resources, a skip until the first application chart
-is added, 11 GitOps resources, three lab access objects,
-114 monitoring and bootstrap resources, 17 logging and five Tempo resources, nine mounted dashboards,
-45 project queries, 217 Prometheus rules, rule lifecycle tests and six local routes.
+Expect every Kubeconform summary to report zero invalid, error and skipped
+resources, each Prometheus rule check and test to report `SUCCESS`, and a
+Helm skip until the first application chart is added. The output prints
+current resource, dashboard, query and rule counts.
 The [manifest validator](scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
 It renders Kustomizations in `applications/*/` and `tests/kubernetes/*/`.
@@ -344,13 +367,11 @@ objects Argo CD compares. Review the [shared policies](environments/local/namesp
 separately. K3s supplies the shared Traefik controller. Each application
 owns its route to its own Service.
 
-Helm targets skip Kustomize directories and folders containing only
-`.gitkeep` (Kafka and inference). Remove the placeholder when adding a
-package. The [Argo CD release](bootstrap/argocd/) has a separate bootstrap
+Helm targets skip Kustomize directories. The [Argo CD release](bootstrap/argocd/) has a separate bootstrap
 lifecycle. Storage, networking and security exercises stay under
 [`tests/kubernetes/`](tests/kubernetes/). K3s owns Traefik and both CRD releases
 through its [Helm controller](docs/architecture/kubernetes-cluster.md#packaged-services-and-storage).
-Do not operate those releases with the commands below.
+Never change those releases with the Helm client.
 
 ### Install and validate
 
@@ -414,85 +435,16 @@ Only add custom templates for requirements the upstream chart cannot meet.
   dependency archives stay out of Git. Charts without dependencies need no lock.
 - `values.yaml` supplies defaults when needed. Commit local overrides in
   `values-local.yaml` beside it. The local file wins on matching keys.
-  Use the same files for lint, rendering and release operations. Never
+  Use the same files for lint, rendering and the Application. Never
   commit credentials or use an ad hoc override to change resource ownership.
 
-### Manual release operations
+### Deliver a Helm application
 
-**Future Helm applications only.** Nginx remains under Argo CD. Work in
-the same terminal after the [setup checks](docs/runbooks/infrastructure-setup.md#4-verify-and-recover).
-Select an approved chart with an existing dedicated namespace. Stop on a
-missing chart, failed check or unexpected owner.
-
-```sh
-read -r 'app?Application directory name > '
-chart="applications/$app"
-test -f "$chart/Chart.yaml" && make validate-helm && make render-helm APP="$app"
-overrides=()
-if [[ -f "$chart/values-local.yaml" ]]; then overrides=(-f "$chart/values-local.yaml"); fi
-target=(--kubeconfig "$HOME/.kube/project2027.yaml" --kube-context k3d-project2027 --namespace "$app")
-app_kubectl() { kubectl --kubeconfig "$HOME/.kube/project2027.yaml" --context k3d-project2027 -n "$app" "$@"; }
-app_kubectl get namespace "$app"
-helm list "${target[@]}"
-app_kubectl get deployment,statefulset,service,ingress,pvc
-```
-
-Review all rendered names, namespaces, selectors, images, resource budgets,
-probes, ports and storage against live state, including cluster-scoped objects.
-Check release annotations and ownership before proceeding. Stop on collisions.
-Never use `--take-ownership` or force replacement. Changing immutable selectors,
-Service identity or claim templates can break routing or strand data.
-Migration needs an approved handover, verified backups and a recovery plan.
-Keep a single owner throughout.
-
-For a new release use `install`. For an existing release already owned by
-this chart, select `upgrade` and reset to the reviewed defaults plus local
-overrides. Repeat selection after changing any input.
-
-Preview against the dedicated server without persisting a release. The
-kubectl dry run checks admission for the local render. Expect no ownership
-or validation errors. Review hooks and upgrade-specific templates separately.
-
-```sh
-set -o pipefail
-read -r 'action?Choose install or upgrade > '
-case "$action" in
-  install) operation=(install) ;;
-  upgrade) operation=(upgrade --reset-values) ;;
-  *) echo "Stop and select a valid operation"; unset operation ;;
-esac
-helm "${operation[@]}" "$app" "$chart" "${target[@]}" "${overrides[@]}" --dry-run=server --hide-secret --hide-notes
-make render-helm APP="$app" | app_kubectl apply --dry-run=server --validate=strict -f - -o name
-```
-
-Only after explicit deployment approval, execute the reviewed operation.
-Expect `deployed` and a new revision. Inspect status and history without
-dumping values or manifests.
-
-```sh
-helm "${operation[@]}" "$app" "$chart" "${target[@]}" "${overrides[@]}" --wait --timeout 5m --hide-notes
-helm status "$app" "${target[@]}" -o json | jq '{name,namespace,version,status:.info.status}'
-helm history "$app" "${target[@]}"
-```
-
-On a failed upgrade, inspect events with `app_kubectl get events --sort-by=.lastTimestamp`.
-Choose a known-good revision from history and verify storage and schema
-compatibility. Rollback creates another revision and cannot restore volume
-contents or reverse data migrations. A failed first install has no previous
-revision. Investigate before any removal.
-
-```sh
-read -r 'revision?Known-good revision > '
-helm rollback "$app" "$revision" "${target[@]}" --dry-run=server
-```
-
-After rollback approval, expect a new deployed revision and healthy Pods.
-
-```sh
-helm rollback "$app" "$revision" "${target[@]}" --wait --timeout 5m
-helm history "$app" "${target[@]}"
-app_kubectl get pods,pvc
-```
+Argo CD is the only workload writer. Register a new chart as a
+[reviewed Application](docs/runbooks/argocd.md#ownership-and-recovery) with
+manual sync first. Do not run `helm install`, `helm upgrade` or
+`helm rollback` against an application. Helm directly manages only the
+[Argo CD bootstrap release](bootstrap/argocd/).
 
 ## Local validation
 
@@ -544,22 +496,21 @@ for individual commands, YAML scope and common failures.
 
 ## Directory responsibilities
 
-Empty directories are reserved for planned work. Git retains them via `.gitkeep`.
+Create a directory with its first real file. `infrastructure/aws/` is the
+only reserved placeholder, for the [planned](#planned-work) EKS evaluation.
 
 | Path | Responsibility |
 | --- | --- |
 | `infrastructure/local/` | Define the Colima Docker host and local K3d cluster. |
-| `infrastructure/aws/` | Define AWS infrastructure for EKS with Terraform. |
+| `infrastructure/aws/` | Reserved for AWS infrastructure for EKS with Terraform. |
 | `bootstrap/` | Install the minimum components needed to start GitOps on a new cluster. |
-| [`environments/local/`](environments/local/) | Define namespace governance, Argo CD access, project policy and applications for the local K3d cluster. |
-| `environments/development/`, `environments/staging/`, `environments/production/` | Reserve configuration for future deployment environments. These folders provision no infrastructure. |
-| `platform/` | Hold Sealed Secrets controller values and reserve future service directories. K3s currently manages Traefik. |
+| [`environments/local/`](environments/local/) | Hold what the operator applies to the local cluster: namespaces, access, network policy, AppProjects and Applications. |
+| `platform/` | Configure shared services: cert-manager, Sealed Secrets and K3s API auditing. |
 | `observability/` | Configure metrics, logs, traces, discovery, traffic policy and TLS routes. |
 | `applications/` | Package workloads with Kustomize or [Helm](#helm-packaging), including their Service and Ingress. |
 | `scripts/` | Automate repeatable setup, inspection and maintenance tasks. |
 | `tests/` | Simulate infrastructure operations offline and keep manual Kubernetes exercises separate from platform services. |
 | `docs/architecture/` | Explain system boundaries, dependencies and data flows. |
 | `docs/decisions/` | Record significant choices, alternatives and trade-offs. |
-| `docs/runbooks/` | Give operators tested steps for routine tasks and recovery. |
-| `docs/troubleshooting/` | Connect observed symptoms to diagnostic checks and fixes. |
+| `docs/runbooks/` | Give operators tested steps for routine tasks, troubleshooting and recovery. |
 | `.github/workflows/` | Define GitHub Actions checks for proposed changes. |
