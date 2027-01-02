@@ -1731,8 +1731,10 @@ credentials to trace attributes or print raw events in diagnostics.
 [Inspect encryption status](#inspect-the-security-boundary) separately.
 The single K3s 1.37.4 server uses SQLite and reported encryption disabled.
 Enabling encryption requires separate approval and a maintenance window.
-Protect an offline consistent server database copy, matching server token,
-configuration, any encryption keys and separate workload volume backups.
+Use the [host recovery set](disaster-recovery.md) for an online SQLite
+copy, matching server token, node identities and the Grafana database.
+Keep separate encrypted key archives and protect any future datastore
+encryption keys before changing encryption state.
 Verify restoration first. For this version [K3s documents](https://docs.k3s.io/cli/secrets-encrypt)
 `k3s secrets-encrypt enable`, persisting `--secrets-encryption` on the server
 and restarting it. Plan how to persist that setting in K3d without losing

@@ -2,6 +2,8 @@
 SHELL := /bin/bash
 # Keep lifecycle operations sequential within a single Make invocation.
 .NOTPARALLEL:
+BACKUPS := install-restic backup-inventory backup-init backup backup-list backup-verify backup-status backup-retention backup-schedule restore-test
+.PHONY: $(BACKUPS) validate-backup
 LIFECYCLE := preflight up status down infra-up cluster-create cluster-start cluster-stop kubeconfig cluster-delete
 MANIFESTS := validate-cert-manager cert-manager-bootstrap render-cert-manager certificate-status verify-https pod-security validate-secrets sealed-secrets-crd \
              validate-kubernetes validate-helm render-helm validate-argocd validate-monitoring validate-logging
@@ -24,6 +26,7 @@ help:
 	  'Daily operations' \
 	  '  make up                   Start the lab, creating missing resources' \
 	  '  make status               Check VM, Docker, cluster, API, nodes, pods and storage' \
+	  '  make backup               Capture an encrypted recovery set' \
 	  '  make down                 Stop the cluster and VM, retaining data' \
 	  '' \
 	  'Validation' \
@@ -69,6 +72,18 @@ help-all: help
 	  '  make sealed-secrets-crd   Print the verified upstream CRD for bootstrap' \
 	  '  make sealed-secrets-status Check controller and reconciliation health' \
 	  '' \
+	  'Backup and disaster recovery' \
+	  '  make install-restic       Verify the pinned macOS ARM64 client' \
+	  '  make validate-backup      Test capture and recovery safeguards offline' \
+	  '  make backup-inventory     Inspect datastore, Docker volumes and claims' \
+	  '  make backup-init          Initialize approved storage (requires confirmation)' \
+	  '  make backup-list          List project recovery sets' \
+	  '  make backup-verify        Read and verify all repository data' \
+	  '  make backup-status        Probe the repository and refresh metrics' \
+	  '  make restore-test         Validate an isolated restore (optional SNAPSHOT=full-ID)' \
+	  '  make backup-retention     Preview retention only, no removal' \
+	  '  make backup-schedule      Print a daily LaunchAgent plist (BACKUP_HOUR=3)' \
+	  '' \
 	  'Monitoring' \
 	  '  make validate-monitoring  Check charts, resources, access, dashboards and rules' \
 	  '  make validate-logging     Validate Loki, Alloy, Tempo and ingress telemetry' \
@@ -98,6 +113,12 @@ help-all: help
 	  'Help and documentation' \
 	  '  make help                 Return to the everyday command list' \
 	  '  docs/runbooks/infrastructure-automation.md'
+
+validate-backup:
+	@python3 -IB tests/backup.py
+
+$(BACKUPS):
+	@python3 -IB scripts/backup.py $@
 
 # $@ is the requested target. For example, "make up" runs scripts/infra.sh up.
 # This prepares Colima, K3d and kubectl access. Argo CD has its own release.
@@ -152,7 +173,7 @@ validate-security: check-secrets
 # local script checks, simulated lifecycle tests and hooks. Both work with the VM off.
 ci: check-secrets validate-yaml validate-security
 
-validate-manifests: validate-cert-manager validate-secrets validate-kubernetes validate-helm validate-argocd validate-monitoring validate-logging
+validate-manifests: validate-backup validate-cert-manager validate-secrets validate-kubernetes validate-helm validate-argocd validate-monitoring validate-logging
 
 # validate-yaml already linted the checkout. Standalone Git hooks still run it.
 validate: ci

@@ -29,6 +29,7 @@ checks, Helm previews, advanced operations and recovery.
 | `make preflight` | Check tools, configuration and ownership before starting the lab. |
 | `make up` | Start the lab when you also authorise creating missing resources. For [resume only](docs/runbooks/infrastructure-setup.md#returning-to-a-known-cluster), use the retained cluster procedure. |
 | `make status` | Inspect a running lab without repairing or restarting it. |
+| `make backup` | After [approved setup](docs/runbooks/disaster-recovery.md#first-setup), capture K3s and Grafana online with matching recovery credentials. |
 | `make validate` | Run the full repository checks before committing. No running cluster is needed. Review any formatter edits. |
 | `make down` | Stop the cluster and its VM when finished. The cluster is retained. |
 
@@ -49,6 +50,7 @@ listens on `127.0.0.1:6445` and ingress uses ports 8080 and 8443 on loopback.
 | [Health baseline](docs/architecture/kubernetes-cluster.md#initial-health-baseline) | Interpret node capacity, system usage and startup warnings |
 | [Workload basics](docs/runbooks/workload-basics.md) | Run the Nginx lab and practise [quota admission](docs/runbooks/workload-basics.md#namespace-governance) and [pod scheduling](docs/runbooks/workload-basics.md#scheduling-lab) |
 | [Networking and ingress](docs/runbooks/workload-basics.md#networking-and-ingress) | Trace [traffic paths](docs/architecture/kubernetes-cluster.md#trace-a-request) through pod IPs, DNS, Services and the local Traefik route |
+| [Backup and recovery](docs/runbooks/disaster-recovery.md) | Encrypted host snapshots, isolated restore checks, retention preview and recovery scenarios |
 | [Persistent storage](docs/runbooks/storage-basics.md) | Trace a [node-local volume](docs/architecture/kubernetes-cluster.md#where-local-data-lives), replace a StatefulSet pod and verify a file restore |
 | [Security basics](docs/runbooks/security-basics.md) | Test a namespace reader, Pod Security Admission, traffic isolation and disposable Secrets |
 | [Engineering standards](AGENTS.md) and [Git workflow](docs/git-workflow.md) | Maintenance, review and conventional commits |
@@ -220,7 +222,7 @@ run `make validate` and follow the
 
 ## Planned work
 
-1. Review certificate management for local HTTPS.
+1. Approve independent backup storage and rehearse recovery on an isolated replacement.
 2. Connect approved notification destinations and test restoring data after a rebuild.
 3. Evaluate reusable components on AWS EKS with Terraform. Keep cloud
    identity, networking and cost decisions separate from the local lab.

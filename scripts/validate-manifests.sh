@@ -554,6 +554,10 @@ RUBY
          .spec.storage.volumeClaimTemplate.spec.storageClassName=="local-path" and .spec.scrapeInterval=="30s"
        else true end)) and
     ([.[]|select(.kind=="Ingress")|.spec.rules[].host]|sort)==["alertmanager.localhost","grafana.localhost","prometheus.localhost"] and
+    ([.[]|select(.kind=="DaemonSet" and .metadata.name=="monitoring-prometheus-node-exporter")
+      |.spec.template.spec.containers[]|select(.name=="node-exporter")|.args[]
+      |select(startswith("--collector.textfile.directory="))]
+      ==["--collector.textfile.directory=/host/root/var/lib/project2027-backup"]) and
     ([..|strings|select(startswith("--prometheus-config-reloader="))]|length==1 and all(.[];test("@sha256:[a-f0-9]{64}$"))) and
     ([..|objects|.image? // empty]|length==7 and all(.[];test("@sha256:[a-f0-9]{64}$")))
   ' "$work/resources.json" >/dev/null || die "Review rendered monitoring names, permissions, ingress, images and storage."

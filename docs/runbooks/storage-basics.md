@@ -1,5 +1,8 @@
 # Persistent storage on project2027
 
+For actual workload data follow [backup and disaster recovery](disaster-recovery.md).
+The exercise below covers only a disposable file.
+
 Follow one file from a StatefulSet to the [Colima disk](../architecture/kubernetes-cluster.md#where-local-data-lives).
 Work from the repository root in one dedicated macOS zsh session. Use
 synthetic data only. Stop on any error, unfamiliar resource or identity

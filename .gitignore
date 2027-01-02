@@ -106,3 +106,7 @@ sealed-secrets-key*
 sealed-secrets-backup*
 operator-inputs-*.dmg
 *.sealed-backup
+restic-v1/
+project2027.tar
+.restore-test-*/
+__pycache__/
