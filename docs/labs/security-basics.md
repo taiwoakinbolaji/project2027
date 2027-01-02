@@ -5,16 +5,16 @@ the running platform use [platform security](../runbooks/platform-security.md).
 
 Work in one macOS zsh terminal from the checkout root. Run
 [Select the target](workload-basics.md#select-the-target) first. It defines
-`lab_api`, `workload`, `client`, `governance` and `lesson`. Require `colima-project2027`,
+`lab`, `workload`, `client`, `governance` and `lesson`. Require `colima-project2027`,
 `~/.kube/project2027.yaml`, `k3d-project2027` and three Ready nodes.
 Stop on unexpected results. Read [cleanup](#remove-the-scratch-lab) first.
 
 ```sh
 set -o pipefail
 security=tests/kubernetes/security-basics
-scratch() { lab_api --namespace=security-lab "$@"; }
-lab_api get namespace --show-labels
-lab_api get networkpolicy,resourcequota,limitrange -A
+scratch() { lab --namespace=security-lab "$@"; }
+lab get namespace --show-labels
+lab get networkpolicy,resourcequota,limitrange -A
 ```
 
 The [files](../../tests/kubernetes/security-basics/) have separate lifetimes.
@@ -27,8 +27,8 @@ are needed. The two labs can run independently.
 
 ```sh
 make validate
-lab_api create --dry-run=client --validate=strict -f "$security" -o name
-lab_api create --dry-run=server --validate=strict -f "$security/namespace.yaml"
+lab create --dry-run=client --validate=strict -f "$security" -o name
+lab create --dry-run=server --validate=strict -f "$security/namespace.yaml"
 ```
 
 Expect passing repository checks and seven objects including one Namespace.
@@ -44,7 +44,7 @@ also rewrites the RoleBinding subject. Never persist the substitutions.
 for file in reader deny-ingress allow-ingress client-egress; do
   sed -e 's/namespace: platform-lab$/namespace: default/' \
       -e 's/namespace: security-lab$/namespace: default/' "$security/$file.yaml" |
-    lab_api -n default create --dry-run=server --validate=strict -f - || break
+    lab -n default create --dry-run=server --validate=strict -f - || break
 done
 ```
 
@@ -90,7 +90,7 @@ If `platform-lab` is absent, manually create only its existing Namespace
 definition. Skip creation for your own verified lab. No Pod quota is used.
 
 ```sh
-lab_api create --save-config -f "$governance/namespace.yaml"
+lab create --save-config -f "$governance/namespace.yaml"
 ```
 
 ```sh
@@ -99,7 +99,7 @@ workload get rolebindings -o json |
   jq -r '.items[] | select(.roleRef.kind=="Role" and .roleRef.name=="pod-reader") | .metadata.name'
 workload create --dry-run=server --validate=strict -f "$security/reader.yaml"
 reader() {
-  lab_api --as=system:serviceaccount:platform-lab:platform-reader \
+  lab --as=system:serviceaccount:platform-lab:platform-reader \
     --as-group=system:authenticated --as-group=system:serviceaccounts \
     --as-group=system:serviceaccounts:platform-lab auth can-i "$@"
 }
@@ -190,12 +190,12 @@ only after the absence check above. Keep this terminal open. The recorded
 UID helps prevent changes to a different namespace after a recreation.
 
 ```sh
-scratch_uid=$(lab_api create -f "$security/namespace.yaml" -o jsonpath='{.metadata.uid}')
+scratch_uid=$(lab create -f "$security/namespace.yaml" -o jsonpath='{.metadata.uid}')
 own_scratch() {
   [[ -n "$scratch_uid" ]] &&
-    [[ "$(lab_api get ns security-lab -o jsonpath='{.metadata.uid}')" == "$scratch_uid" ]]
+    [[ "$(lab get ns security-lab -o jsonpath='{.metadata.uid}')" == "$scratch_uid" ]]
 }
-own_scratch && lab_api get namespace security-lab --show-labels
+own_scratch && lab get namespace security-lab --show-labels
 scratch get sa default
 scratch get pod,networkpolicy,resourcequota,limitrange
 ```
@@ -210,7 +210,7 @@ guard against applying these over the live policies.
 
 ```sh
 scratch_budget() {
-  lab_api create --dry-run=client -f "$governance/limitrange.yaml" -f "$governance/resourcequota.yaml" -o json |
+  lab create --dry-run=client -f "$governance/limitrange.yaml" -f "$governance/resourcequota.yaml" -o json |
     jq -s '{apiVersion:"v1",kind:"List",items:map(.metadata.namespace="security-lab" | del(.metadata.labels))}'
 }
 own_scratch && scratch_budget | scratch create --dry-run=server --validate=strict -f -
@@ -223,19 +223,19 @@ Wait for populated usage. Require space for three Pods, requests of
 70m CPU and 48Mi memory, limits of 300m and 128Mi. This fits the six-Pod
 budget of 500m/512Mi requests and 2 CPU/1Gi limits. Defaults only fill
 omitted values. An absent quota on a fresh cluster provides no capacity
-guarantee. Check `lab_api top nodes` for VM pressure as well.
+guarantee. Check `lab top nodes` for VM pressure as well.
 
 ### Reuse hardened Pod specs
 
 ```sh
 policy_server() {
-  lab_api create --dry-run=client -k "$lesson" -o json |
+  lab create --dry-run=client -k "$lesson" -o json |
     jq 'select(.kind=="Deployment" and .metadata.name=="nginx") |
       {apiVersion:"v1",kind:"Pod",metadata:{name:"policy-server",
        labels:{exercise:"policy-server"}},spec:.spec.template.spec}'
 }
 policy_client() {
-  lab_api create --dry-run=client -f "$client" -o json |
+  lab create --dry-run=client -f "$client" -o json |
     jq --arg name "$1" '.metadata={name:$name,labels:{exercise:"policy-client"}} |
       del(.spec.affinity) |
       if $name=="policy-allowed" then .metadata.labels.access="http" else . end'
@@ -282,7 +282,7 @@ exit. Both unsafe variants exist only in a server dry run.
 
 ```sh
 set_level() {
-  own_scratch && lab_api label namespace security-lab --overwrite \
+  own_scratch && lab label namespace security-lab --overwrite \
     "pod-security.kubernetes.io/enforce=$1"
 }
 (
@@ -315,13 +315,13 @@ interruption restore Restricted immediately and verify before proceeding.
 
 ```sh
 set_level restricted
-lab_api get namespace security-lab --show-labels
+lab get namespace security-lab --show-labels
 scratch get pods
 ```
 
 Expect all three modes Restricted and no Pods. If the terminal was lost,
 verify ownership independently before restoring with
-`lab_api label namespace security-lab pod-security.kubernetes.io/enforce=restricted --overwrite`.
+`lab label namespace security-lab pod-security.kubernetes.io/enforce=restricted --overwrite`.
 Never relabel an unfamiliar namespace.
 
 ## Observe network isolation
@@ -338,8 +338,8 @@ IP and port filtering, without application authentication or encryption.
 ```sh
 scratch get pods,networkpolicies
 scratch describe resourcequota lab-budget
-lab_api get namespace kube-system --show-labels
-lab_api -n kube-system get service kube-dns -o json | jq '.spec.selector,.spec.ports'
+lab get namespace kube-system --show-labels
+lab -n kube-system get service kube-dns -o json | jq '.spec.selector,.spec.ports'
 for file in deny-ingress allow-ingress client-egress; do
   scratch create --dry-run=server --validate=strict -f "$security/$file.yaml" || break
 done
@@ -453,7 +453,7 @@ own_scratch && scratch get pod,networkpolicy,resourcequota,limitrange --show-lab
 own_scratch && scratch delete pod policy-allowed policy-control policy-server --ignore-not-found --timeout=90s
 own_scratch && scratch delete networkpolicy client-http-and-dns allow-client-http deny-server-ingress --ignore-not-found
 own_scratch && scratch delete resourcequota/lab-budget limitrange/container-defaults --ignore-not-found
-own_scratch && lab_api api-resources --verbs=list --namespaced -o name |
+own_scratch && lab api-resources --verbs=list --namespaced -o name |
   while read -r kind; do
     scratch get "$kind" -o name || { echo "Inventory failed for $kind"; break; }
   done
@@ -465,12 +465,12 @@ destroys everything inside. Only with explicit approval for this empty
 disposable namespace, run the final block.
 
 ```sh
-own_scratch && lab_api delete namespace security-lab --timeout=120s
-lab_api get namespace security-lab --ignore-not-found -o name
+own_scratch && lab delete namespace security-lab --timeout=120s
+lab get namespace security-lab --ignore-not-found -o name
 make status
 ```
 
 Expect no name and three Ready nodes. If deletion stalls, inspect
-`lab_api describe namespace security-lab` and resolve remaining resources
+`lab describe namespace security-lab` and resolve remaining resources
 without forcing finalizers. This cleanup leaves the independent reader
 unchanged. [Revoke it separately](#revoke-the-reader).

@@ -27,8 +27,8 @@ and [networking](#networking-and-ingress) each start at two healthy replicas.
 ## Select the target
 
 Use the [tested tools and running lab](../runbooks/infrastructure-setup.md#4-verify-and-recover).
-The functions below always select the private client file and context.
-`workload` also fixes the namespace. Repeat this block in any new terminal.
+The [shared helpers](../../scripts/lab-shell.sh) always select the private client file and context.
+`lab` reaches the whole cluster and `workload` also fixes the namespace. Repeat this block in any new terminal.
 
 ```sh
 export KUBECONFIG="$HOME/.kube/project2027.yaml"
@@ -37,10 +37,9 @@ governance=environments/local/platform-lab
 policies=(-f "$governance/namespace.yaml" -f "$governance/limitrange.yaml" -f "$governance/resourcequota.yaml")
 client=tests/kubernetes/network-client.yaml
 selector='app.kubernetes.io/name=nginx,app.kubernetes.io/instance=workload-basics'
-lab_api() { kubectl --kubeconfig="$HOME/.kube/project2027.yaml" --context=k3d-project2027 "$@"; }
-workload() { lab_api --namespace=platform-lab "$@"; }
+source scripts/lab-shell.sh
 make status
-lab_api get namespace platform-lab --ignore-not-found --show-labels
+lab get namespace platform-lab --ignore-not-found --show-labels
 ```
 
 Require engine `colima-project2027`, API `https://127.0.0.1:6445` and three
@@ -105,8 +104,8 @@ directly to the pod's `/` on `http`. Codes 200–399 succeed.
 
 ```sh
 yamllint "$lesson" "$governance" "$client"
-lab_api create --dry-run=client --validate=strict "${policies[@]}" -o name
-lab_api kustomize "$lesson"
+lab create --dry-run=client --validate=strict "${policies[@]}" -o name
+lab kustomize "$lesson"
 workload apply --dry-run=client --validate=strict -k "$lesson" -o name
 workload create --dry-run=client --validate=strict -f "$client" -o name
 ```
@@ -120,7 +119,7 @@ before proceeding.
 
 ```sh
 {
-  lab_api create --dry-run=client "${policies[@]}" -o json
+  lab create --dry-run=client "${policies[@]}" -o json
   workload create --dry-run=client -k "$lesson" -o json
 } |
   jq -se 'map({key:.kind,value:.}) | from_entries |
@@ -153,7 +152,7 @@ resources to pass separately. The temporary client must have a free name
 and room under quota. Stop if it already exists.
 
 ```sh
-lab_api apply --dry-run=server --validate=strict -f "$governance/namespace.yaml"
+lab apply --dry-run=server --validate=strict -f "$governance/namespace.yaml"
 workload apply --dry-run=server --validate=strict -f "$governance/limitrange.yaml" -f "$governance/resourcequota.yaml"
 workload apply --dry-run=server --validate=strict -k "$lesson"
 workload create --dry-run=server --validate=strict -f "$client"
@@ -167,8 +166,8 @@ failure tests and cleanup are separate exercises.
 ```sh
 platform_sample() {
   date -u
-  lab_api top nodes
-  lab_api --namespace=kube-system top pods --sum
+  lab top nodes
+  lab --namespace=kube-system top pods --sum
   colima ssh --profile project2027 -- free -m
 }
 platform_sample
@@ -196,8 +195,8 @@ Confirm the default Traefik class and no other route for this host.
 Dry-run the three Nginx objects before applying them.
 
 ```sh
-lab_api get ingressclass traefik
-lab_api get ingress -A
+lab get ingressclass traefik
+lab get ingress -A
 workload get resourcequota,limitrange,deployment,pod,service
 workload apply --dry-run=server --validate=strict -k "$lesson"
 ```
@@ -265,7 +264,7 @@ Collect the second [platform measurement](#measure-the-platform-before-and-after
 ## Networking and ingress
 
 Follow [target selection](#select-the-target), [validation](#validate-without-deploying)
-and [manual deployment](#deploy-manually) first. Reuse `workload`, `lab_api`,
+and [manual deployment](#deploy-manually) first. Reuse `workload`, `lab`,
 `selector`, `client` and [nginx_endpoints](#inspect-and-reach-the-application)
 in the same terminal. Stop other experiments. Trace the [traffic diagram](../architecture/kubernetes-cluster.md#trace-a-request)
 one hop at a time. The only macOS destinations here are loopback addresses.
@@ -375,7 +374,7 @@ net_http http://nginx/
 net_http http://nginx.platform-lab.svc.cluster.local/
 ```
 
-Check the DNS server against `lab_api -n kube-system get service kube-dns`
+Check the DNS server against `lab -n kube-system get service kube-dns`
 and look for `platform-lab.svc.cluster.local` in the search list. The absolute
 name with a trailing dot should resolve to the Service IP. Both GETs should
 return 200. The short name relies on namespace search. Another namespace
@@ -388,12 +387,12 @@ Reuse Traefik's existing LoadBalancer Service. Inspect the two web ports
 and discover the current HTTP NodePort and first advertised node address.
 
 ```sh
-lab_api -n kube-system get service traefik -o wide
-web_nodeport=$(lab_api -n kube-system get service traefik -o json |
+lab -n kube-system get service traefik -o wide
+web_nodeport=$(lab -n kube-system get service traefik -o json |
   jq -er '.spec.ports[] | select(.name=="web") | .nodePort // empty')
-lb_ip=$(lab_api -n kube-system get service traefik -o json |
+lb_ip=$(lab -n kube-system get service traefik -o json |
   jq -er '.status.loadBalancer.ingress[0].ip // empty')
-lab_api get nodes -o wide
+lab get nodes -o wide
 ```
 
 Confirm the advertised address equals a lab node's InternalIP and the
@@ -477,7 +476,7 @@ the forward to recover. This isolates a missing listener without touching
 | Symptom | Check and recover |
 | --- | --- |
 | Connection refused or timeout | Check [Docker publications and Mac listeners](../runbooks/k3d.md#verify-readiness-and-ingress). Use 127.0.0.1:8080. If forwarding is absent, stop the exercise and investigate the platform. |
-| Correct host still returns 404 | Inspect `workload describe ingress nginx` and `lab_api get ingressclass traefik`. Verify the web entry point, path and Host. Review `workload diff -k "$lesson"` before restoring lab drift. |
+| Correct host still returns 404 | Inspect `workload describe ingress nginx` and `lab get ingressclass traefik`. Verify the web entry point, path and Host. Review `workload diff -k "$lesson"` before restoring lab drift. |
 | 503 or 502/504 | Inspect `nginx_endpoints`, pod readiness and the Service port chain. Empty backends can yield 503. Refused or stalled upstream connections can yield 502/504. Compare direct IP and Service tests before blaming DNS. |
 
 ### Remove network diagnostics
@@ -789,8 +788,8 @@ single independent Nginx pod. Deleting it restores the original workload
 without patching the Deployment. No additional node labels are needed.
 
 ```sh
-lab_api get nodes --show-labels
-lab_api get nodes -o custom-columns='NODE:.metadata.name,HOST:.metadata.labels.kubernetes\.io/hostname,TAINTS:.spec.taints,CORDONED:.spec.unschedulable'
+lab get nodes --show-labels
+lab get nodes -o custom-columns='NODE:.metadata.name,HOST:.metadata.labels.kubernetes\.io/hostname,TAINTS:.spec.taints,CORDONED:.spec.unschedulable'
 workload get pods -o wide
 workload describe resourcequota lab-budget
 host_a=k3d-project2027-agent-0
@@ -883,7 +882,7 @@ then create a trial with an impossible selector. Keep its quota slot free
 before starting.
 
 ```sh
-lab_api get nodes -l kubernetes.io/hostname=absent-workload-lab
+lab get nodes -l kubernetes.io/hostname=absent-workload-lab
 trial_pod | jq '.spec.nodeSelector={"kubernetes.io/hostname":"absent-workload-lab"}' |
   workload create -f -
 observe_trial
@@ -921,16 +920,16 @@ No other experiments or rollouts should be running. Define
 
 ```sh
 make status
-lab_api get pods -A -o wide
-lab_api get nodes -o json | jq -c '.items[] | {
+lab get pods -A -o wide
+lab get nodes -o json | jq -c '.items[] | {
   node:.metadata.name,taints:(.spec.taints // []),cordoned:(.spec.unschedulable // false),
   allocatable:.status.allocatable,conditions:[.status.conditions[] | [.type,.status]]}'
-lab_api describe nodes | sed -n '/^Name:/p; /^Allocated resources:/,/^Events:/p'
-lab_api get deploy,sts,ds -A -o json | jq -c '.items[] | .spec.template.spec as $p |
+lab describe nodes | sed -n '/^Name:/p; /^Allocated resources:/,/^Events:/p'
+lab get deploy,sts,ds -A -o json | jq -c '.items[] | .spec.template.spec as $p |
   {name:.metadata.name,namespace:.metadata.namespace,selector:$p.nodeSelector,affinity:$p.affinity,
    requests:[$p.containers[].resources.requests],tolerations:$p.tolerations,
    spread:$p.topologySpreadConstraints,hostPorts:[$p.containers[].ports[]?.hostPort // empty]}'
-lab_api get pvc -A
+lab get pvc -A
 workload describe resourcequota lab-budget
 platform_sample
 ```
@@ -958,8 +957,8 @@ After preflight, add a new key without overwriting any existing taint.
 If the add fails, stop and leave existing keys alone.
 
 ```sh
-lab_api taint node k3d-project2027-agent-0 lab.project2027.local/placement=trial:PreferNoSchedule
-lab_api get node k3d-project2027-agent-0 -o jsonpath='{.spec.taints}{"\n"}'
+lab taint node k3d-project2027-agent-0 lab.project2027.local/placement=trial:PreferNoSchedule
+lab get node k3d-project2027-agent-0 -o jsonpath='{.spec.taints}{"\n"}'
 ```
 
 Run one ordinary copy and one with a matching toleration, sequentially.
@@ -980,9 +979,9 @@ effect still match your change, then remove only that key and effect.
 Remove any leftover owned trial with `remove_trial`.
 
 ```sh
-lab_api get node k3d-project2027-agent-0 -o jsonpath='{.spec.taints}{"\n"}'
-lab_api taint node k3d-project2027-agent-0 lab.project2027.local/placement:PreferNoSchedule-
-lab_api get node k3d-project2027-agent-0 -o json | jq -e '(.spec.taints // []) == []'
+lab get node k3d-project2027-agent-0 -o jsonpath='{.spec.taints}{"\n"}'
+lab taint node k3d-project2027-agent-0 lab.project2027.local/placement:PreferNoSchedule-
+lab get node k3d-project2027-agent-0 -o json | jq -e '(.spec.taints // []) == []'
 make status
 workload diff -k "$lesson"
 ```
@@ -1003,7 +1002,7 @@ exercise and finish its removal. Complete [taint rollback](#try-a-temporary-soft
 if applicable and remove your placement trial first. Leave unrelated resources untouched.
 
 ```sh
-lab_api get namespace platform-lab --show-labels
+lab get namespace platform-lab --show-labels
 workload get deployment/nginx service/nginx ingress/nginx --ignore-not-found --show-labels
 workload get replicasets,pods --show-labels
 ```
@@ -1041,7 +1040,7 @@ this namespace for the lesson, inventory all listable resource types first.
 deletes retained claims and can trigger permanent data loss.
 
 ```sh
-lab_api api-resources --verbs=list --namespaced -o name |
+lab api-resources --verbs=list --namespaced -o name |
   while read -r kind; do workload get "$kind" -o name || break; done
 ```
 
@@ -1052,12 +1051,12 @@ everything inside it.** After explicit review and approval only, run
 
 ```sh
 remaining=$(workload get pvc,statefulset -o name) && [[ -z "$remaining" ]] &&
-  lab_api delete namespace platform-lab --timeout=120s
-lab_api get namespace platform-lab --ignore-not-found -o name
+  lab delete namespace platform-lab --timeout=120s
+lab get namespace platform-lab --ignore-not-found -o name
 make status
 ```
 
 Expect no namespace and a healthy platform. If deletion stalls, inspect
-`lab_api describe namespace platform-lab` and investigate remaining objects.
+`lab describe namespace platform-lab` and investigate remaining objects.
 Do not force finalizers. Repeat the platform measurement. To rebuild, start with target selection
 and the manual deployment procedure.

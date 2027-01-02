@@ -8,29 +8,28 @@ scans have their own runbooks for [Sealed Secrets](sealed-secrets.md) and
 
 Work in one macOS zsh terminal from the checkout root. Run
 [Select the target](../labs/workload-basics.md#select-the-target) first. It defines
-`lab_api`, `workload`, `client`, `governance` and `lesson`. Require `colima-project2027`,
+`lab`, `lab_docker`, `workload`, `client`, `governance` and `lesson`. Require `colima-project2027`,
 `~/.kube/project2027.yaml`, `k3d-project2027` and three Ready nodes.
 Stop on unexpected results.
 
 ## Inspect the security boundary
 
 ```sh
-lab_api get sa -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,AUTOMOUNT:.automountServiceAccountToken'
-lab_api get roles,rolebindings -A
-lab_api get clusterroles,clusterrolebindings
-lab_api get clusterrolebindings -o json |
+lab get sa -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,AUTOMOUNT:.automountServiceAccountToken'
+lab get roles,rolebindings -A
+lab get clusterroles,clusterrolebindings
+lab get clusterrolebindings -o json |
   jq -r '.items[] | select(.roleRef.name=="cluster-admin") | .metadata.name'
-lab_api get pods -A -o json | jq '.items[] | {
+lab get pods -A -o json | jq '.items[] | {
   pod:.metadata.name,account:.spec.serviceAccountName,auto:.spec.automountServiceAccountToken,
   projected:any(.spec.volumes[]?.projected.sources[]?;has("serviceAccountToken")),
   podSecurity:.spec.securityContext,containers:[.spec.containers[].securityContext]}'
-node_check() { docker --context colima-project2027 "$@"; }
 for node in k3d-project2027-server-0 k3d-project2027-agent-{0,1}; do
   echo "$node"
-  node_check logs "$node" 2>&1 | grep -o 'Starting network policy controller' | sort -u
-  node_check exec "$node" iptables -S FORWARD | grep KUBE-ROUTER
+  lab_docker logs "$node" 2>&1 | grep -o 'Starting network policy controller' | sort -u
+  lab_docker exec "$node" iptables -S FORWARD | grep KUBE-ROUTER
 done
-node_check exec k3d-project2027-server-0 k3s secrets-encrypt status 2>/dev/null |
+lab_docker exec k3d-project2027-server-0 k3s secrets-encrypt status 2>/dev/null |
   grep '^Encryption Status:'
 ```
 
@@ -157,14 +156,14 @@ These are point checks. A passing review does not simulate admission,
 prove a successful reconciliation or exhaust every resource name.
 
 ```sh
-lab_api auth whoami -o json | jq '.status.userInfo | {username,groups}'
-lab_api get clusterroles -o json | jq -r '.items[] |
+lab auth whoami -o json | jq '.status.userInfo | {username,groups}'
+lab get clusterroles -o json | jq -r '.items[] |
   select(.aggregationRule or any(.metadata.labels // {} | keys[]; contains("aggregate-to-"))) |
   .metadata.name'
-lab_api get rolebinding sealed-metrics-auth -n monitoring -o json | jq '{roleRef,subjects}'
-lab_api get role sealed-metrics-auth -n monitoring -o json | jq '.rules'
+lab get rolebinding sealed-metrics-auth -n monitoring -o json | jq '{roleRef,subjects}'
+lab get role sealed-metrics-auth -n monitoring -o json | jq '.rules'
 sealer_can() {
-  lab_api --as=system:serviceaccount:sealed-secrets:sealed-secrets \
+  lab --as=system:serviceaccount:sealed-secrets:sealed-secrets \
     --as-group=system:authenticated --as-group=system:serviceaccounts \
     --as-group=system:serviceaccounts:sealed-secrets auth can-i -n monitoring "$@"
 }
@@ -227,7 +226,7 @@ above excludes security streams. Run `make security-status` and use
 the separate audit queries for API denials.
 
 For denied sync check the three [authority layers](#gitops-authority).
-Compare `lab_api diff -f environments/local/monitoring/access.yaml` for
+Compare `lab diff -f environments/local/monitoring/access.yaml` for
 monitoring drift (0 unchanged, 1 differences, greater than 1 error).
 Use the owning access file for other namespaces. Diff can submit non-persistent
 dry-run requests. Inspect changes before seeking approval. Restore bootstrap
@@ -350,8 +349,8 @@ Treat node access as privileged. Avoid recursive permission fixes on live
 data. Verify a supported migration with backups before narrowing ownership.
 
 ```sh
-lab_api get pvc -A
-lab_api get pv -o json | jq -r '.items[] | select(.spec.storageClassName=="local-path") |
+lab get pvc -A
+lab get pv -o json | jq -r '.items[] | select(.spec.storageClassName=="local-path") |
   [.spec.claimRef.name,.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0],
    (.spec.hostPath.path // .spec.local.path)] | @tsv' |
 while read -r claim node dir; do
@@ -406,9 +405,9 @@ probe_spec() {
     o["metadata"]={"namespace"=>"sealed-secrets","generateName"=>"psa-check-"}
     puts o.to_json'
 }
-probe_spec | lab_api -n sealed-secrets create --dry-run=server --validate=strict -f - -o name
+probe_spec | lab -n sealed-secrets create --dry-run=server --validate=strict -f - -o name
 probe_spec | jq '.spec.containers[0].securityContext.allowPrivilegeEscalation=true' |
-  lab_api -n sealed-secrets create --dry-run=server --validate=strict -f -
+  lab -n sealed-secrets create --dry-run=server --validate=strict -f -
 ```
 
 Expect a Pod name followed by a Forbidden response naming the Restricted
@@ -431,10 +430,10 @@ Expect one node at a time to miss scrapes briefly as the DaemonSet rolls.
 Rendering and admission cannot prove the process needs no additional writes.
 
 ```sh
-lab_api -n argocd get application monitoring -o json |
+lab -n argocd get application monitoring -o json |
   jq '[.status.sync.status,.status.health.status,.status.sync.revisions]'
-lab_api -n monitoring rollout status ds/monitoring-prometheus-node-exporter --timeout=5m
-lab_api -n monitoring get pods -o json |
+lab -n monitoring rollout status ds/monitoring-prometheus-node-exporter --timeout=5m
+lab -n monitoring get pods -o json |
   jq -e '[.items[].spec.containers[]|select(.name=="kube-rbac-proxy")] |
     length==3 and all(.[]; .securityContext.readOnlyRootFilesystem==true)'
 make monitoring-targets
@@ -483,7 +482,7 @@ psa_phase() {
     ' "$file" "$phase") || return 1
     [[ -n "$selected" ]] || continue
     args=("${(@f)selected}")
-    lab_api label namespace "${args[@]}" --dry-run="$mode" -o name || return 1
+    lab label namespace "${args[@]}" --dry-run="$mode" -o name || return 1
   done
 }
 psa_phase observe server
@@ -503,7 +502,7 @@ each stage. This check displays no credential or annotation payload.
 
 ```sh
 check_protection() {
-  lab_api get ns logging monitoring sealed-secrets -o json |
+  lab get ns logging monitoring sealed-secrets -o json |
     jq -e '(.items | length)==3 and all(.items[];
       .metadata.annotations["argocd.argoproj.io/sync-options"]=="Prune=false,Delete=false" and
       (.metadata.name!="sealed-secrets" or .metadata.labels["pod-security.kubernetes.io/enforce"]=="restricted"))'
@@ -515,12 +514,12 @@ make pod-security
 Expect true on both sides of the five names. Review caller warnings and
 test replacement templates before enabling enforcement. Stop on any other
 result. For an authorised repair of missing protections use
-`lab_api label namespace sealed-secrets pod-security.kubernetes.io/enforce=restricted`
-and `lab_api annotate namespace logging monitoring sealed-secrets 'argocd.argoproj.io/sync-options=Prune=false,Delete=false'`.
+`lab label namespace sealed-secrets pod-security.kubernetes.io/enforce=restricted`
+and `lab annotate namespace logging monitoring sealed-secrets 'argocd.argoproj.io/sync-options=Prune=false,Delete=false'`.
 These commands refuse conflicting values. Require `check_protection` to
 return true before continuing. If client-side apply tracking was also lost,
 restore it from the last reviewed full Namespace document with
-`lab_api apply set-last-applied --create-annotation=true -f "$namespace_file"`
+`lab apply set-last-applied --create-annotation=true -f "$namespace_file"`
 where `namespace_file` contains only that one prior Namespace. Expect only
 the tracking annotation to change. Never pass a multi-resource file.
 
@@ -539,9 +538,9 @@ Repeat the previews before changing the K3s minor and review all pins.
 ### Investigate failures
 
 ```sh
-lab_api get events -A --field-selector type=Warning \
+lab get events -A --field-selector type=Warning \
   -o custom-columns='NS:.metadata.namespace,OBJECT:.involvedObject.name,REASON:.reason'
-lab_api get --raw /metrics | grep '^pod_security_'
+lab get --raw /metrics | grep '^pod_security_'
 make status monitoring-targets logging-status tracing-status credentials-status
 ```
 
@@ -575,7 +574,7 @@ path. Never grant root as a workaround. For admission failures fix the
 template first. If emergency restoration is authorised, revert the Git
 policy and restore only the labels changed by this rollout. For example,
 if platform-lab previously had no enforcement labels, preview with
-`lab_api label namespace platform-lab pod-security.kubernetes.io/enforce- pod-security.kubernetes.io/enforce-version- --dry-run=server`
+`lab label namespace platform-lab pod-security.kubernetes.io/enforce- pod-security.kubernetes.io/enforce-version- --dry-run=server`
 then repeat without the dry-run flag only after approval. Keep warnings
 during recovery. Never remove the pre-existing Restricted level on
 sealed-secrets. Recheck policy and application health. Git alone cannot
@@ -593,15 +592,15 @@ see [the manual lab](../labs/security-basics.md#observe-network-isolation).
 
 ```sh
 make status
-lab_api get ns --show-labels
-lab_api get networkpolicy -A
-lab_api get deploy,sts,ds,job,cronjob,pods -A -o wide --show-labels
-lab_api get svc,ingress,ingressroutetcp -A
-lab_api get endpointslices -A -o json | jq -r '.items[] |
+lab get ns --show-labels
+lab get networkpolicy -A
+lab get deploy,sts,ds,job,cronjob,pods -A -o wide --show-labels
+lab get svc,ingress,ingressroutetcp -A
+lab get endpointslices -A -o json | jq -r '.items[] |
   [.metadata.namespace,.metadata.labels["kubernetes.io/service-name"],
    ([.ports[]?.port]|join(",")),([.endpoints[]?|select(.conditions.ready)|.addresses[]]|join(","))]|@tsv'
-lab_api -n monitoring describe networkpolicy
-lab_api -n argocd describe networkpolicy
+lab -n monitoring describe networkpolicy
+lab -n argocd describe networkpolicy
 ```
 
 Require the dedicated API, three Ready nodes and expected names. Match
@@ -622,8 +621,8 @@ new connection. Replies are implicit. A second deny cannot cancel a grant.
 
 ```sh
 make validate
-lab_api apply --dry-run=server --validate=strict -f observability/prometheus/resources/network.yaml -o name
-lab_api -n argocd get applications -o json |
+lab apply --dry-run=server --validate=strict -f observability/prometheus/resources/network.yaml -o name
+lab -n argocd get applications -o json |
   jq -r '.items[]|[.metadata.name,.status.sync.status,.status.health.status,
     (.status.sync.revisions[-1]//.status.sync.revision)]|@tsv'
 make monitoring-targets
@@ -659,15 +658,15 @@ and dry-runs cannot demonstrate packet delivery.
 
 ```sh
 nginx_http() {
-  lab_api -n platform-lab exec deploy/nginx -- curl -sS --noproxy '*' \
+  lab -n platform-lab exec deploy/nginx -- curl -sS --noproxy '*' \
     --connect-timeout 3 --max-time 5 -o /dev/null -w '%{http_code}\n' "$1"
 }
-lab_api -n platform-lab exec deploy/nginx -- nslookup lab-prometheus.monitoring.svc.cluster.local.
+lab -n platform-lab exec deploy/nginx -- nslookup lab-prometheus.monitoring.svc.cluster.local.
 nginx_http http://nginx.platform-lab.svc/
 nginx_http http://monitoring-grafana.monitoring.svc/api/health || echo 'Check expected monitoring denial'
 nginx_http http://argocd-server.argocd.svc/ || echo 'Check expected server denial'
 for pair in server:8083 application-controller:8082 repo-server:8084; do
-  ip=$(lab_api -n argocd get pods -l "app.kubernetes.io/name=argocd-${pair%:*}" \
+  ip=$(lab -n argocd get pods -l "app.kubernetes.io/name=argocd-${pair%:*}" \
     -o jsonpath='{.items[0].status.podIP}') || break
   test -n "$ip" || break
   nginx_http "http://$ip:${pair#*:}/metrics" || echo 'Check expected metrics denial'
@@ -715,11 +714,11 @@ probe_spec() {
     puts JSON.generate(o)'
 }
 probe_labels=$(probe_spec | jq '.metadata.labels')
-lab_api -n monitoring get svc,rs,sts,ds -o json | jq -e --argjson labels "$probe_labels" '
+lab -n monitoring get svc,rs,sts,ds -o json | jq -e --argjson labels "$probe_labels" '
   [.items[] | (.spec.selector.matchLabels // .spec.selector) as $s |
    select($s!=null and ($s|length)>0 and ($labels|contains($s)))] | length==0'
-lab_api -n monitoring get quota,limitrange
-probe_spec | lab_api -n monitoring create --dry-run=server -f - -o json |
+lab -n monitoring get quota,limitrange
+probe_spec | lab -n monitoring create --dry-run=server -f - -o json |
   jq '[.metadata.labels,.spec.automountServiceAccountToken,.spec.volumes,.spec.activeDeadlineSeconds]'
 ```
 
@@ -730,11 +729,11 @@ manually if controllers change. Use the generated name and UID for this
 session only.
 
 ```sh
-created=$(probe_spec | lab_api -n monitoring create -f - -o json)
+created=$(probe_spec | lab -n monitoring create -f - -o json)
 probe=$(jq -er '.metadata.name' <<<"$created")
 probe_uid=$(jq -er '.metadata.uid' <<<"$created")
-lab_api -n monitoring wait --for=condition=Ready "pod/$probe" --timeout=70s
-lab_api -n monitoring get endpointslice -o json |
+lab -n monitoring wait --for=condition=Ready "pod/$probe" --timeout=70s
+lab -n monitoring get endpointslice -o json |
   jq -e --arg uid "$probe_uid" 'all(.items[].endpoints[]?;.targetRef.uid!=$uid)'
 ```
 
@@ -743,10 +742,10 @@ adoption compare before and after the reviewed PR reaches main and the
 monitoring Application syncs. The same client must still be running.
 
 ```sh
-dns_ip=$(lab_api -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}')
-lab_api -n monitoring exec "$probe" -- nc -vz -w 3 "$dns_ip" 53
+dns_ip=$(lab -n kube-system get svc kube-dns -o jsonpath='{.spec.clusterIP}')
+lab -n monitoring exec "$probe" -- nc -vz -w 3 "$dns_ip" 53
 probe_test() {
-  lab_api -n monitoring exec "$probe" -- sh -ec '
+  lab -n monitoring exec "$probe" -- sh -ec '
     nslookup lab-prometheus.monitoring.svc.cluster.local.
     for target in lab-prometheus.monitoring.svc:9090/-/ready loki.logging.svc:3100/ready tempo.monitoring.svc:3200/ready; do
       echo "$target"
@@ -763,15 +762,15 @@ ready responses. Nginx has no ingress isolation. The last request must
 fail at connect time after enforcement, even while
 `nginx_http http://nginx.platform-lab.svc/` returns 200. An expired Pod,
 DNS error, missing executable or HTTP error is inconclusive. Confirm the
-policy includes Egress with `lab_api -n monitoring describe networkpolicy grafana`.
+policy includes Egress with `lab -n monitoring describe networkpolicy grafana`.
 The client proves selector behaviour. Separately verify real dashboard
 and data source traffic after sync.
 
 ```sh
 if [[ "$probe" == policy-check-* && -n "$probe_uid" ]] &&
-  [[ $(lab_api -n monitoring get pod "$probe" -o jsonpath='{.metadata.uid}') == "$probe_uid" ]]; then
-  lab_api -n monitoring delete pod "$probe" --wait --timeout=60s
-  lab_api -n monitoring get pod "$probe" --ignore-not-found -o name
+  [[ $(lab -n monitoring get pod "$probe" -o jsonpath='{.metadata.uid}') == "$probe_uid" ]]; then
+  lab -n monitoring delete pod "$probe" --wait --timeout=60s
+  lab -n monitoring get pod "$probe" --ignore-not-found -o name
 fi
 ```
 
@@ -793,7 +792,7 @@ a specific missing peer. Verify the three data sources and ingress first.
 | Traefik 504 or GitOps comparison failure | Check route, upstream port and Traefik labels. Inspect Application condition types and compared revision with `make argocd-status`. Check controller → repo server 8081, Redis 6379, DNS and outbound HTTPS including redirects. |
 | Missing scrape, logs or traces | Use [collection troubleshooting](monitoring.md#troubleshoot-collection), `make monitoring-targets logging-status tracing-status` and `make monitoring-diagnose`. Compare actual endpoints with the matrix, especially Alloy → Loki 3100 and Alloy → Tempo 4317. Check `up == 0`, Loki errors and recent ingress spans. |
 
-Run `lab_api get events -A --field-selector type=Warning` locally and
+Run `lab get events -A --field-selector type=Warning` locally and
 redact sensitive details. A dropped packet need not generate an event.
 No per-flow or per-policy drop telemetry is assumed.
 

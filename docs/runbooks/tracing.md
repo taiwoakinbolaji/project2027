@@ -72,12 +72,12 @@ make validate
 make status
 make logging-status
 make monitoring-resources
-a get applications
-m get networkpolicy
-m get sts,svc,pvc
-k -n kube-system get helmchart traefik
-k -n kube-system get helmchartconfig traefik --ignore-not-found
-k apply --dry-run=server -f environments/local/traefik.yaml
+argo get applications
+mon get networkpolicy
+mon get sts,svc,pvc
+lab -n kube-system get helmchart traefik
+lab -n kube-system get helmchartconfig traefik --ignore-not-found
+lab apply --dry-run=server -f environments/local/traefik.yaml
 ```
 
 Expect healthy logging, working local-path storage, no conflicting Tempo
@@ -91,11 +91,11 @@ For a private repo configure [read access](argocd.md#local-dashboard-and-reposit
 for project tempo too.
 
 ```sh
-k diff -f environments/local/monitoring/access.yaml
-k diff -f environments/local/logging/network.yaml
-k apply -f environments/local/monitoring/access.yaml
-k apply -f environments/local/logging/network.yaml
-a apply -f environments/local/projects/tempo.yaml
+lab diff -f environments/local/monitoring/access.yaml
+lab diff -f environments/local/logging/network.yaml
+lab apply -f environments/local/monitoring/access.yaml
+lab apply -f environments/local/logging/network.yaml
+argo apply -f environments/local/projects/tempo.yaml
 preview_logging tempo
 inspect_logging tempo
 ```
@@ -108,14 +108,14 @@ and StatefulSet), no pruning or shared resources. Verify the [pin](../../environ
 main SHA and destination before enabling reconciliation.
 
 ```sh
-a apply -f environments/local/applications/tempo.yaml
-a wait --for=jsonpath='{.status.sync.status}'=Synced application/tempo --timeout=5m
-m rollout status sts/tempo --timeout=5m
-a wait --for=jsonpath='{.status.health.status}'=Healthy application/tempo --timeout=5m
-m get pod/tempo-0 pvc/storage-tempo-0
-l rollout status ds/alloy --timeout=5m
-l get svc alloy
-l get endpointslices -l kubernetes.io/service-name=alloy
+argo apply -f environments/local/applications/tempo.yaml
+argo wait --for=jsonpath='{.status.sync.status}'=Synced application/tempo --timeout=5m
+mon rollout status sts/tempo --timeout=5m
+argo wait --for=jsonpath='{.status.health.status}'=Healthy application/tempo --timeout=5m
+mon get pod/tempo-0 pvc/storage-tempo-0
+logging rollout status ds/alloy --timeout=5m
+logging get svc alloy
+logging get endpointslices -l kubernetes.io/service-name=alloy
 make monitoring-targets
 ```
 
@@ -124,11 +124,11 @@ endpoints and both OTLP ports. Allow two scrapes for [full coverage](monitoring.
 and all three Grafana connections. Enable the real producer last.
 
 ```sh
-k apply -f environments/local/traefik.yaml
-k -n kube-system get jobs -l helmcharts.helm.cattle.io/chart=traefik
-k -n kube-system get deploy traefik -o json | jq -e '
+lab apply -f environments/local/traefik.yaml
+lab -n kube-system get jobs -l helmcharts.helm.cattle.io/chart=traefik
+lab -n kube-system get deploy traefik -o json | jq -e '
   .spec.template.spec.containers[0].args | index("--tracing.otlp.http.endpoint=http://alloy.logging.svc:4318/v1/traces") != null'
-k -n kube-system rollout status deploy/traefik --timeout=5m
+lab -n kube-system rollout status deploy/traefik --timeout=5m
 ```
 
 Wait for the K3s Helm job and repeat the argument check until true before
@@ -180,10 +180,10 @@ is needed.
 ```sh
 make monitoring-diagnose
 inspect_logging tempo
-m describe pvc storage-tempo-0
-m get configmap tempo -o jsonpath='{.data.tempo\.yaml}'
-l get ds alloy
-k -n kube-system get deploy traefik
+mon describe pvc storage-tempo-0
+mon get configmap tempo -o jsonpath='{.data.tempo\.yaml}'
+logging get ds alloy
+lab -n kube-system get deploy traefik
 ```
 
 Expect healthy revisions, a mounted claim and both retention settings at
@@ -236,10 +236,10 @@ controller or touching the K3s HelmChart. Review live settings first and
 use only when this file owns the entire override.
 
 ```sh
-k -n kube-system get helmchartconfig traefik -o name
-k -n kube-system patch helmchartconfig traefik --type=merge \
+lab -n kube-system get helmchartconfig traefik -o name
+lab -n kube-system patch helmchartconfig traefik --type=merge \
   -p '{"spec":{"valuesContent":"tracing:\n  otlp:\n    enabled: false\naccessLog:\n  enabled: false\n"}}'
-k -n kube-system rollout status deployment/traefik --timeout=5m
+lab -n kube-system rollout status deployment/traefik --timeout=5m
 ```
 
 Wait for the new Helm job, confirm the exporter flag is gone and repeat

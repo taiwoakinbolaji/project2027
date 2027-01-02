@@ -52,14 +52,14 @@ rollback also requires reapplying the reviewed policy.
 
 ## Check the target and install
 
-Complete [setup](infrastructure-setup.md) first. Define these helpers in
-each new terminal before using `lab`, `argo` or `release`. The
+Complete [setup](infrastructure-setup.md) first. Load the
+[shared helpers](../../scripts/lab-shell.sh) in each new terminal before
+using `lab`, `argo` or `release`. The
 [sign-in instructions](#sign-in) work without them.
 
 ```sh
 export KUBECONFIG="$HOME/.kube/project2027.yaml"
-lab() { kubectl --kubeconfig="$HOME/.kube/project2027.yaml" --context=k3d-project2027 "$@"; }
-argo() { lab -n argocd "$@"; }
+source scripts/lab-shell.sh
 release() { helm --kubeconfig="$HOME/.kube/project2027.yaml" --kube-context k3d-project2027 -n argocd "$@"; }
 make preflight
 make status

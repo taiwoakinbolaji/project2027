@@ -9,8 +9,8 @@ synthetic data only. Stop on any error, unfamiliar resource or identity
 change. All provisioning, writes, replacements and cleanup are manual.
 
 Run [Select the target](workload-basics.md#select-the-target) first. This
-defines `lab_api` for the dedicated kubeconfig and context, `workload` for
-`platform-lab` and `governance` for shared policies. Require a passing
+loads `lab` for the dedicated kubeconfig and context, `workload` for
+`platform-lab`, `lab_docker` for the Colima engine and `governance` for shared policies. Require a passing
 `make status` on `colima-project2027`. Never switch the global context.
 
 ```sh
@@ -18,7 +18,6 @@ set -o pipefail
 storage=tests/kubernetes/storage-basics
 pod=storage-demo-0
 claim=data-storage-demo-0
-node_docker() { docker --context colima-project2027 "$@"; }
 command -v shasum
 ```
 
@@ -29,16 +28,16 @@ Expect a path to the Mac checksum utility. Use the
 ## Inspect the storage stack
 
 ```sh
-lab_api get storageclass
-lab_api get storageclass local-path -o json |
+lab get storageclass
+lab get storageclass local-path -o json |
   jq '{provisioner,volumeBindingMode,reclaimPolicy,allowVolumeExpansion}'
-lab_api get pv
-lab_api get pvc -A
-lab_api get csidrivers
-lab_api api-resources --api-group=snapshot.storage.k8s.io
-lab_api -n kube-system get deployment local-path-provisioner -o wide
-lab_api -n kube-system get pods -l app=local-path-provisioner -o wide
-base=$(lab_api -n kube-system get cm local-path-config -o json |
+lab get pv
+lab get pvc -A
+lab get csidrivers
+lab api-resources --api-group=snapshot.storage.k8s.io
+lab -n kube-system get deployment local-path-provisioner -o wide
+lab -n kube-system get pods -l app=local-path-provisioner -o wide
+base=$(lab -n kube-system get cm local-path-config -o json |
   jq -er '.data["config.json"] | fromjson | .nodePathMap[] |
     select(.node=="DEFAULT_PATH_FOR_NON_LISTED_NODES") | .paths[0]')
 echo "$base"
@@ -52,16 +51,16 @@ provisioner replica. Compare its image and configured fallback path with
 A node-specific override takes precedence. The bound PV is authoritative.
 
 ```sh
-node_docker info --format '{{.Name}} {{.DockerRootDir}}'
+lab_docker info --format '{{.Name}} {{.DockerRootDir}}'
 storage_mount() {
-  node_docker inspect "$1" | jq -e --arg dir "$2" '.[0].Mounts |
+  lab_docker inspect "$1" | jq -e --arg dir "$2" '.[0].Mounts |
     map(select(.Destination as $d | $dir==$d or ($dir|startswith($d+"/")))) |
     max_by(.Destination|length) | select(.!=null) | {Type,Destination,Source,RW}'
 }
 for node in k3d-project2027-server-0 k3d-project2027-agent-{0,1}; do
   echo "$node"
   storage_mount "$node" "$base"
-  node_docker exec "$node" sh -c 'if test -d "$1"; then ls -ld "$1"; else echo "Base absent"; fi; df -h "${1%/*}"' sh "$base"
+  lab_docker exec "$node" sh -c 'if test -d "$1"; then ls -ld "$1"; else echo "Base absent"; fi; df -h "${1%/*}"' sh "$base"
 done
 colima ssh --profile project2027 -- df -h /var/lib/docker
 ```
@@ -76,7 +75,7 @@ edit the Docker volume or run the provisioner's teardown script.
 
 ```sh
 yamllint "$storage"
-lab_api kustomize "$storage"
+lab kustomize "$storage"
 workload apply --dry-run=client --validate=strict -k "$storage" -o name
 ```
 
@@ -106,9 +105,9 @@ schema and admission check in that case only, change the namespace in a
 stream. **Keep the server dry-run flag. Never deploy this stream.**
 
 ```sh
-lab_api kustomize "$storage" |
+lab kustomize "$storage" |
   sed 's/^  namespace: platform-lab$/  namespace: default/' |
-  lab_api --namespace=default create --dry-run=server --validate=strict -f -
+  lab --namespace=default create --dry-run=server --validate=strict -f -
 ```
 
 Both objects, their representative pod and claim, and the optional
@@ -165,12 +164,12 @@ workload events --for "persistentvolumeclaim/$claim"
 workload events --for "pod/$pod"
 pv=$(workload get pvc "$claim" -o json | jq -er 'select(.status.phase=="Bound") | .spec.volumeName')
 node=$(workload get pod "$pod" -o json | jq -er '.spec.nodeName')
-lab_api get pv "${pv:?Claim not bound}" -o json |
+lab get pv "${pv:?Claim not bound}" -o json |
   jq '{claim:.spec.claimRef.name,capacity:.spec.capacity,policy:.spec.persistentVolumeReclaimPolicy,
        nodeAffinity:.spec.nodeAffinity,path:(.spec.hostPath.path // .spec.local.path)}'
-volume_dir=$(lab_api get pv "$pv" -o json | jq -er '.spec.hostPath.path // .spec.local.path')
+volume_dir=$(lab get pv "$pv" -o json | jq -er '.spec.hostPath.path // .spec.local.path')
 storage_mount "${node:?Pod not scheduled}" "${volume_dir:?Missing path}"
-node_docker exec "$node" ls -ld "$volume_dir"
+lab_docker exec "$node" ls -ld "$volume_dir"
 workload exec "$pod" -- df -h /data
 ```
 
@@ -199,7 +198,7 @@ owned_pod_uid() {
 binding() {
   workload get pvc "$claim" -o json |
     jq -er 'select(.status.phase=="Bound") | [.metadata.uid,.spec.volumeName] | @tsv' || return 1
-  lab_api get pv "$pv" -o json |
+  lab get pv "$pv" -o json |
     jq -er 'select(.status.phase=="Bound") | [.metadata.uid,.spec.claimRef.uid] | @tsv'
 }
 old_uid=$(owned_pod_uid)
@@ -361,7 +360,7 @@ demo_spec | jq --arg id "${scratch:?}" '{apiVersion:"v1",kind:"Pod",
 workload wait --for=condition=Ready "pod/$scratch" --timeout=180s
 scratch_pv=$(workload get pvc "$scratch" -o json | jq -er --arg uid "${scratch_uid:?}" '
   select(.metadata.uid==$uid and .status.phase=="Bound") | .spec.volumeName')
-lab_api get pv "${scratch_pv:?}"
+lab get pv "${scratch_pv:?}"
 ```
 
 Expect a new PV with reclaim policy `Delete`. Check that its claim is
@@ -377,14 +376,14 @@ to `Delete` while still Bound to allow normal cleanup.
 ```sh
 scratch_policy() {
   [[ "$scratch" == storage-scratch-* && "$scratch_pv" != "${pv:?}" ]] || return 1
-  lab_api patch pv "${scratch_pv:?}" --type=json -p="$(jq -cn \
+  lab patch pv "${scratch_pv:?}" --type=json -p="$(jq -cn \
     --arg uid "${scratch_uid:?}" --arg old "$1" --arg new "$2" '[
     {op:"test",path:"/spec/claimRef/uid",value:$uid},
     {op:"test",path:"/spec/persistentVolumeReclaimPolicy",value:$old},
     {op:"replace",path:"/spec/persistentVolumeReclaimPolicy",value:$new}]')"
 }
-scratch_policy Delete Retain && lab_api get pv "$scratch_pv"
-scratch_policy Retain Delete && lab_api get pv "$scratch_pv"
+scratch_policy Delete Retain && lab get pv "$scratch_pv"
+scratch_policy Retain Delete && lab get pv "$scratch_pv"
 ```
 
 Changing the policy alone does not release a claim. Releasing under
@@ -401,7 +400,7 @@ Only run it after explicitly authorising disposal of this new pair.
 
 ```sh
 workload get "pod/${scratch:?}" "pvc/$scratch" --show-labels
-lab_api get pv "${scratch_pv:?}"
+lab get pv "${scratch_pv:?}"
 ```
 
 ```sh
@@ -411,14 +410,14 @@ lab_api get pv "${scratch_pv:?}"
   workload get pod "$scratch" -o json | jq -e --arg id "$scratch" '
     .metadata.labels.exercise=="storage-scratch" and
     any(.spec.volumes[]; .persistentVolumeClaim.claimName==$id)'
-  lab_api get pv "$scratch_pv" -o json | jq -e --arg uid "${scratch_uid:?}" '
+  lab get pv "$scratch_pv" -o json | jq -e --arg uid "${scratch_uid:?}" '
     .spec.claimRef.uid==$uid and .spec.persistentVolumeReclaimPolicy=="Delete"'
   workload delete pod "$scratch" --timeout=120s
   workload get pvc "$scratch" -o json | jq -e --arg uid "$scratch_uid" '
     .metadata.uid==$uid and .metadata.labels.exercise=="storage-scratch"'
   workload delete pvc "$scratch" --interactive --timeout=120s
 )
-lab_api get pv "$scratch_pv" --ignore-not-found -o name
+lab get pv "$scratch_pv" --ignore-not-found -o name
 workload get pvc "$claim" -o wide
 ```
 
@@ -432,7 +431,7 @@ directly, remove finalizers or erase a directory.
 | --- | --- |
 | No pod or PVC | `workload describe sts storage-demo` and `workload events --types=Warning` show controller or quota errors. Check namespace and admission headroom, then retry the rollout check. |
 | Pending claim | Inspect `workload describe pvc "$claim"` and `workload describe pod "$pod"`. A missing consumer explains initial delay. Resolve scheduling constraints or insufficient CPU and memory before blaming storage. |
-| Provisioning or mount failure | Use `lab_api -n kube-system events --types=Warning` and repeat storage discovery. Check helper errors, selected node, free disk and provisioner readiness. Keep logs private. |
+| Provisioning or mount failure | Use `lab -n kube-system events --types=Warning` and repeat storage discovery. Check helper errors, selected node, free disk and provisioner readiness. Keep logs private. |
 | Pod Running but unready | Run `workload exec "$pod" -- id` and `workload exec "$pod" -- ls -ld /data`. Check non-root write permission and the mounted claim. Do not make the pod privileged or change system permissions. |
-| Volume node affinity conflict | Compare the PV hostname with `lab_api get nodes -o wide`. Recover the original node and disk if possible. Otherwise verify a separate backup before planning a fresh volume and restore. |
+| Volume node affinity conflict | Compare the PV hostname with `lab get nodes -o wide`. Recover the original node and disk if possible. Otherwise verify a separate backup before planning a fresh volume and restore. |
 | File missing or checksum mismatch | Stop writes. Compare pod ownership, claim UID, PV identity, path and saved hash. Restore to a different filename only after the Mac copy verifies. |

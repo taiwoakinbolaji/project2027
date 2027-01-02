@@ -16,8 +16,13 @@ in each new lab terminal. Run `make help` for everyday commands.
 
 ```sh
 export KUBECONFIG="$HOME/.kube/project2027.yaml"
+source scripts/lab-shell.sh
 make help
 ```
+
+The [shared helpers](scripts/lab-shell.sh) are the short commands every runbook
+uses: `lab` for the cluster, `argo`, `mon`, `logging`, `sealed` and `workload`
+for one namespace each, and `lab_docker` for the Colima engine.
 
 ### Everyday commands
 

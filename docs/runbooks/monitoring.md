@@ -113,21 +113,21 @@ run `make validate` and follow the
 
 ## First installation
 
-Use zsh or Bash. Confirm the dedicated target, chart checks and local utilities.
+Use zsh or Bash at the checkout root. The [shared helpers](../../scripts/lab-shell.sh)
+define `lab`, `argo` and `mon`. Confirm the dedicated target, chart checks and
+local utilities.
 
 ```sh
 set -o pipefail
-k() { kubectl --kubeconfig="$HOME/.kube/project2027.yaml" --context=k3d-project2027 "$@"; }
-m() { k -n monitoring "$@"; }
-a() { k -n argocd "$@"; }
+source scripts/lab-shell.sh
 command -v htpasswd openssl
 make status
 make argocd-status
-k get sc local-path
-k get crds -o name | grep monitoring.coreos.com
-k get ns monitoring --ignore-not-found
-k get pvc,ingress -A
-a get appprojects,applications
+lab get sc local-path
+lab get crds -o name | grep monitoring.coreos.com
+lab get ns monitoring --ignore-not-found
+lab get pvc,ingress -A
+argo get appprojects,applications
 make validate-argocd validate-monitoring
 ```
 
@@ -149,8 +149,8 @@ A diff exit of 1 means changes, higher means an error.
 ```sh
 crds=$(mktemp)
 make -s monitoring-crds > "$crds"
-k apply --dry-run=server --server-side --field-manager=project2027-crds --validate=strict -f "$crds"
-k diff --server-side --field-manager=project2027-crds -f "$crds"
+lab apply --dry-run=server --server-side --field-manager=project2027-crds --validate=strict -f "$crds"
+lab diff --server-side --field-manager=project2027-crds -f "$crds"
 ```
 
 After reviewing the additions, install the definitions first. Wait for API
@@ -158,9 +158,9 @@ discovery before installing the scoped [permissions](../../environments/local/mo
 and private inputs. The Grafana claim waits for its first consumer.
 
 ```sh
-k apply --server-side --field-manager=project2027-crds -f "$crds"
-k wait --for=condition=Established --timeout=90s -f "$crds"
-k apply -f environments/local/monitoring/namespace.yaml
+lab apply --server-side --field-manager=project2027-crds -f "$crds"
+lab wait --for=condition=Established --timeout=90s -f "$crds"
+lab apply -f environments/local/monitoring/namespace.yaml
 ```
 
 **Stop before continuing.** Restore the protected local monitoring directory.
@@ -171,12 +171,12 @@ or a new password cannot recover the existing login. For an independent lab
 follow the resealing procedure before registering monitoring.
 
 ```sh
-k apply -f environments/local/monitoring/access.yaml
+lab apply -f environments/local/monitoring/access.yaml
 make monitoring-init
-m get pvc
+mon get pvc
 make argocd-upgrade
 make argocd-status
-a apply -f environments/local/projects/monitoring.yaml
+argo apply -f environments/local/projects/monitoring.yaml
 ```
 
 Before registering monitoring complete [certificate installation](tls.md#installation)
@@ -197,9 +197,9 @@ resource list and the Argo CD diff. Expect only new namespaced objects in
 monitoring, one protected SealedSecret, no conflicting owners, plaintext Secrets, RBAC or deletion requests.
 
 ```sh
-k patch --local -f environments/local/applications/monitoring.yaml --type=merge \
-  -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}' -o yaml | a create -f -
-a get application monitoring -o json | jq '.status | {sync,conditions,resources}'
+lab patch --local -f environments/local/applications/monitoring.yaml --type=merge \
+  -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}' -o yaml | argo create -f -
+argo get application monitoring -o json | jq '.status | {sync,conditions,resources}'
 ```
 
 If the comparison is clean apart from missing new resources, activate the
@@ -209,7 +209,7 @@ renders the stack and routes. The Operator creates both StatefulSets.
 Never run Helm install for this stack.
 
 ```sh
-a apply -f environments/local/applications/monitoring.yaml
+argo apply -f environments/local/applications/monitoring.yaml
 make monitoring-status
 make argocd-verify
 ```
@@ -269,8 +269,8 @@ Reuse the functions from [first installation](#first-installation).
 
 ```sh
 make status
-m get deploy monitoring-grafana
-m get pvc grafana-data
+mon get deploy monitoring-grafana
+mon get pvc grafana-data
 curl -q --noproxy '*' --cacert "$HOME/.config/project2027/project2027-ca.crt" -fsS \
   https://grafana.localhost:8443/api/health | jq -e '.database=="ok"'
 ```
@@ -462,10 +462,10 @@ claim. Check [backups](#upgrade-and-recover) before maintenance.
    revision, the deployment, both providers and the live JSON.
    ```sh
    make monitoring-status
-   m rollout status deployment/monitoring-grafana --timeout=180s
-   m get cm monitoring-grafana -o json | jq -r '.data["dashboardproviders.yaml"]'
-   m get cm project2027-grafana -o json | jq -r '.data[] | fromjson | .uid'
-   m logs deploy/monitoring-grafana -c grafana --since=10m | grep -i provisioning
+   mon rollout status deployment/monitoring-grafana --timeout=180s
+   mon get cm monitoring-grafana -o json | jq -r '.data["dashboardproviders.yaml"]'
+   mon get cm project2027-grafana -o json | jq -r '.data[] | fromjson | .uid'
+   mon logs deploy/monitoring-grafana -c grafana --since=10m | grep -i provisioning
    make monitoring-resources
    ```
    Expect Synced/Healthy on merged main, Ready Grafana, both paths,
@@ -475,8 +475,8 @@ claim. Check [backups](#upgrade-and-recover) before maintenance.
 3. Allow kubelet propagation plus one polling cycle, reload the overview
    and repeat the filter and detail checks. After a maintenance restart
    use the same checks. A dashboard JSON change needs no forced restart.
-4. For a missing dashboard check `m describe deployment monitoring-grafana`
-   and `m get cm -l grafana_dashboard=1` for mount names. Inspect pod
+4. For a missing dashboard check `mon describe deployment monitoring-grafana`
+   and `mon get cm -l grafana_dashboard=1` for mount names. Inspect pod
    events with `make monitoring-diagnose`. Compare provider paths and
    JSON UIDs with Git. On a broken change revert the responsible commit
    through a checked PR and recheck the same UID after reconciliation.
@@ -787,10 +787,10 @@ before adding targets to control the number of time series.
 ```sh
 make monitoring-resources
 make monitoring-diagnose
-m get pods -o wide
-m logs deploy/lab-operator --tail=30
-m get servicemonitor,podmonitor --show-labels
-m get endpointslices
+mon get pods -o wide
+mon logs deploy/lab-operator --tail=30
+mon get servicemonitor,podmonitor --show-labels
+mon get endpointslices
 ```
 
 Compare measured pod use with the [stack](../../observability/prometheus/values.yaml)
@@ -806,7 +806,7 @@ ephemeral state. A replacement can lose silences and notification history.
 | --- | --- |
 | ComparisonError or Forbidden | Inspect conditions in monitoring-status and the affected resource in monitoring-diagnose. Check both repositories, CRDs and controller RBAC before retrying. |
 | Missing job or DOWN | Match monitor release labels, target namespace, selectors, named ports and EndpointSlices. For 403 check the scraper identity. For x509 check the CA and SAN. Restore matching certificates and recheck targets. |
-| No StatefulSet or Pending | Review Operator logs, events, storage class, node affinity and free capacity. Inspect a named pod with `m describe pod NAME`. Never delete the claim to reschedule. |
+| No StatefulSet or Pending | Review Operator logs, events, storage class, node affinity and free capacity. Inspect a named pod with `mon describe pod NAME`. Never delete the claim to reschedule. |
 | 404, 401 or 503 | Verify the exact HTTPS hostname, middleware Secret, local credentials and ready backend endpoints respectively. For Grafana check the internal data source URL and NetworkPolicy. |
 | OOM or rising disk use | Compare usage with limits and VM headroom. Reduce unnecessary series or retention through review before resizing. |
 
@@ -815,11 +815,11 @@ check its startup permissions even for unused Probes and AlertmanagerConfigs.
 
 ```sh
 for resource in probes alertmanagerconfigs; do
-  m auth can-i update "$resource.monitoring.coreos.com" --subresource=status \
+  mon auth can-i update "$resource.monitoring.coreos.com" --subresource=status \
     --as=system:serviceaccount:monitoring:lab-operator \
     --as-group=system:authenticated --as-group=system:serviceaccounts --as-group=system:serviceaccounts:monitoring
 done
-k diff -f environments/local/monitoring/access.yaml
+lab diff -f environments/local/monitoring/access.yaml
 ```
 
 Both reviews should say yes. Restore the reviewed namespace Role using
@@ -850,10 +850,10 @@ colima ssh --profile project2027 -- sh -c 'free -m; df -h /var/lib/docker; df -i
 docker --context colima-project2027 stats --no-stream
 docker --context colima-project2027 system df
 docker --context colima-project2027 top k3d-project2027-server-0 -eo pid,comm,pcpu,rss | grep k3s
-k top nodes
-k top pods -A --containers
-k describe nodes
-k get quota -A
+lab top nodes
+lab top pods -A --containers
+lab describe nodes
+lab get quota -A
 make monitoring-resources
 ```
 
@@ -953,8 +953,8 @@ session and upgrades. Preserve existing resource allocations for now.
 
 1. Save an encrypted backup of the private directory including Grafana's
    encryption key. Record the chart and Git revisions and PVC/node mappings
-   with `a get applications -o wide`, `make monitoring-status`, `make logging-status`
-   and `k get pv -o wide`. Before maintenance
+   with `argo get applications -o wide`, `make monitoring-status`, `make logging-status`
+   and `lab get pv -o wide`. Before maintenance
    [back up data outside the VM](k3d.md#backup-and-rebuild) using a consistent
    copy during approved downtime. A retained claim is no backup. local-path
    uses Delete reclaim and node loss may be permanent.
@@ -963,8 +963,8 @@ session and upgrades. Preserve existing resource allocations for now.
    `make validate`. For coordinated upgrades pause delivery before merging
    the reviewed change. Check that no operation is active.
    ```sh
-   a patch application monitoring --type=merge -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}'
-   a get application monitoring -o json | jq '{auto:.spec.syncPolicy.automated,operation:.operation}'
+   argo patch application monitoring --type=merge -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}'
+   argo get application monitoring -o json | jq '{auto:.spec.syncPolicy.automated,operation:.operation}'
    ```
 3. From merged main repeat the CRD review, establishment and access steps
    for changed prerequisites. Review the new Application diff before

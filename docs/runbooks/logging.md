@@ -15,20 +15,21 @@ Prometheus → each Alloy pod on 12345
 ## Install and verify logging
 
 Start in a clean, reviewed main checkout with the [first installation](monitoring.md#first-installation)
-complete. Reuse its `k`, `a` and `m` functions. The monitoring Application stages
+complete. The [shared helpers](../../scripts/lab-shell.sh) add `logging` for
+this namespace. The monitoring Application stages
 the Loki, Alloy and security PodMonitors and the [Grafana proxy](../../observability/grafana/values.yaml)
 before the targets exist. On an existing installation this config file is a
 subPath mount, so schedule a brief Grafana Recreate on the **same** PVC.
 Prometheus stays the default. Wait to use Loki in Explore until ingestion starts.
 
 ```sh
-l() { k -n logging "$@"; }
+source scripts/lab-shell.sh
 make status
 make validate-argocd validate-monitoring validate-logging
-a get applications,appprojects
-k get ns logging --ignore-not-found
-k get ds,sts -A
-k get sc local-path
+argo get applications,appprojects
+lab get ns logging --ignore-not-found
+lab get ds,sts -A
+lab get sc local-path
 make monitoring-resources
 ```
 
@@ -44,12 +45,12 @@ Apply the operator boundary before allowing workloads. Review the scoped
 [traffic rules](../../environments/local/logging/network.yaml) first.
 
 ```sh
-k apply -f environments/local/logging/namespace.yaml
-k apply -f environments/local/logging/network.yaml
-k apply -f environments/local/logging/access.yaml
+lab apply -f environments/local/logging/namespace.yaml
+lab apply -f environments/local/logging/network.yaml
+lab apply -f environments/local/logging/access.yaml
 make logging-init
-a apply -f environments/local/projects/logging.yaml
-l get networkpolicy,role,rolebinding
+argo apply -f environments/local/projects/logging.yaml
+logging get networkpolicy,role,rolebinding
 ```
 
 Expect five policies, including both optional sensor policies, one writer and binding, and a private position
@@ -62,11 +63,11 @@ and the Argo CD diff. Rerun the get until comparison finishes.
 ```sh
 preview_logging() {
   case "$1" in loki|alloy|tempo) ;; *) return 1 ;; esac
-  k patch --local -f "environments/local/applications/$1.yaml" --type=merge \
-    -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}' -o yaml | a create -f -
+  lab patch --local -f "environments/local/applications/$1.yaml" --type=merge \
+    -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}' -o yaml | argo create -f -
 }
 inspect_logging() {
-  a get application "$1" -o json | jq '.status | {sync,health,conditions,
+  argo get application "$1" -o json | jq '.status | {sync,health,conditions,
     resources:[.resources[]? | {kind,name,namespace,status,requiresPruning}]}'
 }
 preview_logging loki
@@ -79,12 +80,12 @@ Activate the [Loki Application](../../environments/local/applications/loki.yaml)
 and wait for one Ready pod and Bound claim before enabling any sender.
 
 ```sh
-a apply -f environments/local/applications/loki.yaml
-a wait --for=jsonpath='{.status.sync.status}'=Synced application/loki --timeout=5m
-l rollout status sts/loki --timeout=5m
-a wait --for=jsonpath='{.status.health.status}'=Healthy application/loki --timeout=5m
+argo apply -f environments/local/applications/loki.yaml
+argo wait --for=jsonpath='{.status.sync.status}'=Synced application/loki --timeout=5m
+logging rollout status sts/loki --timeout=5m
+argo wait --for=jsonpath='{.status.health.status}'=Healthy application/loki --timeout=5m
 inspect_logging loki
-l get pod/loki-0 pvc/storage-loki-0
+logging get pod/loki-0 pvc/storage-loki-0
 preview_logging alloy
 inspect_logging alloy
 ```
@@ -96,12 +97,12 @@ configuration, Service, DaemonSet). Stop on unexpected differences. Then activat
 [Alloy](../../environments/local/applications/alloy.yaml).
 
 ```sh
-a apply -f environments/local/applications/alloy.yaml
-a wait --for=jsonpath='{.status.sync.status}'=Synced application/alloy --timeout=5m
-l rollout status ds/alloy --timeout=5m
-a wait --for=jsonpath='{.status.health.status}'=Healthy application/alloy --timeout=5m
+argo apply -f environments/local/applications/alloy.yaml
+argo wait --for=jsonpath='{.status.sync.status}'=Synced application/alloy --timeout=5m
+logging rollout status ds/alloy --timeout=5m
+argo wait --for=jsonpath='{.status.health.status}'=Healthy application/alloy --timeout=5m
 inspect_logging alloy
-l get pods -o wide
+logging get pods -o wide
 make logging-status
 make monitoring-targets
 make monitoring-resources
@@ -230,7 +231,7 @@ before comparing the same historical window with a recent one.
 ```sh
 set -o pipefail
 private="$HOME/.config/project2027/monitoring"
-l get pvc storage-loki-0 -o custom-columns='UID:.metadata.uid,PV:.spec.volumeName,STATUS:.status.phase'
+logging get pvc storage-loki-0 -o custom-columns='UID:.metadata.uid,PV:.spec.volumeName,STATUS:.status.phase'
 make logging-status
 make monitoring-targets
 loki_count() {
@@ -282,11 +283,11 @@ Verify two outcomes separately on the same volume.
 
 ```sh
 make monitoring-diagnose
-l get ds,sts,pvc,networkpolicy
-l get pods -o wide
+logging get ds,sts,pvc,networkpolicy
+logging get pods -o wide
 inspect_logging loki
 inspect_logging alloy
-l get configmap loki -o json | jq -r '.data["config.yaml"]' | grep -E 'retention_|compaction_interval'
+logging get configmap loki -o json | jq -r '.data["config.yaml"]' | grep -E 'retention_|compaction_interval'
 ```
 
 - For Pending pods inspect events, PV node affinity, local-path, VM capacity
@@ -300,7 +301,7 @@ l get configmap loki -o json | jq -r '.data["config.yaml"]' | grep -E 'retention
   `make validate` and review both rendered changes and schema compatibility.
   Values follow protected main. Reapply changed Application pins explicitly,
   Loki first, then Alloy. Keep historical schema periods intact. Pause both
-  with `a patch application NAME --type=merge -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}'`
+  with `argo patch application NAME --type=merge -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}'`
   (substitute alloy then loki) before exceptional manual recovery.
 - Before storage changes obtain downtime approval, quiesce writes and back up
   the complete consistent volume including WAL and markers off-node. Keep
