@@ -85,7 +85,7 @@ make argocd-status
 
 The [installer](../../scripts/argocd.sh) verifies the dedicated environment,
 downloads and verifies the pinned archive and waits up to six minutes.
-On first installation it creates a missing [namespace](../../environments/local/namespaces/argocd/namespace.yaml)
+On first installation it creates a missing [namespace](../../environments/local/argocd/namespace.yaml)
 before running Helm hooks. Existing namespace labels are preserved.
 Use the [phased review](platform-security.md#rollout-and-rollback) for changes.
 A deployed release is reused. Check that the controller StatefulSet and
@@ -338,7 +338,8 @@ Argo CD. Existing five-resource installations must use the
 [handover](migrations.md#move-an-existing-nginx-application) instead.
 
 ```sh
-governance=environments/local/namespaces/platform-lab
+governance=environments/local/platform-lab
+policies=(-f "$governance/namespace.yaml" -f "$governance/limitrange.yaml" -f "$governance/resourcequota.yaml")
 lab get namespace platform-lab --ignore-not-found --show-labels
 ```
 
@@ -351,16 +352,18 @@ quota. Never adopt another team's namespace.
 
 ```sh
 lab -n platform-lab get deploy,sts,pods,pvc,limitrange,resourcequota
-lab apply --dry-run=server --validate=strict -f "$governance"
-lab diff -f "$governance"
+lab apply --dry-run=server --validate=strict "${policies[@]}"
+lab diff "${policies[@]}"
 ```
 
-Expect three valid objects. Diff exits 0 for identical, 1 for reviewable
-differences and higher for errors. Apply only reviewed changes. These
+Expect three valid objects. The same folder holds the Argo CD access
+manifest, which you apply later when you
+[register the project](#register-the-project-and-application). Diff exits
+0 for identical, 1 for reviewable differences and higher for errors. Apply only reviewed changes. These
 policies affect admission for **all** users of this namespace.
 
 ```sh
-lab apply --validate=strict -f "$governance"
+lab apply --validate=strict "${policies[@]}"
 lab -n platform-lab describe resourcequota lab-budget
 lab -n platform-lab describe limitrange container-defaults
 ```
@@ -381,12 +384,12 @@ Application still watching the previous layout needs the
 lab -n platform-lab get deploy,sts,svc,ingress,resourcequota,limitrange,pvc,role,rolebinding
 lab get ingress -A
 argo get appprojects,applications
-lab apply --dry-run=server --validate=strict -f environments/local/access.yaml -f environments/local/projects/lab.yaml -f environments/local/applications/nginx.yaml
-lab diff -f environments/local/access.yaml -f environments/local/projects/lab.yaml -f environments/local/applications/nginx.yaml
+lab apply --dry-run=server --validate=strict -f environments/local/platform-lab/access.yaml -f environments/local/projects/lab.yaml -f environments/local/applications/nginx.yaml
+lab diff -f environments/local/platform-lab/access.yaml -f environments/local/projects/lab.yaml -f environments/local/applications/nginx.yaml
 ```
 
 Expect valid manifests. Diff exit 0 means unchanged, 1 means review the
-changes and higher values indicate an error. Review the [permissions](../../environments/local/access.yaml)
+changes and higher values indicate an error. Review the [permissions](../../environments/local/platform-lab/access.yaml)
 and [Application](../../environments/local/applications/nginx.yaml). Stop for
 any deletion, replacement, competing owner or disruption pending approval.
 For an existing registered Nginx Application, skip the first-install commands
@@ -397,7 +400,7 @@ The local patch only changes the manifest stream. Creation refuses to
 overwrite an existing Application.
 
 ```sh
-lab apply -f environments/local/access.yaml -f environments/local/projects/lab.yaml
+lab apply -f environments/local/platform-lab/access.yaml -f environments/local/projects/lab.yaml
 lab patch --local -f environments/local/applications/nginx.yaml --type=merge \
   -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}' -o yaml | argo create -f -
 argo get application nginx

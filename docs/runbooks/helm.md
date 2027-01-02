@@ -3,7 +3,7 @@
 Use this runbook to install the pinned client or package a new application.
 Choose one package format per application. [Nginx](../../applications/nginx/)
 uses Kustomize. Run `kubectl kustomize applications/nginx` to see the three
-objects Argo CD compares. Review the [shared policies](../../environments/local/namespaces/platform-lab/)
+objects Argo CD compares. Review the [shared policies](../../environments/local/platform-lab/)
 separately. K3s supplies the shared Traefik controller. Each application
 owns its route to its own Service.
 

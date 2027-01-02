@@ -165,7 +165,7 @@ server:
     requests: {cpu: 50m, memory: 96Mi}
     limits: {cpu: 500m, memory: 384Mi}
   # The server can discover namespace names. A separate RoleBinding in
-  # environments/local/access.yaml grants it the view role within platform-lab.
+  # environments/local/platform-lab/access.yaml grants it the view role within platform-lab.
   clusterRoleRules:
     enabled: true
     rules:
@@ -176,7 +176,7 @@ server:
 # argocd-repo-server (Deployment) fetches the revision in the Application's
 # spec.source and generates the desired manifests for the controller.
 # For Nginx it runs Kustomize on applications/nginx. Namespace policy is
-# maintained separately by the operator under environments/local/namespaces.
+# maintained separately by the operator in environments/local/platform-lab.
 repoServer:
   networkPolicy: {create: true}
   replicas: 1

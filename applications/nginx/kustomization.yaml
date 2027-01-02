@@ -1,5 +1,5 @@
 # Argo CD builds this directory on main. Preview with kubectl kustomize applications/nginx.
-# Keep shared namespace policy in environments/local/namespaces/platform-lab.
+# Keep shared namespace policy in environments/local/platform-lab.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: platform-lab

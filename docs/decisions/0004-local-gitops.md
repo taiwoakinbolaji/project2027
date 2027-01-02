@@ -59,7 +59,7 @@ Extra replicas would share the same 4 CPU, 8 GiB VM failure domain.
 The [Nginx Kustomization](../../applications/nginx/) owns the Deployment,
 Service and HTTP Ingress. Keep the route beside its namespaced backend
 and share K3s Traefik with the Helm-managed Argo CD TCP route. The operator
-owns [namespace governance](../../environments/local/namespaces/platform-lab/)
+owns [namespace governance](../../environments/local/platform-lab/)
 because storage and diagnostics share the budget. Removing Nginx should
 leave that budget and the namespace intact. This requires a separate
 review and apply when policies change.
@@ -67,7 +67,7 @@ review and apply when policies change.
 preserves the existing instance label and selectors. The
 [project](../../environments/local/projects/lab.yaml) permits one repository,
 one local namespace and three namespaced kinds. The chart restricts cluster
-reads. The [local bindings](../../environments/local/access.yaml) allow the UI
+reads. The [local bindings](../../environments/local/platform-lab/access.yaml) allow the UI
 to view lab resources and the controller to create, patch or update the
 three kinds there. No workload delete permission is granted. Treat access
 to the Argo control namespace and protected Git branch as privileged.

@@ -286,9 +286,9 @@ namespace nor a Pod in it automatically has privileged container mode.
 
 | Namespace | Baseline / Restricted assessment | Enforcement decision |
 | --- | --- | --- |
-| [platform-lab](../../environments/local/namespaces/platform-lab/namespace.yaml) | Both compatible for Nginx. Manual BusyBox specs passed offline checks. | Restricted. Check all retained exercises first. |
+| [platform-lab](../../environments/local/platform-lab/namespace.yaml) | Both compatible for Nginx. Manual BusyBox specs passed offline checks. | Restricted. Check all retained exercises first. |
 | [sealed-secrets](../../environments/local/sealed-secrets/namespace.yaml) | Restricted already active. Direct Pod dry-runs confirmed admission and rejection. | Keep Restricted and pin its minor. |
-| [argocd](../../environments/local/namespaces/argocd/namespace.yaml) | Running Pods passed both previews. All six chart Pod templates passed a Restricted dry-run using the sealed namespace's default account with token injection off. | Baseline first. Review the next real install, Redis hook and upgrade before promoting. |
+| [argocd](../../environments/local/argocd/namespace.yaml) | Running Pods passed both previews. All six chart Pod templates passed a Restricted dry-run using the sealed namespace's default account with token injection off. | Baseline first. Review the next real install, Redis hook and upgrade before promoting. |
 | [monitoring](../../environments/local/monitoring/namespace.yaml) | Node Exporter prevents both levels. Other current Pods had no reported violations. | Warning and audit only. |
 | [logging](../../environments/local/logging/namespace.yaml) | Alloy and both security agents require host mounts. Loki is compatible. | Warning and audit only. |
 | [cert-manager](../../environments/local/cert-manager/namespace.yaml) | Controller workloads use the reviewed security contexts. | Restricted. |
@@ -467,7 +467,7 @@ psa_phase() {
   local -a args
   [[ "$phase" == observe || "$phase" == enforce ]] || return 1
   [[ "$mode" == server || "$mode" == none ]] || return 1
-  for file in environments/local/{namespaces/{argocd,platform-lab},logging,monitoring,sealed-secrets}/namespace.yaml; do
+  for file in environments/local/{argocd,platform-lab,logging,monitoring,sealed-secrets}/namespace.yaml; do
     selected=$(ruby -ryaml -e '
       o = YAML.safe_load(File.read(ARGV.first))
       m = o.fetch("metadata")

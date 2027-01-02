@@ -11,7 +11,7 @@ ignore: |
 
 rules:
   # A single manifest can start directly with apiVersion. Use --- between
-  # documents when a file contains several resources, as in environments/local/access.yaml.
+  # documents when a file contains several resources, as in environments/local/platform-lab/access.yaml.
   document-start: disable
 
   # Use two spaces per nesting level. List dashes may align with the parent key

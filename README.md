@@ -58,8 +58,8 @@ the row for the component you want to change. The linked name opens its runbook.
 
 | Component | Namespace | Delivery | Settings | Applied by the operator | Check |
 | --- | --- | --- | --- | --- | --- |
-| [Argo CD](docs/runbooks/argocd.md) | argocd | Helm, by the operator | [bootstrap/argocd](bootstrap/argocd/) | [Namespace](environments/local/namespaces/argocd/) | `make argocd-status` |
-| [Nginx](docs/runbooks/argocd.md#verify-auto-sync) | platform-lab | [Auto-sync](environments/local/applications/nginx.yaml) | [applications/nginx](applications/nginx/) | [Namespace and quota](environments/local/namespaces/platform-lab/), [access](environments/local/access.yaml) | `make argocd-verify` |
+| [Argo CD](docs/runbooks/argocd.md) | argocd | Helm, by the operator | [bootstrap/argocd](bootstrap/argocd/) | [Namespace](environments/local/argocd/) | `make argocd-status` |
+| [Nginx](docs/runbooks/argocd.md#verify-auto-sync) | platform-lab | [Auto-sync](environments/local/applications/nginx.yaml) | [applications/nginx](applications/nginx/) | [Namespace and quota](environments/local/platform-lab/), [access](environments/local/platform-lab/access.yaml) | `make argocd-verify` |
 | [Prometheus, Alertmanager and Grafana](docs/runbooks/monitoring.md) | monitoring | [Auto-sync](environments/local/applications/monitoring.yaml) | [Prometheus](observability/prometheus/), [Grafana](observability/grafana/) | [Namespace and access](environments/local/monitoring/) | `make monitoring-status` |
 | [Loki and Alloy](docs/runbooks/logging.md) | logging | Auto-sync, [Loki](environments/local/applications/loki.yaml) then [Alloy](environments/local/applications/alloy.yaml) | [Loki](observability/loki/), [Alloy](observability/alloy/) | [Namespace, access and network](environments/local/logging/) | `make logging-status` |
 | [Tempo](docs/runbooks/tracing.md) | monitoring | [Auto-sync](environments/local/applications/tempo.yaml) | [observability/tempo](observability/tempo/) | [Monitoring access](environments/local/monitoring/) | `make tracing-status` |
@@ -119,10 +119,10 @@ only reserved placeholder, for the [planned](#status-and-planned-work) EKS evalu
 
 | Path | Responsibility |
 | --- | --- |
-| `infrastructure/local/` | Define the Colima Docker host and local K3d cluster. |
+| `infrastructure/local/` | Define the Colima Docker host and local K3d cluster, and record the system images it runs. |
 | `infrastructure/aws/` | Reserved for AWS infrastructure for EKS with Terraform. |
 | `bootstrap/` | Install the minimum components needed to start GitOps on a new cluster. |
-| [`environments/local/`](environments/local/) | Hold what the operator applies to the local cluster: namespaces, access, network policy, AppProjects and Applications. |
+| [`environments/local/`](environments/local/) | Hold what the operator applies to the local cluster. Each namespace has one folder for its policy, access and network rules. `projects/` and `applications/` register them with Argo CD. |
 | `platform/` | Configure shared services: cert-manager, Sealed Secrets and K3s API auditing. |
 | `observability/` | Configure metrics, logs, traces, discovery, traffic policy and TLS routes. |
 | `applications/` | Package workloads with Kustomize or [Helm](docs/runbooks/helm.md), including their Service and Ingress. |
