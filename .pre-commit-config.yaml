@@ -1,4 +1,4 @@
-# Install once per clone with `pre-commit install --install-hooks` (see README.md).
+# Install once per clone with `pre-commit install --install-hooks` (see docs/git-workflow.md).
 # Run `pre-commit run` to check staged changes before committing.
 # If a hook edits a file, review the diff, stage the fix and rerun the checks.
 
@@ -53,7 +53,7 @@ repos:
 
   # Gitleaks scans the staged Git diff for possible credentials, even when
   # pre-commit runs with --all-files. For a separate working-tree scan, see
-  # `gitleaks dir --redact .` in README.md. Never paste a finding into a PR.
+  # `gitleaks dir --redact .` in docs/git-workflow.md. Never paste a finding into a PR.
   - repo: https://github.com/gitleaks/gitleaks
     rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e  # frozen: v8.30.1
     hooks:

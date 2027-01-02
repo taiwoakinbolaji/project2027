@@ -1,4 +1,6 @@
-# 0007 Host-managed recovery sets
+# ADR 0007 — Host-managed recovery sets
+
+Accepted on 2027-01-02.
 
 ## Decision
 

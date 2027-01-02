@@ -26,7 +26,7 @@ spec:
             description: 'Inspect previous logs and memory limit for {{ $labels.container }} before resizing.'
             dashboard_url: &dashboard https://grafana.localhost:8443/d/project2027-platform
             runbook_url: &guide
-              https://github.com/taiwoakinbolaji/project2027/blob/main/docs/runbooks/monitoring.md#investigate-an-alert
+              https://github.com/taiwoakinbolaji/project2027/blob/main/docs/runbooks/reliability.md#investigate-an-alert
         - alert: PrometheusMemoryPressure
           expr: |
             max by (namespace, pod) (
@@ -90,7 +90,7 @@ spec:
           annotations:
             summary: 'A sealed credential has not reconciled'
             description: 'Check generation, strict identity, retained keys and controller permissions.'
-            runbook_url: https://github.com/taiwoakinbolaji/project2027/blob/main/docs/runbooks/security-basics.md#sealed-secrets
+            runbook_url: https://github.com/taiwoakinbolaji/project2027/blob/main/docs/runbooks/sealed-secrets.md
         # Healthy scrapes and successful writes from other nodes can hide
         # permanent loss at one sender. Ignore intentional processing drops.
         - alert: AlloyLogDeliveryLoss

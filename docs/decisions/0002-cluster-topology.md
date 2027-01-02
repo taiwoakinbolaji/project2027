@@ -1,6 +1,6 @@
 # ADR 0002 — One K3d cluster with one server and two agents
 
-Accepted for the local lab. Verified on the dedicated Colima profile.
+Accepted on 2026-12-28 for the local lab. Verified on the dedicated Colima profile.
 
 ## Context
 

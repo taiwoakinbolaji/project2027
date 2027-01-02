@@ -395,7 +395,7 @@ case "$1" in
         else (.items[] | [.metadata.name,.status.sync.status,.status.health.status] | @tsv),
           (if all(.items[]; .status.sync.status=="Synced" and .status.health.status=="Healthy")
            then "Tracing applications ready" else error("Check sync and health") end) end' ||
-      die "Inspect GitOps registration and revisions. See docs/runbooks/monitoring.md#install-tracing."
+      die "Inspect GitOps registration and revisions. See docs/runbooks/tracing.md#install-tracing."
     mon wait --for=condition=Ready pod/tempo-0 --timeout=4s
     mon get pvc storage-tempo-0 -o json | jq -er '.status.phase | select(.=="Bound")' ||
       die "Inspect the Tempo claim and node affinity."

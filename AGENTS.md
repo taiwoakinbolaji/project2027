@@ -12,6 +12,8 @@ implementation and the roadmap. Planned work requires its own request.
 - Keep environment choices under `environments/`, reusable services under
   `platform/` or `observability/`, and infrastructure under `infrastructure/`.
   Give each resource a single owner to prevent conflicting updates.
+- Keep operating procedures in `docs/runbooks/`, exercises in `docs/labs/` and
+  dated measurements in `docs/records/`. Give each runbook one component or task.
 - Prefer clear, repeatable commands. Make automation safe to rerun and fail
   clearly when a prerequisite is missing. Remove a directory's `.gitkeep`
   when its first real tracked file is added.

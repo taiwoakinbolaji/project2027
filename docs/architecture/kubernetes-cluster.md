@@ -202,7 +202,7 @@ See [internal paths and trust](../runbooks/tls.md#trust-boundaries).
 The [K3s controller](https://docs.k3s.io/networking/networking-services#network-policy-controller)
 uses kube-router's policy library. Flannel delivers packets and kube-proxy
 translates Services. Neither a NetworkPolicy object nor a forwarding hook
-alone proves enforcement. See [live tests](../runbooks/security-basics.md#platform-network-isolation).
+alone proves enforcement. See [live tests](../runbooks/platform-security.md#platform-network-isolation).
 
 North-south requests enter over loopback through K3d and Traefik. The
 upstream connection originates from Traefik. East-west traffic between
@@ -319,7 +319,7 @@ the operator directory. GitHub Actions tests the assessment logic and
 rendered desired state. Argo CD retains workload ownership. Neither system
 receives the live inventory or the private client configuration.
 
-The [workload identity audit](../runbooks/security-basics.md#workload-identity-audit)
+The [workload identity audit](../runbooks/platform-security.md#workload-identity-audit)
 records current bindings, token projections and exceptions. Separate the
 following trust boundaries when interpreting those results.
 
@@ -357,7 +357,7 @@ Neither mechanism is configured on K3d.
   can have Pod creation rights and still fail Pod Security or quota checks.
   [K3s Secrets encryption](https://docs.k3s.io/cli/secrets-encrypt) reported
   disabled. Treat datastore copies and VM backups as sensitive.
-  [Sealed Secrets](../runbooks/security-basics.md#sealed-secrets) protects Git
+  [Sealed Secrets](../runbooks/sealed-secrets.md) protects Git
   inputs. Private keys and generated Secrets still depend on RBAC, node
   isolation and the same K3s datastore boundary.
 - **Runtime.** The [Pod setting takes precedence](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/).
@@ -365,7 +365,7 @@ Neither mechanism is configured on K3d.
   tokens. Traefik explicitly used non-root and RuntimeDefault. CoreDNS
   added `NET_BIND_SERVICE`. The three ServiceLB pods added `NET_ADMIN`
   for networking and disabled token mounting. System requirements vary.
-  Preserve kube-system and its namespace labels. See the [platform policy and exceptions](../runbooks/security-basics.md#platform-pod-security)
+  Preserve kube-system and its namespace labels. See the [platform policy and exceptions](../runbooks/platform-security.md#platform-pod-security)
   for per-namespace admission and host access requirements.
 - **Traffic.** Flannel supplies routes. The [embedded K3s policy controller](https://docs.k3s.io/networking/networking-services#network-policy-controller)
   uses kube-router's policy library to program node filtering. All three
@@ -410,7 +410,7 @@ On 29 December 2026 the only StorageClass was the default
 [`local-path`](https://docs.k3s.io/storage). Its provisioner
 `rancher.io/local-path` was Ready on agent 0. No PV, PVC, CSI driver or
 snapshot API was present. The configured base directory had not yet been
-created on any node. The [storage exercise](../runbooks/storage-basics.md)
+created on any node. The [storage exercise](../labs/storage-basics.md)
 discovers the selected node and exact directory after provisioning.
 
 1. A **StorageClass** selects a provisioner and defines binding and reclaim
@@ -529,7 +529,7 @@ restart counts to distinguish startup problems from ongoing failures.
 
 ## Placement and budgets beyond the lab
 
-The [manual scheduling lab](../runbooks/workload-basics.md#scheduling-lab)
+The [manual scheduling lab](../labs/workload-basics.md#scheduling-lab)
 uses existing hostname labels. Separating replicas across K3d containers
 still leaves them on one VM. For production, version labels and taints in
 the node pool definition so replacement nodes inherit them. For example,

@@ -15,14 +15,10 @@ state-changing target. `make` with no arguments prints help. Make serialises
 targets within one invocation. Avoid concurrent lifecycle commands in other
 terminals. Stop at any unexpected result.
 
-### Getting started
-
-| Example | Underlying operation | Expected result |
-| --- | --- | --- |
-| `make help` | Show the short list of setup, daily and validation commands. | Same output as plain `make`. |
-| `make help-all` | Extend the short list with targeted checks, previews, advanced operations and a separate destructive section. | Only prints help. Neither help target contacts the lab. |
-| `make preflight` | Check the pinned Helm version, report tools, lint infrastructure YAML, parse the K3d config in scratch space and inspect ownership and ports. | A clean Mac with prerequisites or a consistent lab passes. Repeat after VM startup for engine checks. |
-| `make install-helm` | [Install or upgrade the shared Helm CLI](../../README.md#install-and-validate) explicitly. | `helm version --short` reports the pinned version. No Kubernetes operations. |
+`make help` lists everyday commands and `make help-all` adds targeted checks,
+previews and recovery. The tables here cover only the lifecycle targets that
+wrap Colima and K3d. Neither help command contacts the lab. The runbook for each
+[component](../../README.md#how-the-parts-fit-together) explains its own targets.
 
 ### Daily operations
 
@@ -31,46 +27,6 @@ terminals. Stop at any unexpected result.
 | `make up` | Ensure the VM, then run the same logic as `cluster-create`. | A healthy cluster or a diagnostic at the failed step. Repeated runs reuse running resources. |
 | `make status` | Read the VM, Docker and K3d inventory, then query the API, nodes, system pods and storage. | Prints health immediately. Missing or unhealthy layers produce a nonzero exit. No automatic repair. |
 | `make down` | Check running containers, stop the cluster, verify no containers remain running, then `colima stop --profile project2027`. | Dedicated VM reports stopped. A failed cluster stop or another running workload blocks VM shutdown. |
-
-### Validation
-
-| Example | Underlying operation | Expected result |
-| --- | --- | --- |
-| `make validate` | Run `make ci` followed by the [local checks](#validation-scope). | Expect `Validation complete.` without a running lab. Review any formatting edits. |
-
-### Targeted checks and previews
-
-| Example | Underlying operation | Expected result |
-| --- | --- | --- |
-| `make ci` | Lint YAML and run the complete security and manifest suite. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
-| `make install-trivy` | Verify the checkout-local executable or install from a pinned archive. | [Verified version and provenance](security-basics.md#vulnerability-management). |
-| `make validate-security` | Run manifest validation once and scan sources, rendered resources and ARM64 images. | [Gate and reports](security-basics.md#security-gate-and-reports). |
-| `make image-inventory` | Inspect the dedicated live lab through the verified client and Docker context. | [Compare observed identities](security-basics.md#compare-live-and-declared-images). |
-| `make validate-logging` | Validate Loki, Alloy, Tempo and Traefik telemetry. | All three native configuration checks pass. |
-| `make tracing-status` | Check GitOps, Tempo, endpoints and a recent TraceQL match. | Fails for a missing Application, incomplete OTLP endpoints or no recent matches. [Verify tracing](monitoring.md#verify-tracing) with real traffic. |
-| `make validate-monitoring` | Render the stack with both values files and build the monitoring Kustomization. Check schemas, permissions, [dashboards](monitoring.md#provision-verify-and-recover), rules and routes. | Values match the Application order. Rule fixtures and [receiver checks](monitoring.md#alerting) pass without cluster access. |
-| `make validate-yaml` | Lint repository YAML with the [shared rules](../../.yamllint.yaml). | No errors. Unrendered templates are excluded. |
-| `make validate-kubernetes` | Render Kustomize directories and check those resources and standalone manifests. | Strict Kubeconform summaries show zero errors, invalid or skipped resources. |
-| `make validate-helm` | Verify Helm, check dependency pins and locks, lint and render charts, then check their schemas. | All charts pass. Kustomize packages are skipped. |
-| `make validate-argocd` | Verify the archive, lint the chart, check rendered dashboard routing and extract the two Argo CD CRD schemas. | The TLS route, GitOps policies, custom resources and namespace access pass without cluster access. |
-| `make render-helm` | Preview [Helm packages](../../README.md#helm-packaging) locally. Add `APP=name` to select one chart. For Nginx run `kubectl kustomize applications/nginx`. | YAML on stdout when present. Unknown names fail. Keep output private. |
-
-### GitOps
-
-See the [Argo CD runbook](argocd.md) for ownership checks and Nginx auto-sync.
-For routine access open [the HTTPS dashboard](https://argocd.localhost:8443)
-after [certificate setup](argocd.md#local-dashboard-and-repository-access).
-These targets always use the dedicated client, even if the shell selects a different file.
-
-| Example | Underlying operation | Expected result |
-| --- | --- | --- |
-| `make argocd-install` | Bootstrap the verified Helm chart. | Install once or reuse the deployed release. No workload sync. |
-| `make argocd-upgrade` | Apply reviewed chart and values changes through Helm. | A new release revision after a successful upgrade. |
-| `make argocd-status` | Inspect release, rollouts, projects and applications. | Four active components Ready. Check sync and health columns separately. |
-| `make argocd-diff` | Compare Nginx at the SHA evaluated by Argo CD with live objects via dry runs. | No changes. For a diff, review live minus lines and proposed plus lines. Fetch main if the SHA is missing. |
-| `make argocd-verify` | Check sync, health, inventory and rollout. Optionally pass `REVISION=full-SHA`. | Exit zero for a converged snapshot at the requested comparison revision. Inspect the policy separately during a pause. |
-| `make argocd-diagnose` | Show current policy, operation, conditions, resources, endpoints and Deployment events. | Two Ready pods and two endpoints. Review failures in the [runbook](argocd.md#upgrade-and-troubleshoot). |
-| `make argocd-dashboard` | Bypass Traefik for troubleshooting with a temporary forward. | Open `https://argocd.localhost:9090` until Ctrl-C. Override with `ARGOCD_PORT`. |
 
 ### Advanced operations
 
@@ -81,8 +37,6 @@ These targets always use the dedicated client, even if the shell selects a diffe
 | `make cluster-start` | For an existing stopped cluster, run `k3d cluster start project2027 --wait --timeout 5m`. | Resumes or verifies the existing cluster, repairs access and waits for health. Missing cluster fails. |
 | `make cluster-stop` | Run `k3d cluster stop project2027` and recheck inventory. | Cluster retained, VM still available. Already stopped or absent is a no-op. |
 | `make kubeconfig` | On a running dedicated cluster, stage a `k3d kubeconfig merge` and verify the result as described below. | Adds or refreshes the project entry without switching an unrelated selection. No cluster restart. |
-| `make monitoring-diagnose` | Inspect discovery, namespace events, recent cluster warnings and affected containers. | Compare warning timestamps and last exits with current readiness in [incident response](monitoring.md#incident-response). |
-| `make monitoring-reset-grafana` | Rotate the original lab administrator password after explicit confirmation. | Follow [Grafana recovery](monitoring.md#recover-grafana-access) and verify all provisioned data sources. |
 
 ### Destructive operations
 
@@ -144,7 +98,7 @@ entry point. Open [`main()`](../../scripts/infra.sh) and follow
 | Symptom | Action and verification |
 | --- | --- |
 | Missing tool or unsupported flag | Compare `make preflight` with the [tested tools](infrastructure-setup.md#1-install-tools-and-clone). Activate the hook environment, then retry. |
-| Helm missing or wrong version | Check `type -a helm`, follow [Helm setup](../../README.md#install-and-validate), then rerun `make preflight`. |
+| Helm missing or wrong version | Check `type -a helm`, follow [Helm setup](helm.md#install-and-validate), then rerun `make preflight`. |
 | Missing VM or conflicting settings | Review [Colima drift](colima.md#configuration-drift) and check the profile home. After correction rerun `make preflight`. |
 | Wrong engine or occupied ports | Check [ownership](k3d.md#wrong-engine-or-duplicate-cluster). Repeat inventory and socket checks before any change. |
 | K3d timeout or partial cluster | Inspect [node and pod diagnostics](k3d.md#other-symptoms). Check VM capacity and rerun `make status`. |
@@ -169,7 +123,7 @@ It then runs [simulations](../../tests/lifecycle.sh), Git whitespace checks
 and [pinned hooks](../../.pre-commit-config.yaml) over tracked and nonignored
 new files. Make skips the second Yamllint pass only during this run.
 The separate YAML parser still runs. Gitleaks in the hook examines staged changes. See [working tree
-scanning](../../README.md#local-validation) for untracked files.
+scanning](../git-workflow.md#local-validation) for untracked files.
 
 The consolidated validator was checked without a cluster using an isolated
 copy of the network client manifest to exercise chart lint, local overrides,
@@ -193,6 +147,5 @@ The old cluster was retired with a separate source-only K3d command.
 Credential replacement and the dedicated `make cluster-delete` target
 were exercised only in simulation.
 
-The [monitoring runbook](monitoring.md) covers `make monitoring-*`, `make logging-init`, `make logging-status` and `make tracing-status`.
 `make ci` also runs `make validate-monitoring` with the pinned upstream chart,
 matching Operator and Traefik schemas and checksum-verified promtool.

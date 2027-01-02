@@ -47,7 +47,7 @@ def check_stream(name, text)
     check_object(YAML.safe_load(stream.to_yaml, aliases: true), name)
   end
 rescue StandardError, SystemStackError
-  abort "Unsafe or invalid manifest in #{name}. Check credential and RBAC policy in docs/runbooks/security-basics.md."
+  abort "Unsafe or invalid manifest in #{name}. See docs/runbooks/sealed-secrets.md for credentials and docs/runbooks/platform-security.md for RBAC."
 end
 
 if ARGV == ["--rendered"]

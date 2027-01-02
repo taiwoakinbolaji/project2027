@@ -331,7 +331,7 @@ suspected. Never put staging material into a pull request.
   application's empty-store bootstrap and verify new samples, logs or traces.
 - **Sealing key loss.** Suspend sync of dependent ciphertext and quiesce
   the controller before introducing restored keys. Use keys.json from the
-  selected set with the [key-registry restore procedure](security-basics.md#back-up-and-restore-the-key-registry).
+  selected set with the [key-registry restore procedure](sealed-secrets.md#back-up-and-restore-the-key-registry).
   Preserve every historical key and avoid overwriting a different registry.
   Validate the committed ciphertext against the restored controller, then
   verify reconciliation and authenticated requests.
@@ -345,7 +345,7 @@ suspected. Never put staging material into a pull request.
   the failed storage only with explicit authorization. Choose either the
   matched control-plane procedure above or a clean Git rebuild. Never
   blend independent cluster states. For the clean path follow
-  [setup](infrastructure-setup.md) and [operator recovery](security-basics.md#protect-the-operator-files).
+  [setup](infrastructure-setup.md) and [operator recovery](sealed-secrets.md#protect-the-operator-files).
   Restore private files before generating anything. Bootstrap Argo CD,
   namespaces and RBAC, CRDs, key registries, issuer and leaf certificates
   in dependency order. Restore Grafana before resuming monitoring writes,
@@ -382,7 +382,7 @@ correct SNI, working logins and fresh logs and traces. The pre-pilot
 baseline has eight healthy synced Applications and 30 scrape targets.
 If recovering the pilot require **nine Applications and 32 targets**.
 Verify `make security-status` and rerun the
-[private readiness review](security-basics.md#private-production-readiness-review).
+[private readiness review](platform-security.md#private-production-readiness-review).
 Check `make monitoring-alerts` and
 `make backup-status`, then capture and test a new point. Work from a
 dedicated terminal. Closing it restores the original shell selections.

@@ -9,7 +9,46 @@ three before merging. After activation, self-healing repairs managed fields even
 revision. Removing a manifest leaves the live resource in place.
 The operator manages the namespace, quota, defaults, Application, project,
 RBAC and Helm release. **Moving a registered five-resource Application?**
-[Start the handover before merging](#move-an-existing-nginx-application).
+[Start the handover before merging](migrations.md#move-an-existing-nginx-application).
+
+## How delivery behaves
+
+GitHub Actions checks the PR without cluster credentials. After both required
+checks pass and the PR merges, Argo CD polls protected `main`, renders
+`applications/nginx` with Kustomize and compares that desired state with
+the live objects in `platform-lab`. Helm owns Argo CD. Only Argo CD deploys
+Nginx. The operator applies the [Application policy](../../environments/local/applications/nginx.yaml)
+[after review and merge](#activate-auto-sync).
+Merging the policy alone cannot change a running Application.
+
+| Situation | Nginx behaviour after activation |
+| --- | --- |
+| Merged workload change | Automated sync applies differences. A README edit can advance the compared SHA without a deployment. |
+| Live drift at the same SHA | Self-healing restores Git-owned fields. A working Deployment can be Healthy and OutOfSync simultaneously. |
+| Failed operation | Up to three retries after 5, 10 and 20 seconds. Inspect the failure before retrying. Another Application claiming the same resource blocks sync. |
+| Manifest removed | Automatic pruning and `allowEmpty` are off. `Prune=false` also blocks ordinary manual pruning. Investigate extras instead of forcing deletion. |
+| Application deletion | Separate from pruning. Keep the Application free of cascade finalizers. A cascading delete can destroy children. Keep namespaces, PVCs, databases and shared services outside this Application. See [resource protection](#resource-protection). |
+
+Run these from the repository root after [setup](infrastructure-setup.md).
+
+```sh
+make argocd-status
+git fetch origin main
+make argocd-diff
+make argocd-verify REVISION="$(git rev-parse origin/main)"
+make argocd-diagnose
+```
+
+Expect Ready components, no workload diff, Synced, Healthy and two Ready
+replicas. Verification checks a snapshot. Allow up to three minutes for Git
+polling, then check the operation SHA and automated flag for a real delivery.
+For failed syncs, inspect conditions, events and endpoints. Check repository
+access, ownership and permissions [before retrying](#upgrade-and-troubleshoot).
+During an incident [pause automatic operations](#pause-and-resume)
+with `enabled: false`, check for an active operation and revert the bad
+change through a reviewed PR. Review the diff before resuming and
+[verify recovery](#verify-auto-sync). A bootstrap
+rollback also requires reapplying the reviewed policy.
 
 ## Check the target and install
 
@@ -48,7 +87,7 @@ The [installer](../../scripts/argocd.sh) verifies the dedicated environment,
 downloads and verifies the pinned archive and waits up to six minutes.
 On first installation it creates a missing [namespace](../../environments/local/namespaces/argocd/namespace.yaml)
 before running Helm hooks. Existing namespace labels are preserved.
-Use the [phased review](security-basics.md#rollout-and-rollback) for changes.
+Use the [phased review](platform-security.md#rollout-and-rollback) for changes.
 A deployed release is reused. Check that the controller StatefulSet and
 the server, repo server and Redis Deployments each have one Ready replica.
 ApplicationSet should read 0/0. A completed Redis setup Job is normal.
@@ -156,10 +195,10 @@ Browsers with separate trust stores may require their own approval.
 
 ### Sign in
 
-For the complete lab, [`make credentials-status`](security-basics.md#verify-operator-credentials)
+For the complete lab, [`make credentials-status`](sealed-secrets.md#verify-operator-credentials)
 verifies the TLS pair and checks unauthenticated API rejection. It does not
 attempt a password or infer whether the initial login still works.
-Keep the [operator backup](security-basics.md#protect-the-operator-files)
+Keep the [operator backup](sealed-secrets.md#protect-the-operator-files)
 current after certificate renewal.
 
 **First login.** With the cluster running and [TLS verified](#set-up-tls-once),
@@ -213,7 +252,7 @@ Confirm the dedicated kubeconfig, context and namespace before changing
 credentials. Verify the new login and update your password manager.
 
 For a sync denial, distinguish [Argo CD permissions, project scope and the
-controller identity](security-basics.md#gitops-authority) before granting access.
+controller identity](platform-security.md#gitops-authority) before granting access.
 
 ### Repository access
 
@@ -296,7 +335,7 @@ In a fresh shell define only the `lab` function from
 [shell setup](#check-the-target-and-install) and run `make status`
 to verify the dedicated target. This step also works without
 Argo CD. Existing five-resource installations must use the
-[handover](#move-an-existing-nginx-application) instead.
+[handover](migrations.md#move-an-existing-nginx-application) instead.
 
 ```sh
 governance=environments/local/namespaces/platform-lab
@@ -326,7 +365,7 @@ lab -n platform-lab describe resourcequota lab-budget
 lab -n platform-lab describe limitrange container-defaults
 ```
 
-Expect the [declared budget and defaults](workload-basics.md#inspect-the-budget).
+Expect the [declared budget and defaults](../labs/workload-basics.md#inspect-the-budget).
 For later updates repeat the review and apply explicitly. To undo an edit,
 restore the previous reviewed values and repeat these checks. Preserve
 the namespace, claims and existing objects. Standalone exercises stop here.
@@ -336,7 +375,7 @@ the namespace, claims and existing objects. Standalone exercises stop here.
 For a new installation [prepare the namespace](#prepare-namespace-governance)
 and confirm `applications/nginx` exists on protected main. An existing
 Application still watching the previous layout needs the
-[handover](#move-an-existing-nginx-application) instead.
+[handover](migrations.md#move-an-existing-nginx-application) instead.
 
 ```sh
 lab -n platform-lab get deploy,sts,svc,ingress,resourcequota,limitrange,pvc,role,rolebinding
@@ -369,167 +408,6 @@ A new application can briefly be Unknown, then OutOfSync/Missing. Check
 for comparison errors. The three expected targets are Deployment, Service
 and Ingress named `nginx`. No Namespace, quota, LimitRange, Secret, storage or Helm
 release belongs in this diff.
-
-## Move an existing Nginx Application
-
-Use this once for a lab where Argo CD still owns five objects. Fresh
-installations skip it. Keep one macOS zsh terminal open across the merge.
-At the repository root, define the [dedicated helpers](#check-the-target-and-install)
-and run `make status`. Confirm the dedicated engine, API and three Ready nodes. Run each step separately. Stop on a failed check,
-unfamiliar owner, active operation, replacement or workload diff. Keep the
-cluster running. No Helm upgrade, workload apply, deletion or forced sync
-is needed.
-
-### Before merging the path change
-
-Freeze other merges and syncs. Verify CI, the old Git revision and a
-healthy five-object Application. Record the revision and UIDs for rollback.
-The Git revision preserves the old definitions. Stop if there is live drift.
-
-```sh
-set -o pipefail
-git fetch origin main
-old=$(git rev-parse origin/main)
-echo "$old"
-argo get application nginx -o json | jq -e --arg old "$old" '
-  .status.sync.revision==$old and .status.sync.status=="Synced" and
-  .status.health.status=="Healthy" and .operation==null and
-  (.status.resources|length)==5 and .spec.syncPolicy.automated.prune==false'
-git cat-file -e "${old}:$(argo get application nginx -o jsonpath='{.spec.source.path}')/kustomization.yaml"
-inventory() {
-  lab -n platform-lab get deploy/nginx svc/nginx ingress/nginx resourcequota/lab-budget limitrange/container-defaults -o json |
-    jq -r '.items[] | [.kind,.metadata.name,.metadata.uid,.metadata.annotations["argocd.argoproj.io/tracking-id"]] | @tsv' | sort
-}
-before=$(inventory)
-echo "$before"
-lab -n platform-lab get pods,pvc
-```
-
-Expect five `nginx:` tracking IDs and two Ready pods. Save `old` and
-the inventory output outside the repository for use if the terminal closes. Check the previous
-source exists at that commit. If main has **already moved**, recover the
-last verified five-object SHA from Git history, confirm its source exists
-and compare it to the live objects before using that SHA as `old`.
-
-With approval, pause and pin together. A pause alone still allows comparison
-against a path that will disappear at merge. Keep the old patch until the
-new path exists. This changes the Application only.
-
-```sh
-pin=$(jq -nc --arg rev "$old" '{spec:{source:{targetRevision:$rev},syncPolicy:{automated:{enabled:false}}}}')
-argo patch application nginx --type=merge -p "$pin"
-argo get application nginx -o json | jq -e --arg old "$old" '
-  .spec.source.targetRevision==$old and .spec.syncPolicy.automated.enabled==false and .operation==null'
-```
-
-Require true. Keep this terminal open. In GitHub, merge the reviewed PR
-only after **YAML lint** and **Kubernetes schemas** pass.
-Leave the Application pinned if the merge is delayed.
-
-### After merge, while paused
-
-Use the merged checkout. Compare the reviewed revision and rendered Nginx
-objects. Review the policy and permission changes before applying anything.
-
-```sh
-git switch main
-git pull --ff-only origin main
-rev=$(git rev-parse HEAD)
-git status --short --branch
-governance=environments/local/namespaces/platform-lab
-policies=(-f "$governance/limitrange.yaml" -f "$governance/resourcequota.yaml")
-app=environments/local/applications/nginx.yaml
-kubectl kustomize applications/nginx
-lab diff "${policies[@]}"
-lab diff -f environments/local/access.yaml -f environments/local/projects/lab.yaml
-```
-
-Expect the same resource names, specifications and labels. Only the two
-policies lose Argo tracking. The writer Role and project lose the two policy
-kinds. Missing last-applied annotations can result in metadata additions.
-Diff exit 1 means changes to review. Higher values are errors.
-
-Replace the entire source to remove the old inline namespace patch. A plain
-apply can retain that field on an Application created without a last-applied
-annotation. The guard requires a paused Application.
-
-```sh
-source_patch() {
-  lab create --dry-run=client -f - -o json | jq -c '
-    [{op:"test",path:"/spec/syncPolicy/automated/enabled",value:false},
-     {op:"replace",path:"/spec/source",value:.spec.source}]'
-}
-switch_source=$(source_patch <"$app")
-argo patch application nginx --type=json -p "$switch_source" --dry-run=server -o json | jq '.spec.source'
-lab apply --dry-run=server --validate=strict "${policies[@]}" -o json |
-  jq -e '(.items|length)==2 and all(.items[]; .metadata.annotations["argocd.argoproj.io/tracking-id"]==null)'
-```
-
-Require `applications/nginx` on `main` without a patch, and true for
-the tracking check. If a tracking ID would remain, stop and inspect the
-previous field ownership. Then apply only the reviewed changes.
-
-```sh
-argo patch application nginx --type=json -p "$switch_source"
-argo wait application/nginx --for=jsonpath='{.status.sync.revision}'="$rev" --timeout=300s
-argo get application nginx -o json | jq '{resources:.status.resources,conditions:.status.conditions}'
-```
-
-Review App Diff. The policies may appear as extras until tracking clears.
-Never select Prune. Leave the three Nginx objects untouched.
-
-```sh
-lab apply --validate=strict "${policies[@]}"
-lab apply --validate=strict -f environments/local/access.yaml -f environments/local/projects/lab.yaml
-inventory
-test "$(inventory | cut -f1-3)" = "$(echo "$before" | cut -f1-3)" && echo "Original UIDs preserved"
-lab -n platform-lab describe resourcequota lab-budget
-lab -n platform-lab describe limitrange container-defaults
-argo get application nginx -o json | jq '{sync:.status.sync,health:.status.health,resources:.status.resources}'
-```
-
-Require `Original UIDs preserved` and unchanged budgets. Refresh the dashboard.
-Expect three tracked objects (Deployment, Service, Ingress), Synced and Healthy.
-Verify the controller can still patch Nginx but cannot change the two policies.
-These checks require impersonation rights. Expect `yes`, `no`, `no` in order.
-An expected denial returns exit code 1. Stop on an error or unexpected grant.
-
-```sh
-for resource in deployments.apps resourcequotas limitranges; do
-  lab -n platform-lab auth can-i patch "$resource" \
-    --as=system:serviceaccount:argocd:argocd-application-controller \
-    --as-group=system:authenticated --as-group=system:serviceaccounts --as-group=system:serviceaccounts:argocd
-done
-```
-
-Verify two Ready replicas and HTTP 200 using [verification](#verify-auto-sync).
-Only then [activate auto-sync](#activate-auto-sync) and verify again.
-
-### Handover rollback
-
-If the merge was cancelled, confirm main still contains the original path.
-Run `git show "${old}:environments/local/applications/nginx.yaml" | argo apply -f -`
-only after verifying the live diff and original SHA. If the handover fails
-after merge, keep automation paused. With approval, restore the old access
-and project from the recorded commit, then restore its source pinned to
-that commit. Run only the steps needed for changes already applied.
-
-```sh
-git show "${old}:environments/local/access.yaml" | lab apply -f -
-git show "${old}:environments/local/projects/lab.yaml" | lab apply -f -
-rollback=$(git show "${old}:environments/local/applications/nginx.yaml" | source_patch |
-  jq -c --arg rev "$old" '.[1].value.targetRevision=$rev')
-argo patch application nginx --type=json -p "$rollback"
-argo wait application/nginx --for=jsonpath='{.status.sync.revision}'="$old" --timeout=300s
-inventory
-```
-
-If the two policies were released, check they still have the original UIDs
-and no competing owner. Review the five-object diff and use a manual sync
-with pruning, force and replace off only if the changes restore tracking
-alone. Confirm the original inventory, health and HTTP response. Return to
-`main` only after a reviewed revert restores the old path or a corrected
-migration passes the checks above.
 
 ## Activate auto-sync
 
@@ -717,7 +595,7 @@ and diff. Keep force, replace and prune off.
 
 The Helm release owns all four Argo CD policies. Its server rule replaces
 the upstream allow-all under the same name. The controller and repository
-metrics selectors are limited to monitoring. Review [ingress tests](security-basics.md#stage-and-verify-ingress)
+metrics selectors are limited to monitoring. Review [ingress tests](platform-security.md#stage-and-verify-ingress)
 before and after upgrades. Keep direct Kubernetes access for recovery.
 
 Review upstream release notes including CRD compatibility. Update the
@@ -748,8 +626,8 @@ to projects or applications require the separate registration review above.
 | Failed or exhausted retries | Run `make argocd-diagnose`. Inspect operation phase, retry count, conditions and events. Correct bad desired state via PR. After a transient issue clears, review the SHA and diff before a manual retry with pruning disabled. |
 | SharedResourceWarning or conflict | Inspect tracking annotations and `release list -A`. Resolve competing ownership first. Never force or replace. |
 | Synced but unhealthy | Inspect the ReplicaSet, pod readiness and EndpointSlices via `make argocd-diagnose`. A successful apply alone does not prove availability. |
-| Sync denied | Follow the [group-aware access checks](security-basics.md#workload-identity-audit). Expect deployment patch access in platform-lab and denial in kube-system. Compare Role, bindings and project allowlist. Avoid widening cluster access. |
-| Unhealthy or HTTP failure | Check `lab -n platform-lab get pods,ingress,endpointslices` and the [networking runbook](workload-basics.md#networking-and-ingress). Recheck rollout and HTTP. |
+| Sync denied | Follow the [group-aware access checks](platform-security.md#workload-identity-audit). Expect deployment patch access in platform-lab and denial in kube-system. Compare Role, bindings and project allowlist. Avoid widening cluster access. |
+| Unhealthy or HTTP failure | Check `lab -n platform-lab get pods,ingress,endpointslices` and the [networking runbook](../labs/workload-basics.md#networking-and-ingress). Recheck rollout and HTTP. |
 
 ## Ownership and recovery
 
