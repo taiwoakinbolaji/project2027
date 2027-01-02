@@ -42,7 +42,10 @@ terminals. Stop at any unexpected result.
 
 | Example | Underlying operation | Expected result |
 | --- | --- | --- |
-| `make ci` | Run the six targeted validation checks below. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
+| `make ci` | Lint YAML and run the complete security and manifest suite. | Same [checks as GitHub Actions](../../README.md#continuous-integration) with local tools. |
+| `make install-trivy` | Verify the checkout-local executable or install from a pinned archive. | [Verified version and provenance](security-basics.md#vulnerability-management). |
+| `make validate-security` | Run manifest validation once and scan sources, rendered resources and ARM64 images. | [Gate and reports](security-basics.md#security-gate-and-reports). |
+| `make image-inventory` | Inspect the dedicated live lab through the verified client and Docker context. | [Compare observed identities](security-basics.md#compare-live-and-declared-images). |
 | `make validate-logging` | Validate Loki, Alloy, Tempo and Traefik telemetry. | All three native configuration checks pass. |
 | `make tracing-status` | Check GitOps, Tempo, endpoints and a recent TraceQL match. | Fails for a missing Application, incomplete OTLP endpoints or no recent matches. [Verify tracing](monitoring.md#verify-tracing) with real traffic. |
 | `make validate-monitoring` | Render the stack with both values files and build the monitoring Kustomization. Check schemas, permissions, [dashboards](monitoring.md#provision-verify-and-recover), rules and routes. | Values match the Application order. Rule fixtures and [receiver checks](monitoring.md#alerting) pass without cluster access. |

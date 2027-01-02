@@ -56,9 +56,19 @@ ls infrastructure/local/colima.yaml infrastructure/local/k3d-config.yaml
 Install the [pinned Git hooks](../../README.md#local-validation) once per
 clone. Follow [Helm client setup](../../README.md#install-and-validate)
 to install or verify the single client on PATH. Installation uses `curl`,
-`shasum`, `tar` and internet access. Then run `make help` and `make validate`.
-Expect a short list of everyday commands and a passing
-[full local suite](infrastructure-automation.md#validation-scope).
+`shasum`, `tar` and internet access. Install the [verified checkout-local Trivy CLI](security-basics.md#vulnerability-management)
+before validation. Reserve at least 5 GiB of free Mac disk for the tool,
+database, cache and temporary layers. No VM changes are required.
+
+```sh
+make install-trivy
+make help
+make validate
+```
+
+Expect `Verified Trivy 0.77.0 (macOS-ARM64)`, the everyday command list
+and a [full local suite](infrastructure-automation.md#validation-scope)
+including a fresh database check, ARM64 scans and `.local/security.json`.
 Use `make help-all` to find the individual setup and recovery commands
 used below. Both help commands only print instructions.
 Validation downloads pinned schemas without connecting to a cluster.

@@ -8,6 +8,7 @@ MANIFESTS := pod-security validate-secrets sealed-secrets-crd \
 ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard argocd-diff argocd-verify argocd-diagnose
 MONITORING := credentials-status sealed-secrets-status monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-alerts monitoring-resources \
               monitoring-diagnose monitoring-forward monitoring-reset-grafana logging-init logging-status tracing-status
+.PHONY: install-trivy image-inventory validate-security validate-manifests
 .PHONY: $(ARGOCD) $(MONITORING)
 .PHONY: rbac-audit check-secrets help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
 
@@ -36,6 +37,9 @@ help-all: help
 	  '' \
 	  'Targeted checks and previews' \
 	  '  make ci                   Run just the GitHub Actions checks locally' \
+	  '  make install-trivy        Install and verify the pinned project scanner' \
+	  '  make validate-security    Validate manifests and scan sources, renders and images' \
+	  '  make image-inventory      List live lab container references and identities' \
 	  '  make validate-yaml        Lint repository YAML' \
 	  '  make validate-kubernetes  Render Kustomize and check standard manifests' \
 	  '  make validate-helm        Lint, render and schema-check application charts' \
@@ -122,9 +126,22 @@ validate-yaml:
 $(MANIFESTS):
 	@/bin/bash scripts/validate-manifests.sh $@
 
+install-trivy:
+	@/bin/bash scripts/trivy-cli.sh $@
+
+image-inventory:
+	@/bin/bash scripts/validate-manifests.sh $@
+
+validate-security: check-secrets
+	@/bin/bash scripts/trivy-cli.sh
+	@ruby tests/trivy.rb
+	@ruby scripts/trivy.rb
+
 # "make ci" runs the checks shared with GitHub Actions. "make validate" adds
 # local script checks, simulated lifecycle tests and hooks. Both work with the VM off.
-ci: check-secrets validate-yaml validate-secrets validate-kubernetes validate-helm validate-argocd validate-monitoring validate-logging
+ci: check-secrets validate-yaml validate-security
+
+validate-manifests: validate-secrets validate-kubernetes validate-helm validate-argocd validate-monitoring validate-logging
 
 # validate-yaml already linted the checkout. Standalone Git hooks still run it.
 validate: ci

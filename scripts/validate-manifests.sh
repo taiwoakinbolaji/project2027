@@ -33,6 +33,13 @@ check_nginx() {
     die "Expected only the nginx Deployment, Service and Ingress without hooks or sync overrides."
 }
 
+# The scanner owns this private scratch directory and its cleanup.
+scan_render() {
+  if [[ -n "${SCAN_RENDER_DIR:-}" ]]; then
+    cat >"$SCAN_RENDER_DIR/${1//\//-}.yaml"
+  fi
+}
+
 validate_kubernetes() {
   local dir file rendered
   local -a standalone
@@ -51,6 +58,7 @@ validate_kubernetes() {
       log "Rendering $dir"
       rendered=$(kubectl kustomize "$dir" | ruby scripts/check-secrets.rb --rendered)
       manifest_array <<<"$rendered" | ruby scripts/check-rbac.rb workload
+      scan_render "kustomize-${dir%/}" <<<"$rendered"
       validate_resources <<<"$rendered"
       if [[ "$dir" == applications/nginx/ ]]; then check_nginx <<<"$rendered"; fi
     elif [[ "$dir" == tests/kubernetes/* ]]; then
@@ -115,6 +123,7 @@ helm_charts() {
       local rendered
       rendered=$(render_chart "$release" "$chart" "${options[@]}")
       manifest_array <<<"$rendered" | ruby scripts/check-rbac.rb workload
+      scan_render "helm-$release" <<<"$rendered"
       validate_resources <<<"$rendered"
     else
       render_chart "$release" "$chart" "${options[@]}"
@@ -190,6 +199,7 @@ sealed_chart() (
   options=(--namespace sealed-secrets --kube-version "$version" -f platform/sealed-secrets/values.yaml)
   helm lint "$work/chart.tgz" --strict "${options[@]}"
   helm template sealed-secrets "$work/chart.tgz" "${options[@]}" --skip-crds >"$work/controller.yaml"
+  scan_render sealed-secrets <"$work/controller.yaml"
   {
     cat environments/local/sealed-secrets/namespace.yaml
     cat "$work/controller.yaml"
@@ -227,8 +237,9 @@ validate_argocd() (
   options=(--namespace argocd --kube-version "$version" -f bootstrap/argocd/values.yaml)
   helm lint "$work/chart.tgz" --strict "${options[@]}"
   # Check chart-owned bindings and the two overridden ClusterRoles in memory.
-  helm template argocd "$work/chart.tgz" "${options[@]}" --skip-crds |
-    manifest_array >"$work/argocd.json"
+  helm template argocd "$work/chart.tgz" "${options[@]}" --skip-crds >"$work/argocd.yaml"
+  scan_render argocd <"$work/argocd.yaml"
+  manifest_array <"$work/argocd.yaml" >"$work/argocd.json"
   ruby scripts/check-rbac.rb argocd <"$work/argocd.json"
   jq -r '.[] | select(.kind=="NetworkPolicy") | "---", tojson' "$work/argocd.json" | validate_resources
   # Validate the route after Helm expands the hostname and release namespace.
@@ -519,6 +530,7 @@ RUBY
       .spec.syncPolicy.retry=={limit:3,backoff:{duration:"5s",factor:2,maxDuration:"20s"}} and
       (.spec.syncPolicy.syncOptions|sort)==["Delete=false","FailOnSharedResource=true","Prune=false"]
     ' >/dev/null || die "Check the monitoring project and delivery policy."
+  scan_render monitoring <"$work/render.yaml"
   manifest_array <"$work/render.yaml" >"$work/resources.json"
   ruby scripts/check-rbac.rb monitoring <"$work/resources.json"
   jq -e --argjson project "$(yaml_json environments/local/projects/monitoring.yaml)" '
@@ -645,6 +657,7 @@ validate_logging() (
     helm lint "$archive" --strict "${options[@]}"
     helm template "$name" "$archive" "${options[@]}" --skip-crds >"$work/render.yaml"
     validate_resources "$work/render.yaml"
+    scan_render "$name" <"$work/render.yaml"
     manifest_array <"$work/render.yaml" >"$work/items.json"
     ruby scripts/check-rbac.rb "$name" <"$work/items.json"
     jq -e --arg name "$name" --arg ns "$namespace" '
@@ -711,12 +724,32 @@ validate_logging() (
 )
 
 # Explicit live inspection only. CI never invokes this target or uses a cluster.
-pod_security() {
-  local ns level running minor="v${version%.*}"
+live_client() {
   CONFIG="$HOME/.kube/$LAB.yaml"
   export KUBECONFIG="$CONFIG"
   make status >/dev/null
   [[ $(lab_kubectl config current-context) == "$KUBE_CONTEXT" ]] || die "Check the dedicated kubeconfig."
+}
+
+image_inventory() {
+  live_client
+  lab_kubectl get nodes -o custom-columns=NODE:.metadata.name,OS:.status.nodeInfo.operatingSystem,ARCH:.status.nodeInfo.architecture
+  lab_kubectl get pods -A -o json | jq -r '
+    .items[] as $p | $p.status as $s |
+    ($p.spec | (.initContainers[]?, .containers[]?, .ephemeralContainers[]?)) as $c |
+    ([$s | (.initContainerStatuses[]?, .containerStatuses[]?, .ephemeralContainerStatuses[]?) |
+      select(.name==$c.name)][0]) as $status |
+    [$p.metadata.namespace, ($p.metadata.ownerReferences[0].name // $p.metadata.name),
+     $p.spec.nodeName, $c.name, $c.image, $status.image, $status.imageID] | @tsv' | sort -u
+  docker --context "$DOCKER_NAME" ps --filter "name=k3d-$LAB-" -q |
+    while read -r id; do
+      docker --context "$DOCKER_NAME" inspect --format '{{.Name}} {{.Config.Image}} {{.Image}}' "$id"
+    done
+}
+
+pod_security() {
+  local ns level running minor="v${version%.*}"
+  live_client
   running=$(lab_kubectl version -o json | jq -er '.serverVersion.gitVersion')
   [[ $running == "$minor".* ]] || die "Review the PSA pin for $running before testing $minor."
   log "Current admission labels on $running"
@@ -759,6 +792,7 @@ shopt -s nullglob
 case "${1:-}" in
   validate-secrets | sealed-secrets-crd) sealed_chart "$1" ;;
   validate-kubernetes) validate_kubernetes ;;
+  image-inventory) image_inventory ;;
   pod-security) pod_security ;;
   validate-argocd) validate_argocd ;;
   validate-monitoring) validate_monitoring ;;
