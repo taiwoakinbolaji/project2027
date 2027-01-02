@@ -106,6 +106,10 @@ copies outside Git. Monitoring syncs the encrypted Traefik verifier
 for Prometheus and Alertmanager. Recover keys and local login files before
 registering monitoring on a rebuilt cluster.
 
+[Vulnerability management](docs/runbooks/security-basics.md#vulnerability-management)
+covers the Trivy gate, ARM64 image inventory, database freshness and the
+[initial findings](docs/runbooks/security-basics.md#initial-arm64-baseline).
+
 ## Local monitoring
 
 For [centralised logging](docs/runbooks/monitoring.md#centralised-logging),
@@ -264,13 +268,18 @@ Review new files before staging because Git cannot detect secrets by content.
 ## Continuous integration
 
 [CI](.github/workflows/ci.yaml) runs on every push, pull requests targeting
-`main` and manual runs from **Actions → CI → Run workflow**. The two
+`main`, Mondays at 05:23 UTC and manual runs from **Actions → CI → Run workflow**. The two
 read-only jobs use no cluster credentials and deploy nothing.
 
 | GitHub check | Local command | Scope |
 | --- | --- | --- |
 | YAML lint | `make check-secrets`, `make validate-yaml` | Kubernetes credential policy, redacted Gitleaks history scan in CI and repository YAML using [our lint rules](.yamllint.yaml), including the workflow itself |
 | Kubernetes schemas | `make validate-kubernetes`, `make validate-helm`, `make validate-argocd`, `make validate-secrets`, `make validate-monitoring`, `make validate-logging` | Check applications, namespace policies, [manual exercises](tests/kubernetes/), the bootstrap chart, version-matched CRD schemas, RBAC, monitoring routes, rules and native logging and tracing configurations |
+
+On PRs, weekly and manual runs, **Kubernetes schemas** runs
+`make validate-security`. This includes the manifest checks above and
+scans the same renders, repository and image digests. See the
+[gate and reports](docs/runbooks/security-basics.md#security-gate-and-reports).
 
 From the checkout root on macOS, install missing tools and check versions
 against the [tested baseline](docs/runbooks/infrastructure-setup.md#1-install-tools-and-clone).
@@ -283,13 +292,14 @@ yamllint --version
 kubeconform -v
 kubectl version --client
 make install-helm
+make install-trivy
 make ci
 ```
 
-Expect 16 standard resources, a skip until the first application chart
-is added, nine GitOps resources, three lab access objects,
-108 monitoring and bootstrap resources, 17 logging and five Tempo resources, nine mounted dashboards,
-45 project queries, 216 Prometheus rules, rule lifecycle tests and six local routes.
+Expect 17 standard resources, a skip until the first application chart
+is added, 11 GitOps resources, three lab access objects,
+114 monitoring and bootstrap resources, 17 logging and five Tempo resources, nine mounted dashboards,
+45 project queries, 217 Prometheus rules, rule lifecycle tests and six local routes.
 The [manifest validator](scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](infrastructure/local/k3d-config.yaml).
 It renders Kustomizations in `applications/*/` and `tests/kubernetes/*/`.

@@ -7,6 +7,8 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 1"
 
 permissions:
   contents: read
@@ -41,7 +43,7 @@ jobs:
   kubernetes:
     name: Kubernetes schemas
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -62,16 +64,36 @@ jobs:
           chmod +x kubectl kubeconform
           echo "$PWD" >> "$GITHUB_PATH"
       - run: make check-secrets
-      - run: make validate-kubernetes
       # Use the same Helm pin as macOS, installed in this runner's temporary PATH.
       - name: Install pinned Helm on the runner
         run: HELM_BIN_DIR="$RUNNER_TEMP/tools" make install-helm
-      - name: Lint Helm charts and validate rendered Kubernetes resources
-        run: make validate-helm
-      - name: Check Argo CD bootstrap and validate GitOps manifests against its CRDs
-        run: make validate-argocd
-      - run: make validate-secrets
-      - name: Validate monitoring, Grafana, SLOs, alert lifecycles and Alertmanager routing
-        run: make validate-monitoring
-      - name: Check Loki, Alloy, Tempo, native configurations and Traefik tracing policy
-        run: make validate-logging
+      # Keep push validation. Scan the proposed merge once, plus scheduled
+      # and manual assessments. Avoid restoring week-old snapshots.
+      - name: Validate manifests, schemas, Helm, GitOps and observability
+        if: github.event_name == 'push'
+        run: make validate-manifests
+      - name: Verify Trivy release and executable
+        if: github.event_name != 'push'
+        id: trivy
+        run: |
+          make install-trivy
+          echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - name: Restore public vulnerability data
+        if: github.event_name != 'push'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: .local/trivy-cache/db
+          key: trivy-v2-${{ steps.trivy.outputs.day }}
+      - name: Validate the same manifests and scan dependencies, configurations and ARM64 images
+        id: security
+        if: github.event_name != 'push'
+        run: make validate-security
+      - name: Retain only sanitised security metadata
+        if: always() && (steps.security.outcome == 'success' || steps.security.outcome == 'failure')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: trivy-linux-arm64
+          path: .local/security.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7

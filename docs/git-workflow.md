@@ -53,6 +53,12 @@ for fields supplied at render time. For schema fetch errors, check network
 access and the pinned version and registry before retrying. Never skip
 missing schemas.
 
+On PRs the **Kubernetes schemas** check includes the
+[Trivy gate](runbooks/security-basics.md#security-gate-and-reports). A green
+branch push alone does not exercise it. Inspect the proposed merge report,
+including advisory findings and any exception evidence. Use **Actions → CI →
+Run workflow** to repeat a full assessment or investigate Monday's run.
+
 To reproduce protection after both jobs have run, open repository
 **Settings → Branches**. Protect `main`, require a pull request and both
 status checks from GitHub Actions, and require an up-to-date branch.
