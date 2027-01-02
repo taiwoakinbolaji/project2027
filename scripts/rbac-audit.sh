@@ -130,6 +130,15 @@ no platform-lab/default platform-lab create pods --subresource=attach
 no platform-lab/default platform-lab create pods --subresource=portforward
 no platform-lab/default platform-lab patch pods --subresource=ephemeralcontainers
 no platform-lab/default monitoring list secrets
+yes cert-manager/cert-manager monitoring create secrets
+no cert-manager/cert-manager cert-manager update secrets/project2027-ca
+no cert-manager/cert-manager platform-lab create secrets
+no cert-manager/cert-manager-webhook cert-manager get secrets/project2027-ca
+no argocd/argocd-application-controller cert-manager list secrets
+no argocd/argocd-application-controller monitoring create certificaterequests.cert-manager.io
+no platform-lab/default monitoring create certificates.cert-manager.io
+review cert-manager/cert-manager cluster list secrets
+review cert-manager/cert-manager-cainjector cert-manager list secrets
 REVIEWS
 ((failures == 0)) || die "$failures unexpected decisions. Investigate before changing any grants."
 log "Expected access decisions verified. Review sensitive grants separately."

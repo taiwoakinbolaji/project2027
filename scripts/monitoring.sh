@@ -262,7 +262,7 @@ check_target_coverage() {
     (group_by(.labels.job) | map({key:.[0].labels.job,value:length}) | from_entries) as $jobs |
     ({"apiserver":1,"kube-state-metrics":1,"node-exporter":$nodes,
       "kubelet":($nodes*2),"lab-prometheus":2,"lab-alertmanager":2,"lab-operator":1,
-      "monitoring-grafana":1,"monitoring/argocd":3,"monitoring/traefik":1}
+      "monitoring-grafana":1,"monitoring/argocd":3,"monitoring/traefik":1,"monitoring/cert-manager":3}
       + if $logging then {"monitoring/loki":1,"monitoring/alloy":$nodes} else {} end
       + if $sealed then {"monitoring/sealed-secrets":1} else {} end
       + if $tracing then {"monitoring/tempo":1} else {} end) as $expected |

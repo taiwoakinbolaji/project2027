@@ -1502,9 +1502,9 @@ make sealed-secrets-status
 mon get secret metrics-auth -o json |
   jq '{uid:.metadata.uid,type,keys:(.data|keys),owners:(.metadata.ownerReferences|length)}'
 for host in prometheus alertmanager; do
-  curl -q --noproxy '*' --cacert "$private/monitoring.crt" -sS -o /dev/null \
+  curl -q --noproxy '*' --cacert "$HOME/.config/project2027/project2027-ca.crt" -sS -o /dev/null \
     -w '%{http_code}\n' "https://$host.localhost:8443/-/ready"
-  curl -q --noproxy '*' --cacert "$private/monitoring.crt" --netrc-file "$private/netrc" \
+  curl -q --noproxy '*' --cacert "$HOME/.config/project2027/project2027-ca.crt" --netrc-file "$private/netrc" \
     -fsS -o /dev/null -w '%{http_code}\n' "https://$host.localhost:8443/-/ready"
 done
 ```
@@ -1690,7 +1690,9 @@ after the access files are installed. Keep user workloads out of the key namespa
 | monitoring/metrics-auth, Opaque, users | Operator seeds the object. Sealed Secrets maintains the Traefik bcrypt verifier. No password or middleware reference change. |
 | monitoring/grafana-admin, Opaque, admin-user, admin-password, secret-key | Operator and Grafana existingSecret. Database password changes separately. Preserve encryption key and [recovery procedure](monitoring.md#recover-grafana-access). |
 | monitoring/alertmanager-routes-*, Opaque, alertmanager.yaml | Operator stages immutable routing by content hash. No live notification credentials. Preserve rollback and Operator-generated configurations. |
-| monitoring/monitoring-tls, node-metrics-tls and argocd/argocd-server-tls, kubernetes.io/tls, tls.crt and tls.key | Operator-managed pairs consumed by Traefik, exporter and Argo CD. Keep trust distribution and certificate renewal together. |
+| monitoring/monitoring-tls and node-metrics-tls | Operator rollback pair and active node proxy pair. Retain the pinned node certificate. |
+| monitoring/*-managed-tls and argocd/argocd-server-tls | [cert-manager leaves](tls.md), with the original Argo CD operator files retained for recovery. |
+| cert-manager/project2027-ca and cert-manager-webhook-ca | Separate lab signer and webhook authority. Only the lab CA belongs in project clients. |
 | argocd/argocd-secret, argocd-initial-admin-secret and argocd-redis, Opaque | Argo CD bootstrap and runtime use admin.password, admin.passwordMtime, server.secretkey, initial password and Redis auth respectively. Keep with original owners. No private repository credential was required. |
 | Helm release records, K3s node identities, generated configs, registry keys, reader-dummy | Preserve controller or lab ownership. Never import tokens or generated credentials. |
 
@@ -1760,8 +1762,8 @@ before the monitoring Application is registered.
   protects stored settings. Moving the bootstrap password to Git would leave
   SQLite unchanged because [Grafana initializes the login once](https://grafana.com/docs/grafana/latest/setup-grafana/configure-grafana/#admin_password).
   A second writer would compete with [recovery](monitoring.md#recover-grafana-access).
-- Expect three matching certificate/key pairs, valid server names and more
-  than 30 days before expiry. Check all node-exporter HTTPS targets. An
+- Expect two matching operator monitoring pairs and four managed leaves.
+  Check the [CA and HTTPS gates](tls.md#diagnosis) separately. Check all node-exporter HTTPS targets. An
   expired certificate, wrong endpoint or missing file requires investigation,
   never an insecure bypass. Restore matching pairs or schedule renewal with
   client trust changes. Keep [Argo CD TLS](argocd.md#renew-the-certificate)

@@ -3,7 +3,7 @@ SHELL := /bin/bash
 # Keep lifecycle operations sequential within a single Make invocation.
 .NOTPARALLEL:
 LIFECYCLE := preflight up status down infra-up cluster-create cluster-start cluster-stop kubeconfig cluster-delete
-MANIFESTS := validate-cert-manager cert-manager-bootstrap render-cert-manager certificate-status pod-security validate-secrets sealed-secrets-crd \
+MANIFESTS := validate-cert-manager cert-manager-bootstrap render-cert-manager certificate-status verify-https pod-security validate-secrets sealed-secrets-crd \
              validate-kubernetes validate-helm render-helm validate-argocd validate-monitoring validate-logging
 ARGOCD := argocd-install argocd-upgrade argocd-status argocd-dashboard argocd-diff argocd-verify argocd-diagnose
 MONITORING := credentials-status sealed-secrets-status monitoring-crds monitoring-init monitoring-status monitoring-targets monitoring-alerts monitoring-resources \
@@ -63,6 +63,7 @@ help-all: help
 	  '  make cert-manager-bootstrap Print verified operator resources' \
 	  '  make render-cert-manager  Print GitOps workloads from the signed chart' \
 	  '  make ca-verify            Verify the encrypted signing key backup on macOS' \
+	  '  make verify-https         Verify client trust and compare each served leaf' \
 	  '  make certificate-status   Inspect controllers, issuers and public certificates' \
 	  '  make validate-secrets     Check controller, permissions and encrypted manifests' \
 	  '  make sealed-secrets-crd   Print the verified upstream CRD for bootstrap' \

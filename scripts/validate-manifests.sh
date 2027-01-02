@@ -835,19 +835,40 @@ cert_manager() (
 certificate_status() {
   live_client
   require_tools openssl
-  local ns name secret
+  local ns name secret cert served anchor="$HOME/.config/project2027/project2027-ca.crt"
   lab_kubectl -n cert-manager get deployments
+  lab_kubectl -n cert-manager get deployments -o json |
+    jq -e '(.items|length)==3 and all(.items[];.status.availableReplicas==1)' >/dev/null || die "Inspect cert-manager Pods."
   lab_kubectl get clusterissuer project2027
+  lab_kubectl get clusterissuer project2027 -o json |
+    jq -e 'any(.status.conditions[];.type=="Ready" and .status=="True")' >/dev/null || die "Issuer is not ready."
   lab_kubectl get certificates -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,READY:.status.conditions[?(@.type=="Ready")].status,START:.status.notBefore,END:.status.notAfter,RENEW:.status.renewalTime,REVISION:.status.revision'
   lab_kubectl -n cert-manager get secret project2027-ca -o 'jsonpath={.data.tls\.crt}' |
-    openssl base64 -d -A | openssl x509 -noout -subject -dates -fingerprint -sha256 -checkend 15552000
+    openssl base64 -d -A | cmp -s - "$anchor" || die "Signing CA differs from the approved client anchor."
+  openssl x509 -in "$anchor" -noout -subject -dates -fingerprint -sha256 -checkend 15552000
+  lab_kubectl -n cert-manager get secret cert-manager-webhook-ca -o 'jsonpath={.data.ca\.crt}' |
+    openssl base64 -d -A | openssl x509 -noout -subject -enddate -checkend 1209600
   for name in grafana prometheus alertmanager argocd; do
     ns=monitoring
     if [[ $name == argocd ]]; then ns=argocd; fi
     secret=$(lab_kubectl -n "$ns" get certificate "$name" -o json |
       jq -er 'select(any(.status.conditions[]; .type=="Ready" and .status=="True")) | .spec.secretName')
-    lab_kubectl -n "$ns" get secret "$secret" -o 'jsonpath={.data.tls\.crt}' |
-      openssl base64 -d -A | openssl x509 -noout -issuer -serial -ext subjectAltName -checkend 1209600
+    # shellcheck disable=SC2016 # Go template variables belong to kubectl.
+    [[ $(lab_kubectl -n "$ns" get secret "$secret" -o go-template='{{.type}} {{range $k,$v:=.data}}{{$k}} {{end}}') == "kubernetes.io/tls ca.crt tls.crt tls.key " ]] ||
+      die "Check $ns/$secret type and keys."
+    cert=$(lab_kubectl -n "$ns" get secret "$secret" -o 'jsonpath={.data.tls\.crt}' | openssl base64 -d -A)
+    openssl verify -trusted "$anchor" -verify_hostname "$name.localhost" -purpose sslserver <<<"$cert"
+    openssl x509 -noout -issuer -serial -ext subjectAltName -checkend 1209600 <<<"$cert"
+    ruby -ropenssl -e '
+      ca, leaf = [File.read(ARGV.first), STDIN.read].map { |pem| OpenSSL::X509::Certificate.new(pem) }
+      abort "Review CA or leaf lifetime" unless leaf.not_after < ca.not_after &&
+        leaf.not_before >= ca.not_before && leaf.not_after - leaf.not_before == 90 * 86400
+    ' "$anchor" <<<"$cert"
+    if [[ $1 == verify-https ]]; then
+      served=$(openssl s_client -connect 127.0.0.1:8443 -servername "$name.localhost" -verify_return_error \
+        -verify_hostname "$name.localhost" -CAfile "$anchor" </dev/null | openssl x509)
+      [[ $served == "$cert" ]] || die "Traefik or Argo CD has not reloaded $secret."
+    fi
   done
 }
 
@@ -855,7 +876,7 @@ shopt -s nullglob
 case "${1:-}" in
   validate-secrets | sealed-secrets-crd) sealed_chart "$1" ;;
   cert-manager-bootstrap | render-cert-manager | validate-cert-manager) cert_manager "$1" ;;
-  certificate-status) certificate_status ;;
+  certificate-status | verify-https) certificate_status "$1" ;;
   validate-kubernetes) validate_kubernetes ;;
   image-inventory) image_inventory ;;
   pod-security) pod_security ;;

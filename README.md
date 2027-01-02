@@ -110,6 +110,13 @@ registering monitoring on a rebuilt cluster.
 covers the Trivy gate, ARM64 image inventory, database freshness and the
 [initial findings](docs/runbooks/security-basics.md#initial-arm64-baseline).
 
+## Local TLS
+
+[Certificate setup and recovery](docs/runbooks/tls.md) covers cert-manager
+v1.22.0, the private lab CA and four HTTPS endpoints. After bootstrap run
+`make certificate-status` and `make verify-https`. Use project-specific
+trust. Existing browser pins may need review.
+
 ## Local monitoring
 
 For [centralised logging](docs/runbooks/monitoring.md#centralised-logging),
