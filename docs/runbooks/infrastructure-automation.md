@@ -15,8 +15,9 @@ state-changing target. `make` with no arguments prints help. Make serialises
 targets within one invocation. Avoid concurrent lifecycle commands in other
 terminals. Stop at any unexpected result.
 
-`make help` lists everyday commands and `make help-all` adds targeted checks,
-previews and recovery. The tables here cover only the lifecycle targets that
+`make help` lists everyday commands and `make help-all` describes every command,
+including targeted checks, previews and recovery. Both print the `##` comments
+beside the targets in the [Makefile](../../Makefile). The tables here cover only the lifecycle targets that
 wrap Colima and K3d. Neither help command contacts the lab. The runbook for each
 [component](../../README.md#how-the-parts-fit-together) explains its own targets.
 
@@ -55,6 +56,31 @@ The [Makefile](../../Makefile) sends lifecycle commands to
 The dispatcher resolves its files from its own location. Successful
 commands return zero. GNU Make normally returns 2 on recipe failure.
 Read the first diagnostic above Make's error.
+
+### Find the script behind a target
+
+Part 2 of the [Makefile](../../Makefile) maps every target to one script.
+Use `make -n TARGET` to print the command without running it.
+
+| Script | Responsibility | Uses the cluster |
+| --- | --- | --- |
+| [infra.sh](../../scripts/infra.sh) with `colima.sh`, `cluster.sh` and `kubernetes-runtime.sh` | Lifecycle of the VM, cluster and client access | Yes |
+| [argocd.sh](../../scripts/argocd.sh) | Argo CD release, sync state and diagnosis | Yes |
+| [monitoring.sh](../../scripts/monitoring.sh) | Metrics, logging and tracing health | Yes |
+| [monitoring-logins.sh](../../scripts/monitoring-logins.sh) | Create, verify and recover private monitoring credentials | Yes |
+| [security-events.sh](../../scripts/security-events.sh) | Falco pilot, audit stream and security alerts | Yes |
+| [inspect.sh](../../scripts/inspect.sh) | Images, Pod security and certificates, read only | Yes |
+| [audit.sh](../../scripts/audit.sh), [rbac-audit.sh](../../scripts/rbac-audit.sh) | K3s audit policy, live identities and grants | Yes, except `audit-validate` |
+| [backup.py](../../scripts/backup.py), [lab-ca.swift](../../scripts/lab-ca.swift) | Recovery sets and the signing CA | Yes, except `ca-verify` |
+| [readiness.py](../../scripts/readiness.py) with `cis.py` | Production readiness evidence | Yes |
+| [validate/](../../scripts/validate/) | Charts, manifests and rules, one file per component | No |
+| [trivy.rb](../../scripts/trivy.rb) with `trivy-cli.sh` | Source, configuration and image scans | No |
+
+[common.sh](../../scripts/common.sh) holds the names, paths and helpers that
+every Bash script shares. [live.sh](../../scripts/live.sh) adds the dedicated
+kubeconfig, private files and CA for scripts that read the running lab. The
+`check-*.rb`, `pod-security.rb` and `network-policy.rb` files hold policy
+checks that the validators and live inspections both call.
 
 ## What the automation checks
 
@@ -104,13 +130,13 @@ entry point. Open [`main()`](../../scripts/infra.sh) and follow
 | K3d timeout or partial cluster | Inspect [node and pod diagnostics](k3d.md#other-symptoms). Check VM capacity and rerun `make status`. |
 | Missing context or certificate failure | Confirm the file and endpoint before [repairing access](k3d.md#missing-kubernetes-context). Expect `ok` from the readiness endpoint. |
 | Shutdown refused | Run `docker --context colima-project2027 ps`. Identify other workloads or a partial stop and resolve with their owner before retrying. |
-| Validation failure | Use `shfmt -ln bash -i 2 -ci -d scripts/*.sh tests/*.sh` for formatting differences or `/bin/bash tests/lifecycle.sh` to isolate tests. Review [hook diagnostics](../git-workflow.md#diagnose-a-failed-check). Rerun `make validate`. |
+| Validation failure | Use `shfmt -ln bash -i 2 -ci -d scripts/*.sh scripts/validate/*.sh tests/*.sh` for formatting differences or `/bin/bash tests/lifecycle.sh` to isolate tests. Review [hook diagnostics](../git-workflow.md#diagnose-a-failed-check). Rerun `make validate`. |
 
 ## Validation scope
 
-The [manifest validator](../../scripts/validate-manifests.sh) shares one
-Kubernetes version and strict schema policy across Kustomize, plain YAML
-and rendered charts. Applications use either `kustomization.yaml` or
+The [validators](../../scripts/validate/) share one Kubernetes version and
+strict schema policy in [shared.sh](../../scripts/validate/shared.sh) across
+Kustomize, plain YAML and rendered charts. Applications use either `kustomization.yaml` or
 `Chart.yaml`. Kubernetes validation covers the local namespace manifests and
 checks Nginx renders only its three application objects. Both Helm targets use the same rendering function.
 The [Helm CLI script](../../scripts/helm-cli.sh) checks the version for

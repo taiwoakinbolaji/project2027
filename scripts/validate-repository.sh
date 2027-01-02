@@ -5,7 +5,7 @@ set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/common.sh"
 cd "$ROOT"
 require_tools git shellcheck shfmt pre-commit k3d kubectl jq ruby
-files=(scripts/*.sh tests/*.sh)
+files=(scripts/*.sh scripts/validate/*.sh tests/*.sh)
 for file in "${files[@]}"; do /bin/bash -n "$file"; done
 shellcheck -x "${files[@]}"
 shfmt -ln bash -i 2 -ci -d "${files[@]}"

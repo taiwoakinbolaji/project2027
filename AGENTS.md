@@ -43,6 +43,8 @@ implementation and the roadmap. Planned work requires its own request.
   expand auto-sync, enable self-healing or allow pruning.
 - Give each script one clear responsibility. Extend the existing owner
   before adding a script. Share validation logic across local and CI checks.
+  Keep offline validators in `scripts/validate/`. Scripts that use the running
+  lab source `scripts/live.sh`. Describe each Make target with a `##` comment.
   When moving or consolidating scripts, check Make targets, CI consumers,
   tests and documentation together and update all affected references.
 

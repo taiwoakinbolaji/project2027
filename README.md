@@ -126,7 +126,8 @@ only reserved placeholder, for the [planned](#status-and-planned-work) EKS evalu
 | `platform/` | Configure shared services: cert-manager, Sealed Secrets and K3s API auditing. |
 | `observability/` | Configure metrics, logs, traces, discovery, traffic policy and TLS routes. |
 | `applications/` | Package workloads with Kustomize or [Helm](docs/runbooks/helm.md), including their Service and Ingress. |
-| `scripts/` | Automate repeatable setup, inspection and maintenance tasks. |
+| `scripts/` | Automate repeatable setup, inspection and maintenance tasks. See [which script does what](docs/runbooks/infrastructure-automation.md#find-the-script-behind-a-target). |
+| `scripts/validate/` | Check charts, manifests and rules offline, one file per component. |
 | `tests/` | Simulate infrastructure operations offline and keep manual Kubernetes exercises separate from platform services. |
 | `docs/architecture/` | Explain system boundaries, dependencies and data flows. |
 | `docs/decisions/` | Record significant choices, alternatives and trade-offs. |
