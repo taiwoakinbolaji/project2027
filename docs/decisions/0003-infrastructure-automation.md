@@ -1,6 +1,6 @@
 # ADR 0003 — Use Make and Bash for local infrastructure
 
-Accepted for the single-Mac lab.
+Accepted on 2026-12-28 for the single-Mac lab.
 
 ## Context
 

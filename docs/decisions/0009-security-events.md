@@ -1,4 +1,6 @@
-# 0009 Separate audit access from runtime capture
+# ADR 0009 — Separate audit access from runtime capture
+
+Accepted on 2027-01-02.
 
 ## Decision
 

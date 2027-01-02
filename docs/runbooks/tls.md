@@ -78,7 +78,7 @@ Expect Verified OK, checksum OK and v2.7.0. Do not use an unverified binary.
 ### Bootstrap and sync
 
 Confirm the API server Flannel source is still 10.42.0.0/32 as in the
-[sealing controller procedure](security-basics.md#sealed-secrets). Recheck
+[sealing controller procedure](sealed-secrets.md). Recheck
 before changing a route. The namespace enforces Restricted v1.37. Only
 Prometheus reaches TCP 9402 from Pods. The API server reaches the webhook
 on 10250. Egress uses the existing cluster default. The operator installs
@@ -155,7 +155,7 @@ identical public PEM and Ready=True. Record the public fingerprint separately.
 Back up the public anchor, ciphertext and independently protected Keychain
 recovery credential off-device after separate destination approval. Losing
 the Mac can still lose both factors. A local decryption check does not prove
-a cluster restore. Preserve [operator files](security-basics.md#protect-the-operator-files),
+a cluster restore. Preserve [operator files](sealed-secrets.md#protect-the-operator-files),
 including original leaf keys, browser pins and client trust configuration.
 Reissue managed leaves from Git instead of backing up ephemeral private keys.
 Never restore the webhook CA as a lab issuer.
@@ -215,7 +215,7 @@ the root signs leaves directly. Keep trust confined to project clients.
 
 The last row is an internal target. Migrating it requires an overlapping
 Prometheus CA pin and a verified proxy reload. Keep that certificate on
-its [existing lifecycle](security-basics.md#verify-operator-credentials)
+its [existing lifecycle](sealed-secrets.md#verify-operator-credentials)
 until both are tested. Traefik websecure (8443 in the Pod) remains mapped
 through 443 to loopback 8443. Web (8000) serves nginx.lab.test through
 80 on loopback 8080. A global redirect would break HTTP-only Nginx and

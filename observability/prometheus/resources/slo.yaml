@@ -241,7 +241,7 @@ spec:
             description: 'Both 5m and 1h exceed 6x. Inspect sustained errors, latency, volume and the last rollout.'
             dashboard_url: &dashboard https://grafana.localhost:8443/d/project2027-slo
             runbook_url: &guide
-              https://github.com/taiwoakinbolaji/project2027/blob/main/docs/runbooks/monitoring.md#service-reliability
+              https://github.com/taiwoakinbolaji/project2027/blob/main/docs/runbooks/reliability.md#service-reliability
         - alert: ServiceBudgetExhausted
           expr: |
             ((service_window_slo:burn:ratio{window="24h"} >= 1)

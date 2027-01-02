@@ -273,7 +273,7 @@ file and recurring sandbox failures point to network initialisation.
 | `lab_kubectl -n kube-system get pods -o custom-columns='NAME:.metadata.name,IMAGES:.status.containerStatuses[*].image'` | Compare running images with the inventory. Helm chart metadata can differ from the selected image. |
 | `lab_kubectl get servicecidrs` and `lab_kubectl get endpointslices -A -o custom-columns='SLICE:.metadata.name,ADDRESS:.endpoints[*].addresses,READY:.endpoints[*].conditions.ready,PORTS:.ports[*].port'` | Identify the Service range and trace each Service to ready backends. Missing endpoints suggest a selector, readiness or registration problem. |
 | `lab_kubectl get ingressclass` and `lab_kubectl get ingress,gateways.gateway.networking.k8s.io,httproutes.gateway.networking.k8s.io,ingressroutes.traefik.io -A` | Expect the Traefik class and no user routes on the empty lab. Investigate endpoints and routing rules if a configured route returns 404. |
-| [Inspect local storage](storage-basics.md#inspect-the-storage-stack) | Identify the configured base path, selected node, Docker volume and remaining VM space before diagnosing failed binds. |
+| [Inspect local storage](../labs/storage-basics.md#inspect-the-storage-stack) | Identify the configured base path, selected node, Docker volume and remaining VM space before diagnosing failed binds. |
 
 ### Trace the network layers
 
@@ -305,7 +305,7 @@ lab_docker exec "$server" iptables -t nat -S KUBE-NODEPORTS | grep 'kube-system/
   EndpointSlices above. Expect three ServiceLB pods forwarding to the
   Traefik VIP and NodePort rules for both allocated ports. Missing rules
   on one node warrant comparing the same command on another.
-- Use the [HTTP and internal tests](workload-basics.md#networking-and-ingress)
+- Use the [HTTP and internal tests](../labs/workload-basics.md#networking-and-ingress)
   only after manual workload setup. The platform checks require no test pod.
 
 ## Inspect node resources and metrics
@@ -375,11 +375,11 @@ empty result gives no long-term guarantee.
 
 ### Compare a workload with the system baseline
 
-Use the [Nginx exercise](workload-basics.md) to follow a Deployment down
+Use the [Nginx exercise](../labs/workload-basics.md) to follow a Deployment down
 to its pods and Service endpoints. Repeat the same measurements at two
 replicas and after cleanup. A green `make status` covers the platform,
 so check workload readiness and the HTTP response independently.
-If replicas are missing, [distinguish quota rejection from a scheduling failure](workload-basics.md#diagnose-missing-replicas)
+If replicas are missing, [distinguish quota rejection from a scheduling failure](../labs/workload-basics.md#diagnose-missing-replicas)
 before troubleshooting the cluster or changing node settings.
 
 ## Stop and restart
@@ -469,14 +469,14 @@ docker --context colima-project2027 exec k3d-project2027-server-0 nslookup kuber
 **Deletion can permanently destroy the control plane, Secrets and
 node-local data.** For normal downtime use [stop and restart](#stop-and-restart).
 Before a rebuild, check retained PVCs even for deleted StatefulSets.
-For the single-file lab, [verify an external copy](storage-basics.md#back-up-and-restore-a-file).
+For the single-file lab, [verify an external copy](../labs/storage-basics.md#back-up-and-restore-a-file).
 Other workloads require their own consistent backup and recovery plan.
 Never use deletion to repair a missing context, reconcile drift or move
 another engine's cluster.
 
 Verify the [owner](#verify-the-engine) and [health](#verify-readiness-and-ingress).
 List namespaces, controllers, storage, mounted paths and custom resources.
-The last command uses the [Helm client on PATH](../../README.md#install-and-validate)
+The last command uses the [Helm client on PATH](helm.md#install-and-validate)
 to list releases in all states without values.
 
 ```sh

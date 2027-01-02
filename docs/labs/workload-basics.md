@@ -3,21 +3,30 @@
 This optional exercise uses `platform-lab` on the dedicated cluster.
 Nginx has no persistent data or public endpoint. Check `make argocd-status`
 first if GitOps is installed. When the `nginx` Application exists, use
-[GitOps auto-sync](argocd.md#verify-auto-sync) for deployment and
+[GitOps auto-sync](../runbooks/argocd.md#verify-auto-sync) for deployment and
 restoration. Limit this guide to read-only inspection and connectivity checks
 until a deliberate ownership handover. Skip direct apply, mutation and cleanup.
 The [storage lab](storage-basics.md) can leave persistent claims here.
 If you ran [security basics](security-basics.md), [revoke the reader](security-basics.md#revoke-the-reader)
 before a namespace reset.
 Run one block at a time from the checkout root in macOS zsh. Stop at any
-unexpected result. Sections A–H are manual. Run A–F separately, except
-that C leads directly into D. Take the first H sample **before** deployment.
+unexpected result.
+
+| Sections | On a lab where Argo CD manages Nginx |
+| --- | --- |
+| Inspect, networking, G and platform measurements | Safe to run. Networking adds one temporary client Pod. |
+| A–F, namespace governance and scheduling | Skip the steps that change Nginx. Self-healing reverts them and can hide the result. |
+| Deploy and clean up | Skip. They compete with Argo CD for ownership. |
+
+On a lab without Argo CD, sections A–G are manual. Run A–F separately, except
+that C leads directly into D. Take the first [platform measurement](#measure-the-platform-before-and-after)
+**before** deployment.
 After setup, [namespace governance](#namespace-governance), [scheduling](#scheduling-lab)
 and [networking](#networking-and-ingress) each start at two healthy replicas.
 
 ## Select the target
 
-Use the [tested tools and running lab](infrastructure-setup.md#4-verify-and-recover).
+Use the [tested tools and running lab](../runbooks/infrastructure-setup.md#4-verify-and-recover).
 The functions below always select the private client file and context.
 `workload` also fixes the namespace. Repeat this block in any new terminal.
 
@@ -36,7 +45,7 @@ lab_api get namespace platform-lab --ignore-not-found --show-labels
 Require engine `colima-project2027`, API `https://127.0.0.1:6445` and three
 Ready nodes. First use expects no matching namespace. Stop if it exists
 unless you can confirm it is your own retained exercise. Never adopt a
-shared namespace. For targeting errors use [client checks](k3d.md#missing-kubernetes-context).
+shared namespace. For targeting errors use [client checks](../runbooks/k3d.md#missing-kubernetes-context).
 
 ## What the manifests teach
 
@@ -137,7 +146,7 @@ before proceeding.
 
 On a **fresh cluster**, run only the first server dry run below if the
 namespace is absent. A dry run never creates it. Defer namespaced checks
-until [namespace preparation](argocd.md#prepare-namespace-governance).
+until [namespace preparation](../runbooks/argocd.md#prepare-namespace-governance).
 Expect the Namespace, two governance resources and three application
 resources to pass separately. The temporary client must have a free name
 and room under quota. Stop if it already exists.
@@ -152,7 +161,7 @@ workload create --dry-run=server --validate=strict -f "$client"
 Dry runs test admission. Scheduling, HTTP routing, diagnostic traffic,
 failure tests and cleanup are separate exercises.
 
-## H. Measure the platform before and after
+## Measure the platform before and after
 
 ```sh
 platform_sample() {
@@ -167,7 +176,7 @@ platform_sample
 Record three samples about 30 seconds apart now. Repeat `platform_sample`
 at two steady replicas before A and after cleanup. Compare the ranges of
 node CPU, system pod totals and guest available memory. Use the same
-[VM CPU measurement](k3d.md#inspect-node-resources-and-metrics) each time.
+[VM CPU measurement](../runbooks/k3d.md#inspect-node-resources-and-metrics) each time.
 Metrics Server samples kubelets. Cache warming and normal variation can
 hide a small idle workload. If samples are absent or stale, check the
 Metrics API there. Compare with the [shared VM baseline](../architecture/kubernetes-cluster.md#initial-health-baseline).
@@ -177,7 +186,7 @@ the workload-free comparison point.
 ## Deploy manually
 
 Only for an independent exercise without an Argo CD owner, follow
-[namespace preparation](argocd.md#prepare-namespace-governance) first.
+[namespace preparation](../runbooks/argocd.md#prepare-namespace-governance) first.
 Return here before registering any Application.
 
 Inspect existing policies and workloads. Stop for unexpected owners or
@@ -250,7 +259,7 @@ Expect the Nginx welcome page. Port forwarding selects a backing pod
 through the API. It does not test ClusterIP forwarding or load balancing.
 Stop with Ctrl-C before the exercises. If the port is busy choose another
 local port in both commands. Reconnect if the selected pod disappears.
-Collect the second H sample set and run G now.
+Collect the second [platform measurement](#measure-the-platform-before-and-after) and run G now.
 
 ## Networking and ingress
 
@@ -276,7 +285,7 @@ nginx_endpoints
 Expect class `traefik`, host `nginx.lab.test`, path `/` and backend
 `nginx:80`. Match the Service selector with the pod labels and both
 ready addresses with the pod IPs. Ingress status may show Docker node IPs.
-Use the existing K3d mapping from the Mac. Check [loopback listeners](k3d.md#verify-readiness-and-ingress)
+Use the existing K3d mapping from the Mac. Check [loopback listeners](../runbooks/k3d.md#verify-readiness-and-ingress)
 before proceeding. Leave port 8443 and certificate handling unchanged.
 
 ```sh
@@ -356,7 +365,7 @@ The first HTTP 200 tests pod-to-pod traffic over Flannel using a current
 ready address. The second tests ClusterIP forwarding through kube-proxy.
 Each can reach a different Nginx replica. Re-read addresses after a rollout.
 If the first works and the second fails, inspect Service ports, EndpointSlices
-and [node rules](k3d.md#trace-the-network-layers).
+and [node rules](../runbooks/k3d.md#trace-the-network-layers).
 
 ```sh
 net_exec cat /etc/resolv.conf
@@ -399,7 +408,7 @@ Both paths should reach Traefik and return the welcome page. The first
 enters via the allocated NodePort. The second uses the load-balancer VIP
 and ordinary HTTP port. K3d nodes live inside Colima. A NodePort does
 not automatically publish a macOS listener. The Mac uses 8080. If only
-one path works, compare the [proxy rules and ServiceLB configuration](k3d.md#trace-the-network-layers).
+one path works, compare the [proxy rules and ServiceLB configuration](../runbooks/k3d.md#trace-the-network-layers).
 Do not open additional ports.
 
 ### Isolate network failures
@@ -453,7 +462,7 @@ target with the container port. Delete this temporary Service during cleanup.
 **DNS failure.** Run `net_exec nslookup absent-network-test.platform-lab.svc.cluster.local.`
 and expect a negative answer. Repeat the known-good absolute lookup above.
 If both fail but the ClusterIP works, inspect the resolver search list,
-kube-dns endpoints and [CoreDNS](k3d.md#dns-forwarding-warning). Correct the
+kube-dns endpoints and [CoreDNS](../runbooks/k3d.md#dns-forwarding-warning). Correct the
 client name or namespace. Do not edit the DNS deployment.
 
 **Host mismatch or unreachable ingress.** Compare the four loopback requests
@@ -466,7 +475,7 @@ the forward to recover. This isolates a missing listener without touching
 
 | Symptom | Check and recover |
 | --- | --- |
-| Connection refused or timeout | Check [Docker publications and Mac listeners](k3d.md#verify-readiness-and-ingress). Use 127.0.0.1:8080. If forwarding is absent, stop the exercise and investigate the platform. |
+| Connection refused or timeout | Check [Docker publications and Mac listeners](../runbooks/k3d.md#verify-readiness-and-ingress). Use 127.0.0.1:8080. If forwarding is absent, stop the exercise and investigate the platform. |
 | Correct host still returns 404 | Inspect `workload describe ingress nginx` and `lab_api get ingressclass traefik`. Verify the web entry point, path and Host. Review `workload diff -k "$lesson"` before restoring lab drift. |
 | 503 or 502/504 | Inspect `nginx_endpoints`, pod readiness and the Service port chain. Empty backends can yield 503. Refused or stalled upstream connections can yield 502/504. Compare direct IP and Service tests before blaming DNS. |
 
@@ -660,8 +669,8 @@ are 400m CPU and 128 MiB, enforced per container. 1000m equals one core.
 Compare each sample with its request and limit separately. Low idle usage
 is normal. A request guides placement and a limit bounds use. If metrics
 are missing after startup, allow several scrape intervals and follow
-[metrics diagnostics](k3d.md#inspect-node-resources-and-metrics).
-This exercise changes nothing. Return to two replicas before comparing H.
+[metrics diagnostics](../runbooks/k3d.md#inspect-node-resources-and-metrics).
+This exercise changes nothing. Return to two replicas before comparing measurements.
 
 ## Namespace governance
 
@@ -907,7 +916,7 @@ Deployment from the quota exercise use `restore_workload` separately.
 **Optional, manual, cluster-wide effect.** Repeat this preflight immediately
 before the exercise. A prior snapshot cannot authorise a change.
 No other experiments or rollouts should be running. Define
-[platform_sample](#h-measure-the-platform-before-and-after) first.
+[platform_sample](#measure-the-platform-before-and-after) first.
 
 ```sh
 make status
@@ -1012,7 +1021,7 @@ keep them. To undo governance separately, verify the
 policy labels and ownership first. Removing the policies affects all new
 pods here. It leaves admitted pods unchanged. Only remove policies created
 for this exercise. `restore_workload` restores only Nginx. To restore
-the policies use [namespace preparation](argocd.md#prepare-namespace-governance).
+the policies use [namespace preparation](../runbooks/argocd.md#prepare-namespace-governance).
 
 ```sh
 workload get resourcequota,limitrange --show-labels
@@ -1049,5 +1058,5 @@ make status
 
 Expect no namespace and a healthy platform. If deletion stalls, inspect
 `lab_api describe namespace platform-lab` and investigate remaining objects.
-Do not force finalizers. Repeat H. To rebuild, start with target selection
+Do not force finalizers. Repeat the platform measurement. To rebuild, start with target selection
 and the manual deployment procedure.

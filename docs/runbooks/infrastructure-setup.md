@@ -53,10 +53,10 @@ cd project2027
 ls infrastructure/local/colima.yaml infrastructure/local/k3d-config.yaml
 ```
 
-Install the [pinned Git hooks](../../README.md#local-validation) once per
-clone. Follow [Helm client setup](../../README.md#install-and-validate)
+Install the [pinned Git hooks](../git-workflow.md#local-validation) once per
+clone. Follow [Helm client setup](helm.md#install-and-validate)
 to install or verify the single client on PATH. Installation uses `curl`,
-`shasum`, `tar` and internet access. Install the [verified checkout-local Trivy CLI](security-basics.md#vulnerability-management)
+`shasum`, `tar` and internet access. Install the [verified checkout-local Trivy CLI](vulnerability-management.md)
 before validation. Reserve at least 5 GiB of free Mac disk for the tool,
 database, cache and temporary layers. No VM changes are required.
 
@@ -130,7 +130,7 @@ make preflight
 
 Expect tool versions including the pinned Helm client and its path, valid
 YAML and the intended client path. For a Helm mismatch, check
-[`type -a helm` and installation ownership](../../README.md#install-and-validate)
+[`type -a helm` and installation ownership](helm.md#install-and-validate)
 before upgrading. Preflight never installs software. A missing
 or stopped VM limits preflight to local checks. A running VM must have
 matching settings and [verified Docker connectivity](colima.md#verify-docker-connectivity).
@@ -176,7 +176,7 @@ before adding workloads. Complete the
 If the API points to port 6443 or authentication fails, check
 [client selection](k3d.md#missing-kubernetes-context) before provisioning.
 
-Before bootstrapping namespaces review [Pod security](security-basics.md#platform-pod-security).
+Before bootstrapping namespaces review [Pod security](platform-security.md#platform-pod-security).
 Fresh installs use the versioned labels in Git. For existing namespaces
 use the phased procedure there before reapplying any bootstrap manifests.
 
@@ -193,18 +193,18 @@ local files. A normal stop and resume preserves it.
 the sole writer of the [Nginx workload](../../applications/nginx/).
 Operators [prepare the namespace and policies](argocd.md#prepare-namespace-governance)
 independently. For the previous layout follow the
-[handover](argocd.md#move-an-existing-nginx-application) before merging. The manual
-[workload exercises](workload-basics.md) require a separate ownership review.
+[handover](migrations.md#move-an-existing-nginx-application) before merging. The manual
+[workload exercises](../labs/workload-basics.md) require a separate ownership review.
 Capture fresh resource measurements before deploying the exercise.
-Use only the dedicated `platform-lab`. Check [scheduling capacity](workload-basics.md#check-capacity-before-a-taint)
+Use only the dedicated `platform-lab`. Check [scheduling capacity](../labs/workload-basics.md#check-capacity-before-a-taint)
 again before the optional node exercise.
-For the [networking lesson](workload-basics.md#networking-and-ingress),
+For the [networking lesson](../labs/workload-basics.md#networking-and-ingress),
 confirm the existing loopback bindings and check quota before starting
 the separate diagnostic pod. Keep the current K3d cluster and DNS settings.
-The [storage lesson](storage-basics.md) reuses the namespace and policies
+The [storage lesson](../labs/storage-basics.md) reuses the namespace and policies
 without requiring Nginx. Check for existing claims first. Its normal
 cleanup retains data. Neither provisioning nor validation deploys a lab.
-For [security basics](security-basics.md), check effective RBAC before
+For [security basics](../labs/security-basics.md), check effective RBAC before
 granting Pod reads in `platform-lab`. Reserve a fresh `security-lab` for
 admission and packet filtering. Never relabel a shared namespace.
 
@@ -215,9 +215,9 @@ For loss of infrastructure use the [backup and rebuild procedure](k3d.md#backup-
 Git restores definitions. Workload data requires separate backups.
 
 Review the [network dependency matrix](../architecture/kubernetes-cluster.md#network-isolation-and-required-flows)
-before extending the platform. After bootstrap, [verify fresh connections](security-basics.md#platform-network-isolation)
+before extending the platform. After bootstrap, [verify fresh connections](platform-security.md#platform-network-isolation)
 and keep the operator-owned logging policies ahead of the collectors.
-[Verify Grafana egress](security-basics.md#verify-grafana-egress) after
+[Verify Grafana egress](platform-security.md#verify-grafana-egress) after
 all three data sources exist. The temporary client is optional.
 
 ## 5. Bootstrap monitoring
@@ -231,11 +231,11 @@ before syncing monitoring and `make verify-https` afterwards. Never bulk-apply t
 The monitoring Application loads both [stack](../../observability/prometheus/values.yaml)
 and [Grafana](../../observability/grafana/values.yaml) settings. Install Grafana
 only through this Application. For an existing installation with one values
-file, follow the [one-time handover](monitoring.md#move-to-separate-grafana-values)
+file, follow the [one-time handover](migrations.md#move-to-separate-grafana-values)
 before merging the layout change.
 Verify both Applications and the private routes after any rebuild.
-Verify `make monitoring-targets` and [check operator credentials](security-basics.md#verify-operator-credentials)
-with `make credentials-status`. [Back up the operator files](security-basics.md#protect-the-operator-files)
+Verify `make monitoring-targets` and [check operator credentials](sealed-secrets.md#verify-operator-credentials)
+with `make credentials-status`. [Back up the operator files](sealed-secrets.md#protect-the-operator-files)
 separately from sealing keys. Restore operator files before first use and sealing keys before controller startup.
 For Grafana credential drift follow [admin recovery](monitoring.md#recover-grafana-access).
 Allow five minutes of scraping, then [check target coverage](monitoring.md#start-with-coverage)
@@ -243,16 +243,16 @@ before interpreting rates. Use a full 15 minutes for the longer examples.
 Sign in to [Grafana](https://grafana.localhost:8443/) and
 [verify the dashboard folders, data source and filters](monitoring.md#grafana-dashboards).
 Argo CD provisions the dashboards during setup. Skip manual imports.
-Check [service reliability](monitoring.md#service-reliability) for both
+Check [service reliability](reliability.md#service-reliability) for both
 backends. A fresh cluster needs a full day of continuous scrapes and
 sufficient requests. Missing daily results during warm-up are expected.
 Run `make monitoring-alerts` and verify Watchdog reaches the heartbeat
-receiver. See [alerting](monitoring.md#alerting) for the one-time Secret
+receiver. See [alerting](reliability.md#alerting) for the one-time Secret
 prerequisite on existing installations and before future routing merges.
 
 ### Install the sealing controller
 
-With the monitoring namespace Active, follow [Sealed Secrets](security-basics.md#sealed-secrets).
+With the monitoring namespace Active, follow [Sealed Secrets](sealed-secrets.md).
 Install its CRD and scoped access first. Recover existing keys before registering
 the Application on a replacement cluster. Verify certificate access and controller
 health before admitting any encrypted credentials. Never discard the existing
@@ -261,18 +261,18 @@ protected monitoring files when rebuilding. Check the additional scrape with
 
 ## 6. Collect container logs
 
-Follow [centralised logging](monitoring.md#centralised-logging) from main.
+Follow [centralised logging](logging.md) from main.
 Review privileged host mounts, install the namespace boundary, prepare each
 node with `make logging-init` and verify Loki before registering Alloy.
 Use `make logging-status` and Grafana Explore to check fresh logs.
 Include the logging volume in the backup plan before any cluster rebuild.
 Run `make monitoring-targets` again for all 29 targets including Sealed Secrets and the Grafana
-connections to Prometheus and Loki. Capture a [retention baseline](monitoring.md#verify-loki-retention)
+connections to Prometheus and Loki. Capture a [retention baseline](logging.md#verify-loki-retention)
 and compare the same interval after the retention and deletion delays.
 
 ## 7. Trace real ingress requests
 
-Use [distributed tracing](monitoring.md#distributed-tracing) after logging.
+Use [distributed tracing](tracing.md) after logging.
 Verify monitoring has installed the Tempo policy. Review the scoped writer
 and logging traffic changes, register Tempo, then enable K3s Traefik tracing
 last. Plan for rolling collectors and ingress, and a brief Grafana outage on
@@ -306,7 +306,7 @@ coverage gap in the assessment. The review never installs it.
 
 ## 8. Establish an operational baseline
 
-From the same checkout run the [read-only assessment](monitoring.md#incident-response).
+From the same checkout run the [read-only assessment](reliability.md#incident-response).
 Compare with [capacity planning](monitoring.md#capacity-planning) after initial
 ingestion and again under representative load. Check missing targets and
 unregistered Applications before interpreting an empty panel. Capture a
@@ -314,17 +314,17 @@ fresh local baseline after changing hosts. No additional controllers, test
 workloads or external receivers are needed.
 
 On a fully bootstrapped cluster run `make rbac-audit` from the repository root.
-Expect the [workload identity audit](security-basics.md#workload-identity-audit)
+Expect the [workload identity audit](platform-security.md#workload-identity-audit)
 to pass its required and denied access checks. Review sensitive grants even
 when it succeeds. Preserve the operator kubeconfig and existing recovery
 paths. No additional installation or grants are required for this step.
 
 Run `make pod-security` to compare the effective settings with the
-[namespace decisions](security-basics.md#policy-and-compatibility).
+[namespace decisions](platform-security.md#policy-and-compatibility).
 Expect compatibility warnings for Node Exporter, Alloy and, when installed,
 the root-only audit reader and Falco pilot.
 
-Finish with the [private production readiness review](security-basics.md#private-production-readiness-review).
+Finish with the [private production readiness review](platform-security.md#private-production-readiness-review).
 From the root in the same terminal, run `make validate` for current local
 scan evidence, then `make production-readiness`. Expect a private report
 directory. No extra scanner, host mount, CI credential or controller is

@@ -1,4 +1,6 @@
-# 0006 Local certificate authority and deployment boundary
+# ADR 0006 — Local certificate authority and deployment boundary
+
+Accepted on 2027-01-02.
 
 The lab needs automatic leaf renewal on private names while retaining the Argo CD
 TCP route and Traefik HTTP authentication. Public ACME cannot validate localhost.

@@ -1,6 +1,6 @@
 # Persistent storage on project2027
 
-For actual workload data follow [backup and disaster recovery](disaster-recovery.md).
+For actual workload data follow [backup and disaster recovery](../runbooks/disaster-recovery.md).
 The exercise below covers only a disposable file.
 
 Follow one file from a StatefulSet to the [Colima disk](../architecture/kubernetes-cluster.md#where-local-data-lives).
@@ -24,7 +24,7 @@ command -v shasum
 
 The variables identify the manifests, first ordinal and expected claim.
 Expect a path to the Mac checksum utility. Use the
-[setup guide](infrastructure-setup.md) if prerequisites are missing.
+[setup guide](../runbooks/infrastructure-setup.md) if prerequisites are missing.
 
 ## Inspect the storage stack
 
@@ -119,7 +119,7 @@ behaviour still need the manual exercises below.
 
 ## Prepare the shared namespace
 
-Use [namespace preparation](argocd.md#prepare-namespace-governance) for
+Use [namespace preparation](../runbooks/argocd.md#prepare-namespace-governance) for
 the shared Namespace, ResourceQuota and LimitRange. Stop there. Storage
 does not require Nginx or an Argo CD installation.
 

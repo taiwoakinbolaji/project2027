@@ -1,6 +1,7 @@
-# ADR 0004 — Bootstrap Argo CD with Helm and auto-sync Nginx
+# ADR 0004 — Bootstrap Argo CD with Helm and deliver workloads from Git
 
-Accepted for the dedicated K3d cluster.
+Accepted on 2026-12-30 for the dedicated K3d cluster. It started with Nginx and
+now also records monitoring, logging, tracing and credential ownership.
 
 ## Ownership and flow
 
@@ -73,7 +74,7 @@ to the Argo control namespace and protected Git branch as privileged.
 
 At onboarding the namespace was empty, with no Helm application release,
 PV or PVC to adopt. The original Application managed five resources. The
-[handover](../runbooks/argocd.md#move-an-existing-nginx-application) removes
+[handover](../runbooks/migrations.md#move-an-existing-nginx-application) removes
 tracking from both policies without deleting them. Preserve the original
 labels for selector compatibility. The old namespace exclusion patch is
 unnecessary when the source contains only application objects. K3s retains its
@@ -126,7 +127,7 @@ operator stages an immutable, content-named Secret from the reviewed
 [routing file](../../observability/prometheus/alertmanager.yaml). Argo CD
 reconciles its reference and the PrometheusRule. This keeps Secret access
 and AlertmanagerConfig writes outside the workload controller. A routing
-change needs a [pre-merge staging step](../runbooks/monitoring.md#change-routing-safely).
+change needs a [pre-merge staging step](../runbooks/reliability.md#change-routing-safely).
 The previous Secret remains available for rollback. Rules alone require no staging.
 
 ## Logging ownership
@@ -145,7 +146,7 @@ Loki to the local trust boundary. NetworkPolicy permits Alloy, Grafana and
 Prometheus on 3100 and Prometheus to Alloy on 12345, plus DNS and internal
 Loki gRPC. This controls peers and ports, not HTTP paths. Treat these clients
 and Grafana access as trusted. Multi-tenant use needs authentication and
-authorization at the API boundary. See [operations](../runbooks/monitoring.md#centralised-logging).
+authorization at the API boundary. See [operations](../runbooks/logging.md).
 
 ## Tracing ownership
 
@@ -163,7 +164,7 @@ monitoring but can only patch or update the one named tempo. It cannot
 delete claims or edit the Operator's StatefulSets. Restrict edits to the
 Application, projects and Git sources accordingly. The chart hash is checked
 in CI, the image digest at pull time. Keep self-heal enabled and pruning
-and cascading deletion disabled. See [bootstrap and recovery](../runbooks/monitoring.md#distributed-tracing).
+and cascading deletion disabled. See [bootstrap and recovery](../runbooks/tracing.md).
 
 ## Protect application credentials
 
@@ -183,4 +184,4 @@ credentials. External Secrets Operator would fetch values from a separate
 provider. AWS Secrets Manager provides managed storage and rotation integrations
 with IAM and usage charges. Vault can issue leased credentials and requires
 its own secure availability and recovery design. None is required for this lab.
-See [operations and recovery](../runbooks/security-basics.md#sealed-secrets).
+See [operations and recovery](../runbooks/sealed-secrets.md).

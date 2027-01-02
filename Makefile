@@ -14,7 +14,7 @@ MONITORING := credentials-status sealed-secrets-status monitoring-crds monitorin
               monitoring-diagnose monitoring-forward monitoring-reset-grafana logging-init logging-status tracing-status
 .PHONY: install-trivy image-inventory validate-security validate-manifests
 .PHONY: $(ARGOCD) $(MONITORING)
-.PHONY: rbac-audit check-secrets help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
+.PHONY: rbac-audit check-secrets validate-docs help help-all $(LIFECYCLE) doctor infra-down install-helm validate-yaml $(MANIFESTS) ci validate
 
 help:
 	@printf '%s\n' \
@@ -45,6 +45,7 @@ help-all: help
 	  '  make install-trivy        Install and verify the pinned project scanner' \
 	  '  make validate-security    Validate manifests and scan sources, renders and images' \
 	  '  make image-inventory      List live lab container references and identities' \
+	  '  make validate-docs        Check documentation links and headings' \
 	  '  make validate-yaml        Lint repository YAML' \
 	  '  make validate-kubernetes  Render Kustomize and check standard manifests' \
 	  '  make validate-helm        Lint, render and schema-check application charts' \
@@ -175,6 +176,9 @@ check-secrets:
 
 validate-secrets: check-secrets
 
+validate-docs:
+	@ruby scripts/check-links.rb
+
 validate-yaml:
 	@yamllint -c .yamllint.yaml .
 
@@ -194,7 +198,7 @@ validate-security: check-secrets
 
 # "make ci" runs the checks shared with GitHub Actions. "make validate" adds
 # local script checks, simulated lifecycle tests and hooks. Both work with the VM off.
-ci: check-secrets validate-yaml validate-security
+ci: check-secrets validate-docs validate-yaml validate-security
 
 validate-manifests: validate-backup validate-readiness validate-cert-manager validate-secrets validate-kubernetes validate-helm validate-argocd validate-monitoring validate-logging
 

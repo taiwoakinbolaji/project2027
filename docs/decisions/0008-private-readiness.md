@@ -1,4 +1,6 @@
-# 0008 Private production readiness reviews
+# ADR 0008 — Private production readiness reviews
+
+Accepted on 2027-01-02.
 
 ## Context
 
@@ -19,7 +21,7 @@ substitute another distribution or rewrite the tests. No kube-bench
 binary, privileged Job, agent or additional cluster grant is needed.
 
 Use the existing operator session for bounded evidence collection.
-The [operator procedure](../runbooks/security-basics.md#private-production-readiness-review)
+The [operator procedure](../runbooks/platform-security.md#private-production-readiness-review)
 separates live findings from public validation. Keep a row for every
 numbered control in this K3s guide, including manual reviews and architectural
 exclusions. The guide assumes embedded etcd. Require a separate assessment
