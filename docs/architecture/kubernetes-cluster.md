@@ -1,5 +1,11 @@
 # Local Kubernetes cluster
 
+The server writes bounded metadata audit files to its Docker log volume.
+A dedicated Alloy reader sends selected fields to Loki. One Falco agent
+observes the shared kernel and the existing Alloy agents collect its JSON.
+See [ADR 0009](../decisions/0009-security-events.md) for trust boundaries,
+manual sync ownership and the limits of attribution.
+
 The [K3d definition](../../infrastructure/local/k3d-config.yaml) describes one
 cluster named `project2027`. Its target is the dedicated [Colima Docker host](local-infrastructure.md).
 See [ADR 0002](../decisions/0002-cluster-topology.md) for the topology decision

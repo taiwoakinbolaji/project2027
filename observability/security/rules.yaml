@@ -1,0 +1,98 @@
+# Preserve all bundled conditions. Replace outputs so CRI gets no argv or path.
+- rule: Directory traversal monitored file read
+  override: {output: replace}
+  output: &safe "Detection ns=%k8s.ns.name pod=%k8s.pod.name container=%container.name"
+- rule: Read sensitive file trusted after startup
+  override: {output: replace}
+  output: *safe
+- rule: Read sensitive file untrusted
+  override: {output: replace}
+  output: *safe
+- rule: Run shell untrusted
+  override: {output: replace}
+  output: *safe
+- rule: System user interactive
+  override: {output: replace}
+  output: *safe
+- rule: Terminal shell in container
+  override: {output: replace}
+  output: *safe
+- rule: Contact K8S API Server From Container
+  override: {output: replace}
+  output: *safe
+- rule: Netcat Remote Code Execution in Container
+  override: {output: replace}
+  output: *safe
+- rule: Search Private Keys or Passwords
+  override: {output: replace}
+  output: *safe
+- rule: Clear Log Activities
+  override: {output: replace}
+  output: *safe
+- rule: Remove Bulk Data from Disk
+  override: {output: replace}
+  output: *safe
+- rule: Create Symlink Over Sensitive Files
+  override: {output: replace}
+  output: *safe
+- rule: Create Hardlink Over Sensitive Files
+  override: {output: replace}
+  output: *safe
+- rule: Packet socket created in container
+  override: {output: replace}
+  output: *safe
+- rule: Redirect STDOUT/STDIN to Network Connection in Container
+  override: {output: replace}
+  output: *safe
+- rule: Linux Kernel Module Injection Detected
+  override: {output: replace}
+  output: *safe
+- rule: Debugfs Launched in Privileged Container
+  override: {output: replace}
+  output: *safe
+- rule: Detect release_agent File Container Escapes
+  override: {output: replace}
+  output: *safe
+- rule: PTRACE attached to process
+  override: {output: replace}
+  output: *safe
+- rule: PTRACE anti-debug attempt
+  override: {output: replace}
+  output: *safe
+- rule: Find AWS Credentials
+  override: {output: replace}
+  output: *safe
+- rule: Execution from /dev/shm
+  override: {output: replace}
+  output: *safe
+- rule: Drop and execute new binary in container
+  override: {output: replace}
+  output: *safe
+- rule: Disallowed SSH Connection Non Standard Port
+  override: {output: replace}
+  output: *safe
+- rule: Fileless execution via memfd_create
+  override: {output: replace}
+  output: *safe
+
+# Keep the smoke test distinct from the upstream interactive terminal rule.
+- rule: Project Nginx identity utility
+  desc: The static Nginx container should not launch an identity inspection command.
+  condition: spawned_process and container and k8s.ns.name = platform-lab and container.name = nginx and proc.name = id
+  output: *safe
+  priority: NOTICE
+- rule: Project Nginx noninteractive shell
+  desc: Shell outside a TTY in the static workload
+  condition: spawned_process and container and k8s.ns.name = platform-lab and shell_procs and proc.tty = 0
+  output: *safe
+  priority: WARNING
+- rule: Project application binary write
+  desc: Successful write open under executable directories in the immutable app
+  condition: open_write and container and k8s.ns.name = platform-lab and fd.name startswith /usr/bin/
+  output: *safe
+  priority: CRITICAL
+- rule: Project application credential change
+  desc: Successful UID change to root outside normal process startup
+  condition: evt.type = setuid and evt.rawres = 0 and container and k8s.ns.name = platform-lab and user.uid = 0
+  output: *safe
+  priority: CRITICAL

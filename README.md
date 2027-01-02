@@ -6,6 +6,10 @@ runs Docker. [K3d](docs/architecture/kubernetes-cluster.md) runs a K3s server
 and two agents on that single host. Both definitions live in
 [infrastructure/local](infrastructure/local/).
 
+The [security events runbook](docs/runbooks/security-events.md) covers
+opt-in K3s auditing, the single-agent Falco pilot and private monitoring.
+The pilot cannot establish independent coverage of all three nodes.
+
 ## Quick start
 
 **New checkout?** Use the [setup guide](docs/runbooks/infrastructure-setup.md)

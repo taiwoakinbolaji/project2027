@@ -275,7 +275,51 @@ check_target_coverage() {
     else error("Wait for first scrapes or investigate down targets") end'
 }
 
+security_count() {
+  local q
+  q=$(jq -nr --arg expr "sum(count_over_time($1 [2m])) or vector(0)" '$expr|@uri')
+  api grafana "/api/datasources/proxy/uid/loki/loki/api/v1/query?query=$q" |
+    jq -er 'select(.status=="success") | .data.result[0].value[1] | tonumber'
+}
+
 case "$1" in
+  security-status)
+    make audit-status
+    lab_kubectl -n logging get ds falco-pilot audit-reader -o json |
+      jq -e '(.items|length)==2 and all(.items[]; .status.desiredNumberScheduled==1 and .status.numberReady==1)' >/dev/null
+    api prometheus /api/v1/targets?state=active | jq -e '
+      [.data.activeTargets[]|select(.labels.job=="monitoring/security-events" and .health=="up")|.labels.sensor]
+      | sort == ["audit-reader","falco-pilot"]' >/dev/null
+    api grafana /api/dashboards/uid/project2027-security | jq -e '.dashboard.panels|length==14' >/dev/null
+    for source in k8s_audit falco; do
+      count=$(security_count "{cluster=\"project2027\",source=\"$source\"}")
+      log "$source records in two minutes: $count"
+      ((count > 0)) || die "Check security pipeline freshness."
+    done
+    make monitoring-alerts
+    ;;
+  security-test)
+    [[ ${CONFIRM:-} == project2027 ]] || die "Approval and CONFIRM=project2027 required."
+    pod=$(lab_kubectl -n platform-lab get pods -l app.kubernetes.io/name=nginx \
+      --field-selector=spec.nodeName=k3d-project2027-agent-0,status.phase=Running -o json |
+      jq -er 'select(.items|length==1)|.items[0].metadata.name')
+    [[ $pod == nginx-* ]] || die "No unique Nginx target on the pilot."
+    expr="{cluster=\"project2027\",source=\"falco\"} |= \"Project Nginx identity utility\" |= \"scope=platform-lab\" |= \"workload=$pod\""
+    [[ $(security_count "$expr") == 0 ]] || die "Wait for the last test to leave the two-minute window."
+    lab_kubectl -n platform-lab exec "$pod" -c nginx -- id >/dev/null
+    for ((i = 0; i < 18; i++)); do
+      sleep 5
+      count=$(security_count "$expr")
+      if ((count > 0)); then
+        [[ $count == 1 ]] || die "Duplicate detection. Review sensor placement."
+        [[ $(security_count '{cluster="project2027",source="k8s_audit"} |= "sub=exec " |= "scope=platform-lab "') -gt 0 ]] ||
+          die "No matching audit event."
+        log "One attributed detection and matching namespace exec activity."
+        exit
+      fi
+    done
+    die "No attributed detection. Check metadata and shared-kernel visibility."
+    ;;
   logging-init)
     # Keep position files when a pod rolls. Never take ownership of existing data.
     unset DOCKER_HOST DOCKER_CONTEXT DOCKER_TLS_VERIFY DOCKER_CERT_PATH DOCKER_TLS

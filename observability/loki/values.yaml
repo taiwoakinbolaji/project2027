@@ -19,6 +19,18 @@ loki:
   image:
     digest: sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
   auth_enabled: false
+  rulerConfig:
+    storage:
+      type: local
+      local: {directory: /etc/project-rules}
+    rule_path: /var/loki/ruler-tmp
+    alertmanager_url: http://lab-alertmanager.monitoring.svc:9093
+    enable_alertmanager_v2: true
+    enable_api: true
+    evaluation_interval: 30s
+    poll_interval: 1m
+    ring:
+      kvstore: {store: inmemory}
   memberlistConfig: {join_members: [], abort_if_cluster_join_fails: false}
   analytics: {reporting_enabled: false}
   commonConfig:
@@ -64,6 +76,11 @@ loki:
 
 singleBinary:
   replicas: 1
+  extraVolumes:
+    - name: security-rules
+      configMap: {name: security-rules}
+  extraVolumeMounts:
+    - {name: security-rules, mountPath: /etc/project-rules/fake, readOnly: true}
   sidecar: false
   podDisruptionBudget: {enabled: false}
   resources:
@@ -78,3 +95,37 @@ singleBinary:
     whenScaled: Retain
     annotations:
       argocd.argoproj.io/sync-options: Prune=false,Delete=false
+
+# Single tenant Loki reads the local ruler namespace under fake/.
+extraObjects:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata: {name: security-rules, namespace: logging}
+    data:
+      security.yaml: |
+        groups:
+          - name: project2027.events
+            interval: 30s
+            rules:
+              - alert: CriticalRuntimeDetection
+                expr: 'sum(count_over_time({cluster="project2027",source="falco"} | logfmt | severity=~"(?i)critical|alert|emergency" | __error__="" [5m])) > 0'
+                labels: {severity: critical}
+                annotations: {summary: "Review critical Falco events in the last five minutes"}
+              - alert: RepeatedAPIForbidden
+                expr: 'sum(count_over_time({cluster="project2027",source="k8s_audit"} |= "code=403 " [5m])) >= 3'
+                labels: {severity: warning}
+                annotations: {summary: "Three or more API denials in five minutes. Check operator access reviews."}
+              - alert: ClusterAuthorizationChanged
+                expr: 'sum(count_over_time({cluster="project2027",source="k8s_audit"} |= "group=rbac.authorization.k8s.io " | logfmt | resource=~"clusterrolebindings|clusterroles" | verb=~"create|update|patch|delete|deletecollection" | __error__="" [5m])) > 0'
+                labels: {severity: warning}
+                annotations: {summary: "Review cluster RBAC writes against the change calendar"}
+              - alert: AuditStreamMissing
+                expr: 'absent_over_time({cluster="project2027",source="k8s_audit"}[5m])'
+                for: 5m
+                labels: {severity: warning}
+                annotations: {summary: "No fresh Kubernetes audit records. Inspect server volume and reader."}
+              - alert: RuntimeStreamMissing
+                expr: 'absent_over_time({cluster="project2027",source="falco"} |= "metrics snapshot" [5m])'
+                for: 5m
+                labels: {severity: warning}
+                annotations: {summary: "Falco heartbeat missing from Loki. Inspect the pilot and Alloy."}

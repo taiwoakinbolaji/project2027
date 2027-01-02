@@ -1,5 +1,7 @@
 # Start with docs/runbooks/infrastructure-setup.md for a fresh Mac.
 SHELL := /bin/bash
+AUDIT := audit-validate audit-status audit-enable audit-rollback
+.PHONY: $(AUDIT) validate-events security-status security-test
 # Keep lifecycle operations sequential within a single Make invocation.
 .NOTPARALLEL:
 BACKUPS := install-restic backup-inventory backup-init backup backup-list backup-verify backup-status backup-retention backup-schedule restore-test
@@ -62,6 +64,11 @@ help-all: help
 	  '  make pod-security         Inspect live Pod settings and preview admission policies' \
 	  '  make rbac-audit           Inspect live identities and verify access boundaries' \
 	  '  make credentials-status   Verify local logins, TLS pairs, expiry and reconciliation' \
+	  '  make audit-validate       Check policy scope and rotation limits offline' \
+	  '  make audit-status         Check protected K3s audit files and event structure' \
+	  '  make validate-events      Validate the scoped runtime pilot and logging rules' \
+	  '  make security-status      Check both security sources and rule delivery' \
+	  '  make security-test        Run the approved harmless detection checks' \
 	  '  make validate-cert-manager Check signed chart, permissions and certificates' \
 	  '  make cert-manager-bootstrap Print verified operator resources' \
 	  '  make render-cert-manager  Print GitOps workloads from the signed chart' \
@@ -106,6 +113,8 @@ help-all: help
 	  '  make cluster-stop         Stop the cluster and leave the VM running' \
 	  '  make kubeconfig           Register or repair access without switching contexts' \
 	  '  make monitoring-reset-grafana  Recover the lab admin login (requires confirmation)' \
+	  '  make audit-enable         Install audit configuration and restart server (approval)' \
+	  '  make audit-rollback       Disable reviewed audit configuration and restart (approval)' \
 	  '' \
 	  'Destructive operations' \
 	  '  make cluster-delete       Permanently delete the cluster and local data after confirmation' \
@@ -138,6 +147,12 @@ infra-down: down
 
 install-helm:
 	@/bin/bash scripts/helm-cli.sh install
+
+$(AUDIT):
+	@/bin/bash scripts/audit.sh $@
+
+security-status security-test:
+	@/bin/bash scripts/monitoring.sh $@
 
 .PHONY: ca-create ca-verify ca-restore
 ca-create ca-restore: status
@@ -174,6 +189,11 @@ validate-security: check-secrets
 ci: check-secrets validate-yaml validate-security
 
 validate-manifests: validate-backup validate-cert-manager validate-secrets validate-kubernetes validate-helm validate-argocd validate-monitoring validate-logging
+
+validate-events: audit-validate
+	@/bin/bash scripts/validate-manifests.sh $@
+
+validate-manifests: validate-events
 
 # validate-yaml already linted the checkout. Standalone Git hooks still run it.
 validate: ci

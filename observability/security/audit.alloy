@@ -1,0 +1,36 @@
+// Source files include sensitive request URIs. Rebuild each line from scratch.
+loki.source.file "audit" {
+  targets = [{ __path__ = "/audit/audit.log", cluster = "project2027", source = "k8s_audit" }]
+  tail_from_end = true
+  forward_to = [loki.process.audit.receiver]
+}
+
+loki.process "audit" {
+  forward_to = [loki.write.local.receiver]
+  stage.json {
+    expressions = {
+      verb = "verb", resource = "objectRef.resource", sub = "objectRef.subresource",
+      scope = "objectRef.namespace", code = "responseStatus.code", group = "objectRef.apiGroup",
+      level = "level", phase = "stage",
+    }
+    drop_malformed = true
+  }
+  stage.template {
+    source = "safe"
+    template = `{{ if eq .level "Metadata" }}verb={{ .verb }} resource={{ or .resource "other" }} sub={{ or .sub "none" }} scope={{ or .scope "cluster" }} code={{ or .code "0" }} group={{ or .group "core" }} phase={{ .phase }}{{ else }}discard{{ end }}`
+  }
+  // Suppress the original even if a missing extracted field prevents output.
+  stage.replace {
+    expression = "(?s)^(.+)$"
+    replace = "discard"
+  }
+  stage.output { source = "safe" }
+  stage.drop { expression = "^discard$" }
+  stage.label_drop { values = ["filename"] }
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki.logging.svc:3100/loki/api/v1/push"
+  }
+}

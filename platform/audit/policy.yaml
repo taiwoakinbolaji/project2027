@@ -1,0 +1,28 @@
+apiVersion: audit.k8s.io/v1
+kind: Policy
+# Metadata still contains requestURI. Restrict raw files and never forward the URI.
+omitStages: [RequestReceived]
+omitManagedFields: true
+rules:
+  # Long-running watches report at ResponseStarted. Avoid counting the close twice.
+  - level: Metadata
+    verbs: [watch]
+    omitStages: [ResponseComplete]
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: [secrets, serviceaccounts/token, pods/exec, pods/attach, pods/portforward, pods/ephemeralcontainers]
+      - group: authentication.k8s.io
+      - group: authorization.k8s.io
+      - group: rbac.authorization.k8s.io
+      - group: admissionregistration.k8s.io
+      - group: certificates.k8s.io
+  - level: Metadata
+    verbs: [delete, deletecollection, create, patch, update, bind, escalate, impersonate]
+  - level: Metadata
+    resources:
+      - group: apps
+        resources: [deployments, deployments/scale, statefulsets, daemonsets]
+  - level: None
+    nonResourceURLs: [/healthz*, /readyz*, /livez*, /metrics]
+  - level: Metadata

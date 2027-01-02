@@ -103,3 +103,19 @@ spec:
     matchLabels: {app.kubernetes.io/instance: cert-manager}
   podMetricsEndpoints:
     - port: http-metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: security-events
+  namespace: monitoring
+  labels: {release: monitoring}
+spec:
+  namespaceSelector: {matchNames: [logging]}
+  selector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: In, values: [falco-pilot, audit-reader]}
+  podMetricsEndpoints:
+    - port: metrics
+      relabelings:
+        - {sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_name], targetLabel: sensor}

@@ -1,0 +1,15 @@
+# Manual sync only. Pin the revision at sync time after review.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata: {name: security-events, namespace: argocd}
+spec:
+  project: logging
+  source:
+    repoURL: https://github.com/taiwoakinbolaji/project2027.git
+    targetRevision: main
+    path: observability/security
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: logging
+  syncPolicy:
+    syncOptions: [FailOnSharedResource=true, Prune=false, Delete=false]

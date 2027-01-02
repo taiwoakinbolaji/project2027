@@ -212,3 +212,25 @@ spec:
             summary: 'Missing, failed or overdue isolated restore test'
             description: 'Check repository integrity and perform an isolated restore test on the approved Mac.'
             runbook_url: *recovery
+    - name: project2027.security
+      interval: 30s
+      rules:
+        - alert: FalcoPilotUnavailable
+          expr: (sum(up{job="monitoring/security-events",sensor="falco-pilot"}) or vector(0)) != 1
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: 'Expected exactly one reachable Falco pilot'
+            description: 'Check scheduling, kernel support, the runtime socket and scraper access.'
+            runbook_url: &security https://github.com/taiwoakinbolaji/project2027/blob/main/docs/runbooks/security-events.md
+        - alert: SecurityEventCollectionFailure
+          expr: |
+            (sum(up{job="monitoring/security-events",sensor="audit-reader"}) or vector(0)) != 1
+            or sum(increase(falco_kernel_event_drops_total{sensor="falco-pilot"}[5m])) > 0
+            or sum(increase(loki_write_dropped_entries_total{sensor="audit-reader"}[5m])) > 0
+          for: 2m
+          labels: {severity: warning}
+          annotations:
+            summary: 'Audit reader unreachable or security events lost'
+            description: 'Inspect reader health, kernel drops, collector backpressure and Loki capacity.'
+            runbook_url: *security
