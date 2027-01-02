@@ -127,11 +127,25 @@ on the existing Application after checking its identity and diff.
 kubectl apply -f environments/local/logging/network.yaml
 revision=$(git rev-parse HEAD)
 kubectl create --dry-run=client -f environments/local/applications/security-events.yaml -o json |
-  jq --arg rev "$revision" '.operation={sync:{revision:$rev,prune:false}}' |
+  jq --arg rev "$revision" '.spec.source.targetRevision=$rev | .operation={sync:{revision:$rev,prune:false}}' |
   kubectl create -f -
 kubectl -n argocd get app security-events
+kubectl -n argocd wait app/security-events --for=jsonpath='{.status.operationState.phase}'=Succeeded --timeout=180s
 kubectl -n logging rollout status ds/audit-reader --timeout=180s
 kubectl -n logging rollout status ds/falco-pilot --timeout=180s
+```
+
+After promotion check that origin/main contains the approved pilot and
+the intended monitoring revisions. Restore the declared main tracking
+policy with a manual sync at the reviewed merge commit. Wait for the
+logging and monitoring Applications and the first two scrapes.
+
+```sh
+git fetch origin main
+revision=$(git rev-parse origin/main)
+kubectl -n argocd patch application security-events --type merge \
+  -p "$(jq -nc --arg rev "$revision" '{spec:{source:{targetRevision:"main"}},operation:{sync:{revision:$rev,prune:false}}}')"
+kubectl -n argocd get applications
 make monitoring-targets
 make security-status
 kubectl -n logging top pods
@@ -184,3 +198,30 @@ pilot, review an explicit bounded removal of its owned resources with the
 operator before removing registration. Preserve independent policies,
 positions, claims, log files and access. Verify ingestion, traces, TLS,
 all active scrapes and application health after recovery.
+
+## Pilot evidence on 2 January 2027
+
+On ARM64 K3s v1.37.4+k3s1 with containerd 2.3.8-k3s1 and Linux
+6.8.0-117-generic, the encrypted backup, repository check and isolated
+database restore passed before the in-place restart. All three nodes
+returned Ready. The server loaded all seven audit flags. File modes were
+0700 for the directory and 0600 for the active file. Sampled events were
+Metadata only. No forced rotation or rollback was performed.
+
+The one-agent pilot loaded modern BPF and container plugin 0.7.6. One
+approved id invocation produced a single identity rule event with the
+correct namespace, pod and container. Loki recorded both exec stages
+with status 101. Dashboard counts measure records, so a streaming request
+may contribute twice. Secret watches were present. A five-minute search
+found no request URI, user agent or body field names in the audit stream.
+An initial UID rule also flagged routine setup, prompting a target UID
+check. The pilot reported zero kernel drops in the initial sample.
+Falco used 20m CPU and 54 MiB, the reader 11m and 48 MiB in one sample.
+These are observations under light load, not sizing guarantees.
+
+The probe reported unavailable time-of-check/time-of-use mitigation
+tracepoints for connect, creat, open, openat and openat2. Treat file and
+network arguments as potentially unreliable. Keep the existing mount and
+capability limits. No production coverage claim follows from the exec
+test. Critical activity was not deliberately induced. Verify the dashboard,
+current log streams and local delivery again after each rollout.

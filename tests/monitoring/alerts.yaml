@@ -196,3 +196,19 @@ tests:
       - expr: ALERTS{alertname=~"FalcoPilotUnavailable|SecurityEventCollectionFailure"}
         eval_time: 8m
         exp_samples: []
+  - name: Kernel drops with both collectors reachable
+    interval: 1m
+    input_series:
+      - series: 'up{job="monitoring/security-events",sensor="falco-pilot"}'
+        values: '1+0x10'
+      - series: 'up{job="monitoring/security-events",sensor="audit-reader"}'
+        values: '1+0x10'
+      - series: 'falcosecurity_scap_n_drops_total{sensor="falco-pilot"}'
+        values: '0 1+0x9'
+    promql_expr_test:
+      - expr: count(ALERTS{alertname="SecurityEventCollectionFailure",alertstate="firing"})
+        eval_time: 4m
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: ALERTS{alertname="SecurityEventCollectionFailure"}
+        eval_time: 8m
+        exp_samples: []

@@ -731,7 +731,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "sum(increase(falco_kernel_event_drops_total{sensor=\"falco-pilot\"}[5m]))",
+          "expr": "sum(increase(falcosecurity_scap_n_drops_total{sensor=\"falco-pilot\"}[5m]))",
           "legendFormat": "Drops",
           "instant": false,
           "range": true
@@ -848,7 +848,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "sum(rate(falco_kernel_events_total{sensor=\"falco-pilot\"}[5m]))",
+          "expr": "sum(rate(falcosecurity_scap_n_evts_total{sensor=\"falco-pilot\"}[5m]))",
           "legendFormat": "Kernel events",
           "instant": false,
           "range": true

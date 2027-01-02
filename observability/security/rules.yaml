@@ -93,6 +93,6 @@
   priority: CRITICAL
 - rule: Project application credential change
   desc: Successful UID change to root outside normal process startup
-  condition: evt.type = setuid and evt.rawres = 0 and container and k8s.ns.name = platform-lab and user.uid = 0
+  condition: evt.type = setuid and evt.rawres = 0 and container and k8s.ns.name = platform-lab and evt.rawarg.uid = 0 and user.uid != 0
   output: *safe
   priority: CRITICAL

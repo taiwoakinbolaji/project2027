@@ -226,7 +226,7 @@ spec:
         - alert: SecurityEventCollectionFailure
           expr: |
             (sum(up{job="monitoring/security-events",sensor="audit-reader"}) or vector(0)) != 1
-            or sum(increase(falco_kernel_event_drops_total{sensor="falco-pilot"}[5m])) > 0
+            or sum(increase(falcosecurity_scap_n_drops_total{sensor="falco-pilot"}[5m])) > 0
             or sum(increase(loki_write_dropped_entries_total{sensor="audit-reader"}[5m])) > 0
           for: 2m
           labels: {severity: warning}

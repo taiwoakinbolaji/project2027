@@ -18,7 +18,7 @@ spec:
   template:
     metadata:
       labels: {app.kubernetes.io/name: falco-pilot}
-      annotations: {project2027.local/config-version: "1"}
+      annotations: {project2027.local/config-version: "2"}
     spec:
       nodeSelector: {kubernetes.io/hostname: k3d-project2027-agent-0}
       serviceAccountName: falco-pilot
