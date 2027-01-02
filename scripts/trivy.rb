@@ -61,7 +61,7 @@ class Assessment
   end
 
   def inventory(dir)
-    observed = YAML.safe_load(File.read("environments/local/system-images.yaml"))
+    observed = YAML.safe_load(File.read("infrastructure/local/system-images.yaml"))
     expected = %w[coredns helm k3d-proxy k3d-tools lb local-path-provisioner metrics-server traefik]
     abort "Incomplete system inventory" unless (expected - observed.keys).empty?
     observed.each { |owner, ref| image(ref, owner, false) }

@@ -128,7 +128,7 @@ current resource, dashboard, query and rule counts.
 The [manifest validator](../scripts/validate-manifests.sh)
 derives `1.37.4` from the [K3s image](../infrastructure/local/k3d-config.yaml).
 It renders Kustomizations in `applications/*/` and `tests/kubernetes/*/`.
-It checks plain YAML in `environments/local/namespaces/*/` and standalone
+It checks plain YAML in `environments/local/{argocd,platform-lab}/` and standalone
 exercises, including multi-document RBAC. Keep standalone exercises directly
 under `tests/kubernetes/` or in a direct child without a Kustomization.
 Colima, K3d and GitHub workflow files are outside Kubernetes schema scope.
@@ -145,7 +145,7 @@ Changes in `applications/nginx/` can deploy automatically
 when merged to `main`. Review `kubectl kustomize applications/nginx`
 before approval. Expect only a Deployment, Service and Ingress. When moving
 the watched path, [pin the old revision](runbooks/migrations.md#move-an-existing-nginx-application)
-before merge. Review [namespace governance](../environments/local/namespaces/platform-lab/)
+before merge. Review [namespace governance](../environments/local/platform-lab/)
 independently because it affects all pods in the namespace. Check [convergence](runbooks/argocd.md#verify-auto-sync)
 after merge. Changes under `environments/local/` still need operator registration.
 

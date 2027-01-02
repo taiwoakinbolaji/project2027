@@ -37,7 +37,8 @@ implementation and the roadmap. Planned work requires its own request.
   belong in `make validate` and must work without a running cluster.
 - Treat changes to `applications/nginx/` as deployment changes. Review the
   rendered Deployment, Service and Ingress before merging. Operators manage
-  `environments/local/namespaces/` separately. Keep manual labs in `tests/kubernetes/`.
+  `environments/local/platform-lab/` and `environments/local/argocd/`
+  separately. Keep manual labs in `tests/kubernetes/`.
   Keep Argo CD as the sole workload writer. Require explicit approval to
   expand auto-sync, enable self-healing or allow pruning.
 - Give each script one clear responsibility. Extend the existing owner

@@ -69,7 +69,7 @@ case "$1" in
     if [[ "$action" == install ]]; then
       namespace=$(lab_kubectl get namespace argocd --ignore-not-found -o name)
       if [[ -z "$namespace" ]]; then
-        lab_kubectl create -f environments/local/namespaces/argocd/namespace.yaml
+        lab_kubectl create -f environments/local/argocd/namespace.yaml
       fi
     fi
     argo_helm "$action" argocd "$work/chart.tgz" \

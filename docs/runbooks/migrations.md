@@ -70,12 +70,12 @@ git switch main
 git pull --ff-only origin main
 rev=$(git rev-parse HEAD)
 git status --short --branch
-governance=environments/local/namespaces/platform-lab
+governance=environments/local/platform-lab
 policies=(-f "$governance/limitrange.yaml" -f "$governance/resourcequota.yaml")
 app=environments/local/applications/nginx.yaml
 kubectl kustomize applications/nginx
 lab diff "${policies[@]}"
-lab diff -f environments/local/access.yaml -f environments/local/projects/lab.yaml
+lab diff -f environments/local/platform-lab/access.yaml -f environments/local/projects/lab.yaml
 ```
 
 Expect the same resource names, specifications and labels. Only the two
@@ -114,7 +114,7 @@ Never select Prune. Leave the three Nginx objects untouched.
 
 ```sh
 lab apply --validate=strict "${policies[@]}"
-lab apply --validate=strict -f environments/local/access.yaml -f environments/local/projects/lab.yaml
+lab apply --validate=strict -f environments/local/platform-lab/access.yaml -f environments/local/projects/lab.yaml
 inventory
 test "$(inventory | cut -f1-3)" = "$(echo "$before" | cut -f1-3)" && echo "Original UIDs preserved"
 lab -n platform-lab describe resourcequota lab-budget

@@ -33,7 +33,8 @@ The functions below always select the private client file and context.
 ```sh
 export KUBECONFIG="$HOME/.kube/project2027.yaml"
 lesson=applications/nginx
-governance=environments/local/namespaces/platform-lab
+governance=environments/local/platform-lab
+policies=(-f "$governance/namespace.yaml" -f "$governance/limitrange.yaml" -f "$governance/resourcequota.yaml")
 client=tests/kubernetes/network-client.yaml
 selector='app.kubernetes.io/name=nginx,app.kubernetes.io/instance=workload-basics'
 lab_api() { kubectl --kubeconfig="$HOME/.kube/project2027.yaml" --context=k3d-project2027 "$@"; }
@@ -104,14 +105,14 @@ directly to the pod's `/` on `http`. Codes 200–399 succeed.
 
 ```sh
 yamllint "$lesson" "$governance" "$client"
-lab_api create --dry-run=client --validate=strict -f "$governance" -o name
+lab_api create --dry-run=client --validate=strict "${policies[@]}" -o name
 lab_api kustomize "$lesson"
 workload apply --dry-run=client --validate=strict -k "$lesson" -o name
 workload create --dry-run=client --validate=strict -f "$client" -o name
 ```
 
-Expect a Namespace, ResourceQuota and LimitRange from the governance
-directory. Kustomize renders only the Service, Deployment and Ingress.
+Expect a Namespace, ResourceQuota and LimitRange from the three policy
+files. Kustomize renders only the Service, Deployment and Ingress.
 The separate client should print `pod/network-client`.
 Check the rendered defaults, surge capacity, selectors, named ports
 and probes. Expect `true`. If it fails, compare those fields in the render
@@ -119,7 +120,7 @@ before proceeding.
 
 ```sh
 {
-  lab_api create --dry-run=client -f "$governance" -o json
+  lab_api create --dry-run=client "${policies[@]}" -o json
   workload create --dry-run=client -k "$lesson" -o json
 } |
   jq -se 'map({key:.kind,value:.}) | from_entries |
@@ -689,10 +690,10 @@ workload get pods -o wide
 workload top pods --containers
 ```
 
-[LimitRange](../../environments/local/namespaces/platform-lab/limitrange.yaml)
+[LimitRange](../../environments/local/platform-lab/limitrange.yaml)
 supplies missing per-container requests and limits when pods enter the API.
 Nginx already declares the same values. Existing pods retain their settings.
-[ResourceQuota](../../environments/local/namespaces/platform-lab/resourcequota.yaml)
+[ResourceQuota](../../environments/local/platform-lab/resourcequota.yaml)
 counts admitted non-terminal pods across the **entire namespace**, including
 Pending pods. The labels on the policy objects do not restrict their scope.
 

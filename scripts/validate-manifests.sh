@@ -49,14 +49,14 @@ scan_render() {
 
 validate_kubernetes() {
   local dir file rendered
-  local -a standalone
+  local -a standalone operator
   require_tools kubectl kubeconform
   # Kustomize supplies selectors and namespaces missing from the source fragments.
   log "Validating against Kubernetes $version (strict)"
-  standalone=(tests/kubernetes/*.yaml tests/kubernetes/*.yml
-    environments/local/namespaces/*/*.yaml environments/local/namespaces/*/*.yml)
+  standalone=(tests/kubernetes/*.yaml tests/kubernetes/*.yml)
+  operator=(environments/local/{argocd,platform-lab}/*.yaml)
   [[ -f applications/nginx/kustomization.yaml ]] || die "Missing Nginx Kustomization."
-  for file in environments/local/namespaces/platform-lab/{namespace,resourcequota,limitrange}.yaml; do
+  for file in environments/local/argocd/namespace.yaml environments/local/platform-lab/{access,namespace,resourcequota,limitrange}.yaml; do
     [[ -s "$file" ]] || die "Missing operator-managed resource: $file"
   done
   for dir in tests/kubernetes/*/ applications/*/; do
@@ -75,11 +75,12 @@ validate_kubernetes() {
   ((${#standalone[@]} > 0)) || die "No standalone Kubernetes manifests found."
   # Join bootstrap grants with the manual reader. Chart-owned accounts
   # are checked where each pinned package is rendered below.
-  for file in "${standalone[@]}" environments/local/{access,*/access,*/namespace}.yaml; do
+  for file in "${standalone[@]}" environments/local/platform-lab/{resourcequota,limitrange}.yaml \
+    environments/local/*/{access,namespace}.yaml; do
     printf '%s\n' '---'
     cat "$file"
   done | manifest_array | ruby scripts/check-rbac.rb project "v${version%.*}"
-  validate_resources "${standalone[@]}"
+  validate_resources "${standalone[@]}" "${operator[@]}"
 }
 
 render_chart() {
@@ -314,10 +315,10 @@ validate_argocd() (
       end)
     ' >/dev/null || die "Check $app. Only Nginx may auto-sync and self-heal from main with bounded retries and no pruning."
   done
-  validate_resources environments/local/access.yaml
+  validate_resources environments/local/platform-lab/access.yaml
   # The project limits what Argo CD may sync. Kubernetes must independently
   # deny the workload writer access to namespace policy and deletion.
-  manifest_array <environments/local/access.yaml |
+  manifest_array <environments/local/platform-lab/access.yaml |
     jq -e '[.[] | select(.kind=="Role")] | length==1 and
       .[0].metadata.name=="argocd-lab-writer" and .[0].metadata.namespace=="platform-lab" and
       (.[0].rules | all(.[]; (.verbs|sort)==["create","patch","update"]) and
