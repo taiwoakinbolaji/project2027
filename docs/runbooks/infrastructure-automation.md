@@ -76,6 +76,9 @@ Use `make -n TARGET` to print the command without running it.
 | [validate/](../../scripts/validate/) | Charts, manifests and rules, one file per component | No |
 | [trivy.rb](../../scripts/trivy.rb) with `trivy-cli.sh` | Source, configuration and image scans | No |
 
+[lab-shell.sh](../../scripts/lab-shell.sh) defines the commands you paste from
+runbooks. No Make target uses it.
+
 [common.sh](../../scripts/common.sh) holds the names, paths and helpers that
 every Bash script shares. [live.sh](../../scripts/live.sh) adds the dedicated
 kubeconfig, private files and CA for scripts that read the running lab. The

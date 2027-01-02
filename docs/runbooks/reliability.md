@@ -256,8 +256,8 @@ in Platform overview covers the last observed host state.
    endpoint. Inspect `increase(prometheus_notifications_errors_total[10m])`
    for delivery errors. No series can mean no errors recorded.
 3. Use the [shell helpers](monitoring.md#first-installation) and run
-   `m get prometheusrule,alertmanager,alertmanagerconfig`,
-   `m get events --sort-by=.lastTimestamp` and `a get applications`.
+   `mon get prometheusrule,alertmanager,alertmanagerconfig`,
+   `mon get events --sort-by=.lastTimestamp` and `argo get applications`.
    Expect the project rule, a Ready Alertmanager, no AlertmanagerConfig
    and Synced/Healthy applications. Check `make monitoring-resources`
    for actual pressure. Compare Git with the last known healthy revision.
@@ -293,7 +293,7 @@ own namespace. A fragment in monitoring alone would miss other namespaces.
    configuration. Verify Watchdog, both Application states and reload
    success. A rules-only change needs no Secret staging.
 5. For rollback, verify the old Secret exists by name via
-   `m get secret NAME -o name`, then revert the policy and reference in
+   `mon get secret NAME -o name`, then revert the policy and reference in
    the same reviewed PR. The original fallback is
    `alertmanager-lab-alertmanager`. For bad rules restore known-good
    expressions in place. With pruning off, simply removing a manifest
@@ -346,7 +346,7 @@ make monitoring-alerts
 make monitoring-targets
 make logging-status
 make tracing-status
-a get applications
+argo get applications
 git log -5 --oneline
 ```
 
@@ -373,15 +373,15 @@ data source definition alone cannot serve traces.
 
 ```sh
 ns=platform-lab
-k -n "$ns" get pods -o wide
-pod=$(k -n "$ns" get pods -l app.kubernetes.io/name=nginx -o jsonpath='{.items[0].metadata.name}')
-k -n "$ns" describe pod "$pod"
-k -n "$ns" get events --field-selector "involvedObject.name=$pod" --sort-by=.lastTimestamp
-k -n "$ns" logs "$pod" -c nginx --since=15m --tail=50
-k -n "$ns" logs "$pod" -c nginx --previous --tail=50
-k -n "$ns" get svc,ingress,networkpolicy
-k -n "$ns" get endpointslices -l kubernetes.io/service-name=nginx
-k -n kube-system get endpointslices -l kubernetes.io/service-name=kube-dns
+lab -n "$ns" get pods -o wide
+pod=$(lab -n "$ns" get pods -l app.kubernetes.io/name=nginx -o jsonpath='{.items[0].metadata.name}')
+lab -n "$ns" describe pod "$pod"
+lab -n "$ns" get events --field-selector "involvedObject.name=$pod" --sort-by=.lastTimestamp
+lab -n "$ns" logs "$pod" -c nginx --since=15m --tail=50
+lab -n "$ns" logs "$pod" -c nginx --previous --tail=50
+lab -n "$ns" get svc,ingress,networkpolicy
+lab -n "$ns" get endpointslices -l kubernetes.io/service-name=nginx
+lab -n kube-system get endpointslices -l kubernetes.io/service-name=kube-dns
 ```
 
 Expect a scheduled Ready pod, successful probes, two ready Nginx backends
@@ -391,13 +391,13 @@ sensitive annotations to an incident.
 
 | Symptom | Discriminating evidence and recovery |
 | --- | --- |
-| Pending or missing pod | `FailedScheduling` identifies resource, taint or affinity mismatch. Compare `k describe nodes`, requests and [placement rules](../labs/workload-basics.md#diagnose-missing-replicas). With no pod, check ReplicaSet FailedCreate events and [quota](../labs/workload-basics.md#inspect-the-budget). Revert the offending request or constraint. |
+| Pending or missing pod | `FailedScheduling` identifies resource, taint or affinity mismatch. Compare `lab describe nodes`, requests and [placement rules](../labs/workload-basics.md#diagnose-missing-replicas). With no pod, check ReplicaSet FailedCreate events and [quota](../labs/workload-basics.md#inspect-the-budget). Revert the offending request or constraint. |
 | ImagePullBackOff | Inspect the earliest pull event for missing digest, ARM64 platform, DNS or registry denial. Verify the pinned image and access privately. Restore a known-good digest. |
 | CrashLoopBackOff or probe failure | Check exit, previous logs, command and mounted config. Readiness removes a backend from ready endpoints. Startup and liveness failures can restart a container. Compare port, path, timeouts and cold-start latency before adjusting probes. |
 | OOMKilled or eviction | Compare last reason and time with limits, working set, node conditions and `Evicted` events. Exit 137 alone is inconclusive. Separate cgroup exhaustion from MemoryPressure or DiskPressure. Stop growth via an approved rollback and verify stable usage. |
 | CPU throttling | Compare [throttled periods](monitoring.md#review-resource-efficiency), CPU limit, VM contention, scrape or request latency and reload success. Investigate retries and bursts before raising limits. |
-| NodeNotReady or pressure | Check node conditions, `k -n kube-node-lease get leases`, Docker stats and [control plane](k3d.md#investigate-the-control-plane-and-network). Several simultaneous failures may share one VM. Preserve storage and investigate host pressure before any approved recovery. |
-| Pending PVC or full disk | `k get pvc -A` and `m describe pvc grafana-data` show binding and events. Check consumer placement with WaitForFirstConsumer, PV affinity, free bytes and inodes. See [storage troubleshooting](../labs/storage-basics.md#troubleshooting). Protect backups, limit growth and never erase WAL or claims. |
+| NodeNotReady or pressure | Check node conditions, `lab -n kube-node-lease get leases`, Docker stats and [control plane](k3d.md#investigate-the-control-plane-and-network). Several simultaneous failures may share one VM. Preserve storage and investigate host pressure before any approved recovery. |
+| Pending PVC or full disk | `lab get pvc -A` and `mon describe pvc grafana-data` show binding and events. Check consumer placement with WaitForFirstConsumer, PV affinity, free bytes and inodes. See [storage troubleshooting](../labs/storage-basics.md#troubleshooting). Protect backups, limit growth and never erase WAL or claims. |
 | Service or DNS failure | Compare selectors, ready addresses, protocol, targetPort and both policy directions. Compare a known-good client's FQDN and ClusterIP results. Inspect CoreDNS readiness, DNS policy and [forwarding](k3d.md#dns-forwarding-warning) before changing DNS. Node resolution differs from pod DNS. |
 | TLS or ingress error | Use [trusted local checks](monitoring.md#private-access) and the [actual Host route](../labs/workload-basics.md#verify-the-route-from-macos). Check clock, SAN, CA and certificate dates. An unmatched host can return 404. Investigate refused upstream connections or protocol mismatch for 502, absent ready endpoints for 503, and latency, policy or upstream timeouts for 504. Confirm the response origin before blaming Traefik. |
 | Argo CD OutOfSync or Degraded | The first indicates a desired/live difference, the second failed resource health. Inspect revisions, conditions and rollout events, including `make argocd-diagnose` for Nginx. Restore the reviewed source or missing prerequisite. Follow [GitOps recovery](argocd.md#ownership-and-recovery). |

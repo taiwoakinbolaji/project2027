@@ -226,12 +226,13 @@ docker --context colima-project2027 network inspect k3d-project2027 --format '{{
 
 Use the [read-only helper](#verify-readiness-and-ingress) and compare
 with the [component inventory](../architecture/kubernetes-cluster.md#control-plane-and-workers).
-Run these from macOS. Keep raw logs, node annotations, Docker environment
+Run these from macOS at the checkout root, which provides the
+[shared helpers](../../scripts/lab-shell.sh). Keep raw logs, node annotations, Docker environment
 and datastore contents private. The following filter displays component
 names only. Missing historical log entries can mean logs rotated.
 
 ```sh
-lab_docker() { docker --context colima-project2027 "$@"; }
+source scripts/lab-shell.sh
 server=k3d-project2027-server-0
 lab_docker logs "$server" 2>&1 |
   grep -Eio 'Running (kube-apiserver|kube-scheduler|kube-controller-manager|kubelet|kube-proxy)|Starting flannel|iptables Proxier|Kine available|sqlite3' |

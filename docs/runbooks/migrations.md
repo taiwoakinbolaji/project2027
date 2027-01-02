@@ -186,14 +186,14 @@ git fetch origin main
 old=$(git rev-parse origin/main)
 echo "$old"
 git show "$old:observability/prometheus/values.yaml" | grep '^grafana:'
-a get application monitoring -o json | jq -e --arg old "$old" '
+argo get application monitoring -o json | jq -e --arg old "$old" '
   .status.sync.revisions[1]==$old and .status.sync.status=="Synced" and
   .status.health.status=="Healthy" and .operation==null and
   .spec.sources[1].targetRevision=="main" and
   .spec.sources[0].helm.valueFiles==["$values/observability/prometheus/values.yaml"]'
 grafana_ids() {
-  m get deployment/monitoring-grafana pvc/grafana-data -o custom-columns=NAME:.metadata.name,UID:.metadata.uid
-  m get pods -l app.kubernetes.io/name=grafana -o custom-columns=NAME:.metadata.name,UID:.metadata.uid
+  mon get deployment/monitoring-grafana pvc/grafana-data -o custom-columns=NAME:.metadata.name,UID:.metadata.uid
+  mon get pods -l app.kubernetes.io/name=grafana -o custom-columns=NAME:.metadata.name,UID:.metadata.uid
 }
 grafana_ids
 ```
@@ -203,13 +203,13 @@ shows `false`, the saved SHA and no operation. Leave other Applications alone.
 
 ```sh
 pin_monitoring() {
-  git show "$old:$app" | k patch --local -f - --type=json -p "[
+  git show "$old:$app" | lab patch --local -f - --type=json -p "[
     {\"op\":\"replace\",\"path\":\"/spec/syncPolicy/automated/enabled\",\"value\":false},
     {\"op\":\"replace\",\"path\":\"/spec/sources/1/targetRevision\",\"value\":\"$old\"}
-  ]" -o yaml | a apply -f -
+  ]" -o yaml | argo apply -f -
 }
 pin_monitoring
-a get application monitoring -o json | jq '[.spec.syncPolicy.automated.enabled,.spec.sources[1].targetRevision,.operation]'
+argo get application monitoring -o json | jq '[.spec.syncPolicy.automated.enabled,.spec.sources[1].targetRevision,.operation]'
 ```
 
 Merge the reviewed PR after CI passes. From a clean checkout update main,
@@ -219,10 +219,10 @@ validate both inputs and preview the new registration with sync still off.
 git switch main
 git pull --ff-only origin main
 make validate-monitoring
-k patch --local -f "$app" --type=merge \
-  -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}' -o yaml | a apply -f -
-a wait --for=jsonpath='{.status.sync.revisions[1]}'="$(git rev-parse HEAD)" application/monitoring --timeout=5m
-a get application monitoring -o json | jq '{
+lab patch --local -f "$app" --type=merge \
+  -p '{"spec":{"syncPolicy":{"automated":{"enabled":false}}}}' -o yaml | argo apply -f -
+argo wait --for=jsonpath='{.status.sync.revisions[1]}'="$(git rev-parse HEAD)" application/monitoring --timeout=5m
+argo get application monitoring -o json | jq '{
   files:.spec.sources[0].helm.valueFiles,auto:.spec.syncPolicy.automated.enabled,
   sync:.status.sync.status,health:.status.health.status,conditions:.status.conditions,
   changes:[.status.resources[]|select(.status!="Synced" or .requiresPruning)]}'
@@ -233,7 +233,7 @@ no errors or changes. Check the Argo CD diff. Stop on unexpected differences,
 missing resources or pruning. Only after a clean preview restore the policy.
 
 ```sh
-a apply -f "$app"
+argo apply -f "$app"
 grafana_ids
 make monitoring-status
 make monitoring-targets

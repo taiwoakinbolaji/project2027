@@ -45,6 +45,8 @@ implementation and the roadmap. Planned work requires its own request.
   before adding a script. Share validation logic across local and CI checks.
   Keep offline validators in `scripts/validate/`. Scripts that use the running
   lab source `scripts/live.sh`. Describe each Make target with a `##` comment.
+  Runbooks load terminal helpers from `scripts/lab-shell.sh` instead of
+  defining their own.
   When moving or consolidating scripts, check Make targets, CI consumers,
   tests and documentation together and update all affected references.
 

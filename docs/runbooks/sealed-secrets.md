@@ -3,18 +3,17 @@
 This runbook is independent of the disposable labs. Start at the checkout
 root on macOS in a fresh zsh session with the [base tools and cluster](infrastructure-setup.md),
 Argo CD and the monitoring namespace. Use the reviewed main revision for bootstrap.
+The [shared helpers](../../scripts/lab-shell.sh) define `sealed` for the controller
+namespace alongside `lab`, `argo` and `mon`.
 
 ```sh
 set -o pipefail
 set +x
 umask 077
-k() { kubectl --kubeconfig="$HOME/.kube/project2027.yaml" --context=k3d-project2027 "$@"; }
-ss() { k -n sealed-secrets "$@"; }
-mon() { k -n monitoring "$@"; }
-argo() { k -n argocd "$@"; }
+source scripts/lab-shell.sh
 make status
-k config current-context
-k get namespace argocd monitoring
+lab config current-context
+lab get namespace argocd monitoring
 make validate-secrets
 ```
 
@@ -31,8 +30,8 @@ uses the same version with skipCrds. Do not run a second Helm release.
 Inspect existing names and stop on foreign objects or unexpected drift.
 
 ```sh
-k get crd sealedsecrets.bitnami.com --ignore-not-found
-k get ns sealed-secrets --ignore-not-found
+lab get crd sealedsecrets.bitnami.com --ignore-not-found
+lab get ns sealed-secrets --ignore-not-found
 argo get appproject,application | grep sealed-secrets
 docker --context colima-project2027 exec k3d-project2027-server-0 ip -4 addr show flannel.1
 ```
@@ -42,10 +41,10 @@ matches the single /32 in namespace.yaml. Review and change that rule first
 if different. Never allow the entire Pod CIDR.
 
 ```sh
-make -s sealed-secrets-crd | k apply --server-side --field-manager=project2027-crds -f -
-k wait --for=condition=Established crd/sealedsecrets.bitnami.com --timeout=60s
-k apply -f environments/local/sealed-secrets/namespace.yaml
-k apply -f environments/local/sealed-secrets/access.yaml
+make -s sealed-secrets-crd | lab apply --server-side --field-manager=project2027-crds -f -
+lab wait --for=condition=Established crd/sealedsecrets.bitnami.com --timeout=60s
+lab apply -f environments/local/sealed-secrets/namespace.yaml
+lab apply -f environments/local/sealed-secrets/access.yaml
 argo apply -f environments/local/projects/sealed-secrets.yaml
 ```
 
@@ -57,7 +56,7 @@ first, back up keys, apply compatible schema additions before the workload
 and keep existing keys and CRDs through rollback.
 
 ```sh
-k patch --local -f environments/local/applications/sealed-secrets.yaml --type=merge \
+lab patch --local -f environments/local/applications/sealed-secrets.yaml --type=merge \
   -p '{"spec":{"syncPolicy":{"automated":null}}}' -o yaml | argo create --save-config -f -
 argo get application sealed-secrets -o json |
   jq '{sync:.status.sync.status,resources:[.status.resources[]?|[.kind,.name,.requiresPruning]]}'
@@ -70,7 +69,7 @@ cascading deletion stay disabled. Skip create on existing installations.
 
 ```sh
 argo apply -f environments/local/applications/sealed-secrets.yaml
-ss rollout status deployment/sealed-secrets --timeout=180s
+sealed rollout status deployment/sealed-secrets --timeout=180s
 make sealed-secrets-status
 ```
 
@@ -190,8 +189,8 @@ make sealed-secrets-status
 make validate-argocd validate-monitoring
 make argocd-upgrade
 make argocd-status
-k apply -f environments/local/sealed-secrets/access.yaml
-k apply -f environments/local/monitoring/access.yaml
+lab apply -f environments/local/sealed-secrets/access.yaml
+lab apply -f environments/local/monitoring/access.yaml
 argo apply -f environments/local/projects/monitoring.yaml
 ```
 
@@ -329,7 +328,7 @@ identity. Use only a trusted Mac. Keep an independently approved off-device
 encrypted copy and separately escrow its unlock credential before relying
 on this for host loss.
 
-Manual export only, after confirming `k`, `ss` and `seal` above. Use a fresh
+Manual export only, after confirming `lab`, `sealed` and `seal` above. Use a fresh
 image with an independently generated high-entropy password through the
 macOS secure prompt, never a command argument. Save it in Keychain. Stop
 on any failure. Confirm the image reports encrypted and the mount is the
@@ -361,7 +360,7 @@ Key values flow only to the encrypted volume. The subshell detaches on exit.
   trap 'hdiutil detach "$mnt"' EXIT
   chmod 700 "$mnt"
   test ! -e "$mnt/keys.json"
-  ss get secrets -l sealedsecrets.bitnami.com/sealed-secrets-key=active -o json |
+  sealed get secrets -l sealedsecrets.bitnami.com/sealed-secrets-key=active -o json |
     jq -ceS 'select((.items|length)>0 and all(.items[]; .type=="kubernetes.io/tls" and
       .metadata.namespace=="sealed-secrets" and (.data|keys)==["tls.crt","tls.key"])) |
       {apiVersion:"v1",kind:"List",items:[.items[]|{apiVersion:"v1",kind:"Secret",
@@ -389,21 +388,21 @@ apply, force or replace. Stop on collisions. If the controller was already
 started, preserve its new keys and get approval for a controlled reload.
 
 ```sh
-k config current-context
-ss get secrets -l sealedsecrets.bitnami.com/sealed-secrets-key=active -o name
+lab config current-context
+sealed get secrets -l sealedsecrets.bitnami.com/sealed-secrets-key=active -o name
 hdiutil attach -readonly -nobrowse -owners on -mountpoint "$mnt" "$image"
 jq -e '(.items|length)>0 and all(.items[]; .kind=="Secret" and
   .metadata.namespace=="sealed-secrets" and .type=="kubernetes.io/tls" and
   .metadata.labels["sealedsecrets.bitnami.com/sealed-secrets-key"]=="active")' "$mnt/keys.json"
-ss create --dry-run=server -f "$mnt/keys.json" -o name
-ss create -f "$mnt/keys.json" -o name
+sealed create --dry-run=server -f "$mnt/keys.json" -o name
+sealed create -f "$mnt/keys.json" -o name
 hdiutil detach "$mnt"
 ```
 
 Require true, expected key names only and successful detach. Start the
 controller through Argo CD. External key watching is off. If already running,
-after approval use `ss rollout restart deployment/sealed-secrets` then
-`ss rollout status deployment/sealed-secrets`. Confirm the existing Git file
+after approval use `sealed rollout restart deployment/sealed-secrets` then
+`sealed rollout status deployment/sealed-secrets`. Confirm the existing Git file
 with `seal --validate < observability/prometheus/resources/metrics-auth.yaml`
 before registering monitoring. A different newest public certificate is
 possible after renewal. On failure stop, preserve keys and inspect the backup
@@ -412,7 +411,7 @@ date and strict identity. Never blindly reissue a login.
 ## Inventory and diagnose
 
 ```sh
-k get secrets -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,TYPE:.type,OWNER:.metadata.ownerReferences[0].kind'
+lab get secrets -A -o custom-columns='NS:.metadata.namespace,NAME:.metadata.name,TYPE:.type,OWNER:.metadata.ownerReferences[0].kind'
 make rbac-audit
 ```
 
@@ -434,8 +433,8 @@ after the access files are installed. Keep user workloads out of the key namespa
 
 ```sh
 make sealed-secrets-status
-ss top pods
-ss get events --field-selector type=Warning -o custom-columns='REASON:.reason,OBJECT:.involvedObject.name'
+sealed top pods
+sealed get events --field-selector type=Warning -o custom-columns='REASON:.reason,OBJECT:.involvedObject.name'
 mon get sealedsecret metrics-auth -o json |
   jq '{generation:.metadata.generation,observed:.status.observedGeneration,conditions:[.status.conditions[]?|{type,status}]}'
 make monitoring-targets
@@ -457,7 +456,7 @@ credentials to trace attributes or print raw events in diagnostics.
 
 | Symptom | Investigation and recovery |
 | --- | --- |
-| Certificate 502 despite Ready | Verify the server Flannel source, policy, Service and `ss get endpointslices`. Reapply reviewed single-host policy and retry. |
+| Certificate 502 despite Ready | Verify the server Flannel source, policy, Service and `sealed get endpointslices`. Reapply reviewed single-host policy and retry. |
 | 403 or no comparison | Check proxy permission, CRD, controller grants, Argo CD discovery and monitoring project. Repair the narrow missing grant. |
 | Decryption failure | Validate the encrypted file and verify scope, namespace, key history and certificate. Restore missing keys with approval. |
 | Secret differs despite Synced | Inspect local file provenance and ownership. The plaintext watch is disabled. Investigate tampering before reapplying an approved sealed revision. |
