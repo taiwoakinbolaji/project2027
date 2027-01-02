@@ -211,7 +211,8 @@ admission and packet filtering. Never relabel a shared namespace.
 With downtime approval, `make down` stops K3d before its VM and preserves
 the cluster. Resume using step 3. Closing this terminal discards its
 client override. For failures see [automation diagnostics](infrastructure-automation.md#diagnose-a-failed-target).
-For loss of infrastructure use the [backup and rebuild procedure](k3d.md#backup-and-rebuild).
+To stop or rebuild the whole lab, including Colima, use
+[shut down and rebuild](shutdown-and-rebuild.md).
 Git restores definitions. Workload data requires separate backups.
 
 Review the [network dependency matrix](../architecture/kubernetes-cluster.md#network-isolation-and-required-flows)
