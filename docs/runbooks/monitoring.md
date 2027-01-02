@@ -400,7 +400,8 @@ min(count_over_time(up[15m]))
 ```
 
 Compare discovered and successful scrapes by job. With cert-manager and [Sealed Secrets](security-basics.md#sealed-secrets), expect 25 targets in 12 jobs
-before [logging](#centralised-logging), 29 in 14 jobs after logging and 30 in 15 jobs with Tempo. The third expression lists failed targets. The fourth flags
+before [logging](#centralised-logging), 29 in 14 jobs after logging, 30 in 15 jobs with Tempo
+and 32 in 16 jobs after [security events](security-events.md). The third expression lists failed targets. The fourth flags
 repeated job, instance and path combinations for inspection. If an entire job
 disappears it has no series to compare with zero. The fifth returns
 1 only if the Traefik series is missing. Check monitor selectors, ports
@@ -409,7 +410,7 @@ The last two check coverage for series present in each window.
 At 30 seconds expect about 10 and 30 samples respectively. A scrape failure
 still records an up sample. Gaps after sleep or a restart can distort rates.
 
-There are eight ServiceMonitors and five [PodMonitors](../../observability/prometheus/resources/targets.yaml).
+There are eight ServiceMonitors and eight [PodMonitors](../../observability/prometheus/resources/targets.yaml).
 The six kubelet targets are three nodes times two paths, /metrics and
 /metrics/cadvisor. Use `make monitoring-targets` to check unique URLs,
 including separate reloader ports. Each node must provide both kubelet
@@ -1417,7 +1418,7 @@ make monitoring-status
 make monitoring-targets
 ```
 
-Expect unchanged UIDs, healthy data sources and the same [nine dashboards](#grafana-dashboards).
+Expect unchanged UIDs, healthy data sources and the same [dashboard inventory](#grafana-dashboards).
 The pin and preview commands were tested locally in Bash and zsh. The live
 handover still requires the checks above.
 If the preview fails, run `pin_monitoring` again to restore the previous
@@ -1480,7 +1481,7 @@ Prometheus → each Alloy pod on 12345
 
 Start in a clean, reviewed main checkout with the [first installation](#first-installation)
 complete. Reuse its `k`, `a` and `m` functions. The monitoring Application stages
-two PodMonitors and the [Grafana proxy](../../observability/grafana/values.yaml)
+the Loki, Alloy and security PodMonitors and the [Grafana proxy](../../observability/grafana/values.yaml)
 before the targets exist. On an existing installation this config file is a
 subPath mount, so schedule a brief Grafana Recreate on the **same** PVC.
 Prometheus stays the default. Wait to use Loki in Explore until ingestion starts.
@@ -1516,7 +1517,7 @@ a apply -f environments/local/projects/logging.yaml
 l get networkpolicy,role,rolebinding
 ```
 
-Expect three policies, one writer and binding, and a private position
+Expect five policies, including both optional sensor policies, one writer and binding, and a private position
 directory on each node. Init refuses unexpected owners and symlinks. Repeat
 it after adding or replacing a node. Keep Argo CD as sole writer. Never
 install these charts independently. Register **one at a time** on first
@@ -1537,7 +1538,8 @@ preview_logging loki
 inspect_logging loki
 ```
 
-Expect seven missing Loki resources, no errors, shared resources or pruning.
+Expect eight missing Loki resources including the security rule ConfigMap,
+no errors, shared resources or pruning.
 Activate the [Loki Application](../../environments/local/applications/loki.yaml)
 and wait for one Ready pod and Bound claim before enabling any sender.
 
@@ -1583,7 +1585,9 @@ in kube-system, argocd, monitoring, platform-lab and sealed-secrets. This covers
 CoreDNS, Argo CD, Prometheus, Grafana, Alertmanager and Nginx when they emit.
 For sealed-secrets only, Alloy replaces the entire message with a fixed event
 marker before forwarding. Inspect metrics for the result of reconciliation.
-K3s processes outside pods and the logging stack itself are excluded.
+The general pipeline excludes K3s processes outside Pods and the logging
+stack itself. A separate Falco file match and the dedicated API reader
+send selected fields through the [security pipelines](security-events.md).
 There is no second scrape through /var/log/containers or the Kubernetes API.
 
 - UID 473, GID 0 permits traversal of the 0750 pod root and reading 0640

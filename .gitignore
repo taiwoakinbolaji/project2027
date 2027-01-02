@@ -109,4 +109,8 @@ operator-inputs-*.dmg
 restic-v1/
 project2027.tar
 .restore-test-*/
+# Operator assessment bundles belong outside the checkout.
+assessments/review-*/
+review-*/readiness.json
+review-*/report.md
 __pycache__/

@@ -153,6 +153,15 @@ kubectl -n logging top pods
 
 ## Investigation
 
+`make security-status` checks the manual Application, both live templates
+against the repository's Pod and account checks, the two active scrapes,
+dashboard expressions, recent audit records and Falco heartbeats. It
+requires healthy evaluations for the five Loki and two Prometheus rules.
+Review active alerts separately. Successful evaluation alone cannot
+confirm delivery. Run the [private assessment](security-basics.md#private-production-readiness-review)
+after changes to capture launch limits, actual container exceptions,
+access reviews, kernel counters and recent attributed notices.
+
 Open **Security events** in authenticated Grafana. Query only selected
 fields. Stream labels are cluster and source. The Falco pipeline reads
 only current pilot CRI files and rebuilds lines with rule, priority,
@@ -186,7 +195,9 @@ Loki can forge records. Protect operator and GitOps access.
   cannot evaluate its own absence.
 * After manual test approval use `make security-test CONFIRM=project2027`.
   It runs only id inside the selected existing Nginx workload, checks the
-  attributed runtime signal and looks for namespace exec activity. Wait
+  attributed runtime signal and looks for fresh namespace exec activity
+  with status 101 during the test. Avoid concurrent exec sessions. The
+  filtered audit stream cannot correlate a specific request ID. Wait
   two minutes between attempts. A missing or duplicate signal fails the
   check. No file writes, simulated exploits or automated response.
 
@@ -225,3 +236,49 @@ network arguments as potentially unreliable. Keep the existing mount and
 capability limits. No production coverage claim follows from the exec
 test. Critical activity was not deliberately induced. Verify the dashboard,
 current log streams and local delivery again after each rollout.
+
+### Post-merge verification of PR 40
+
+Revision `988d26d` passed CI. All nine Applications were Synced and
+Healthy and all 32 Prometheus targets were up. The corrected rule yielded
+one attributed Notice for the Nginx identity check with no critical UID
+alert. `make security-test CONFIRM=project2027` matched the exec and
+runtime records in Loki. No duplicate Notice appeared in the two-minute
+sample. This covers one agent only. All 14 deployed panel queries succeeded.
+The RBAC panel returned no series during a window with no matching writes.
+No request URI, user agent, body keys, original output fields or command
+line keys matched a five-minute search of the two streams.
+
+Three expected Forbidden reads of the Nginx Deployment under the default
+platform-lab service account triggered `RepeatedAPIForbidden`. The existing
+local Alertmanager reported the active `platform-warning` receiver.
+At 03:35 UTC the rule had cleared and the alert was absent without
+intervention. All five Loki and two Prometheus rules evaluated successfully
+and were inactive. No external message was tested. No role, credential or
+workload change is necessary for this test.
+
+For an approved repeat, first check the previous five minutes for unrelated
+denials. Use the project shell above. Expect `no` from the access review
+and three Forbidden responses. Stop if the identity has read access.
+
+```sh
+limited=(--as=system:serviceaccount:platform-lab:default
+  --as-group=system:authenticated --as-group=system:serviceaccounts
+  --as-group=system:serviceaccounts:platform-lab -n platform-lab)
+(
+  decision=$(kubectl "${limited[@]}" auth can-i get deployment/nginx) || [[ $decision == no ]] || exit 1
+  [[ $decision == no ]] || exit 1
+  for attempt in 1 2 3; do
+    if result=$(kubectl "${limited[@]}" get deployment nginx -o name 2>&1); then exit 1; fi
+    [[ $result == *Forbidden* ]] || exit 1
+    echo "Expected denial $attempt"
+  done
+)
+make monitoring-alerts
+```
+
+Recheck after the next 30-second evaluation and after the five-minute
+window expires. If delivery fails, compare the dashboard denial count,
+ruler health and the paired NetworkPolicies on TCP 9093. Avoid repeating
+the requests while investigating. Verify `make security-status` and
+`make monitoring-targets` once scraping and alert evaluation settle.

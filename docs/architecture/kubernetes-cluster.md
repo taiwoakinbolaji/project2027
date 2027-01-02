@@ -247,6 +247,9 @@ filtering. Rules describe required paths, including configured but idle ones.
 | M/grafana, M/prometheus | L/loki and M/tempo | 3100 and 3200 query and scrape | M/grafana explicit, M/prometheus open / matching M clients |
 | K/traefik | L/alloy | 4318 HTTP traces, 4317 gRPC also permitted by bootstrap | open / K/traefik |
 | L/alloy | L/loki and M/tempo | 3100 log writes, 4317 OTLP spans | explicit / L/alloy |
+| L/audit-reader | L/loki | 3100 filtered API audit records | explicit / L/audit-reader |
+| M/prometheus | L/audit-reader and L/falco-pilot | direct 12345 and 8765 security scrapes | open / M/prometheus |
+| L/loki | M/alertmanager | lab-alertmanager 9093 security alerts | explicit / L/loki |
 | L/loki | L/loki | gRPC 9095, also Service 9096 → 9095 | explicit / L/loki |
 
 **Ownership and limits.** The [monitoring Application](../../observability/prometheus/resources/network.yaml)
@@ -268,7 +271,8 @@ Nginx serves static files with no API token. Its shared lab deliberately
 supports direct client and scheduling exercises. Keep both directions
 open pending an operator-owned lab policy design. Preserve K3s components,
 packaged installer Jobs, default, kube-public and kube-node-lease. No
-CronJobs or admission webhook configurations were present.
+CronJobs were observed. The cert-manager admission webhooks also require
+API server access to their Service. See the [certificate runbook](../runbooks/tls.md).
 
 [Helm bootstrap](../../bootstrap/argocd/values.yaml) owns Argo ingress.
 The upstream metrics selector accepts a namespace only for controller
@@ -303,6 +307,13 @@ support on the chosen EKS node types. Evaluate controlled egress proxies
 or AWS Network Firewall for external destinations. None is installed.
 
 ## Security boundaries
+
+The [readiness collector](../decisions/0008-private-readiness.md) runs
+on the Mac. It reads the dedicated API, k3d node metadata, VM capacity,
+local monitoring endpoints and host recovery records. The output stays in
+the operator directory. GitHub Actions tests the assessment logic and
+rendered desired state. Argo CD retains workload ownership. Neither system
+receives the live inventory or the private client configuration.
 
 The [workload identity audit](../runbooks/security-basics.md#workload-identity-audit)
 records current bindings, token projections and exceptions. Separate the

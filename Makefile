@@ -5,7 +5,7 @@ AUDIT := audit-validate audit-status audit-enable audit-rollback
 # Keep lifecycle operations sequential within a single Make invocation.
 .NOTPARALLEL:
 BACKUPS := install-restic backup-inventory backup-init backup backup-list backup-verify backup-status backup-retention backup-schedule restore-test
-.PHONY: $(BACKUPS) validate-backup
+.PHONY: $(BACKUPS) validate-backup production-readiness validate-readiness
 LIFECYCLE := preflight up status down infra-up cluster-create cluster-start cluster-stop kubeconfig cluster-delete
 MANIFESTS := validate-cert-manager cert-manager-bootstrap render-cert-manager certificate-status verify-https pod-security validate-secrets sealed-secrets-crd \
              validate-kubernetes validate-helm render-helm validate-argocd validate-monitoring validate-logging
@@ -63,11 +63,13 @@ help-all: help
 	  'Workload identity and credentials' \
 	  '  make pod-security         Inspect live Pod settings and preview admission policies' \
 	  '  make rbac-audit           Inspect live identities and verify access boundaries' \
+	  '  make production-readiness  Write private live evidence and K3s CIS review' \
+	  '  make validate-readiness   Test assessment logic without cluster access' \
 	  '  make credentials-status   Verify local logins, TLS pairs, expiry and reconciliation' \
 	  '  make audit-validate       Check policy scope and rotation limits offline' \
 	  '  make audit-status         Check protected K3s audit files and event structure' \
 	  '  make validate-events      Validate the scoped runtime pilot and logging rules' \
-	  '  make security-status      Check both security sources and rule delivery' \
+	  '  make security-status      Check pilot scope, streams and alert evaluation' \
 	  '  make security-test        Run the approved harmless detection checks' \
 	  '  make validate-cert-manager Check signed chart, permissions and certificates' \
 	  '  make cert-manager-bootstrap Print verified operator resources' \
@@ -125,6 +127,12 @@ help-all: help
 
 validate-backup:
 	@python3 -IB tests/backup.py
+
+production-readiness:
+	@python3 -IB scripts/readiness.py
+
+validate-readiness:
+	@python3 -IB tests/readiness.py
 
 $(BACKUPS):
 	@python3 -IB scripts/backup.py $@
@@ -188,7 +196,7 @@ validate-security: check-secrets
 # local script checks, simulated lifecycle tests and hooks. Both work with the VM off.
 ci: check-secrets validate-yaml validate-security
 
-validate-manifests: validate-backup validate-cert-manager validate-secrets validate-kubernetes validate-helm validate-argocd validate-monitoring validate-logging
+validate-manifests: validate-backup validate-readiness validate-cert-manager validate-secrets validate-kubernetes validate-helm validate-argocd validate-monitoring validate-logging
 
 validate-events: audit-validate
 	@/bin/bash scripts/validate-manifests.sh $@

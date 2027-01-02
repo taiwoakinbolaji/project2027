@@ -39,6 +39,7 @@ explains the host boundary and why the online approach fits this lab.
 | Prometheus | 5 GiB on agent 0. Local history is expendable. Admin snapshot API disabled. For new retention requirements plan a supported [TSDB snapshot](https://prometheus.io/docs/prometheus/latest/storage/) or remote write before loss. |
 | Loki and Tempo | `logging/storage-loki-0` on agent 1 and `monitoring/storage-tempo-0` on server 0, 5 GiB each. Restore configuration, resume ingestion and accept gaps. WAL, indexes and blocks are excluded. A future consistent export needs coordinated flush, quiescence and independent storage. |
 | Alertmanager, Argo CD, Alloy | No additional bound claims. Rebuild the controller StatefulSet, routing and collectors. Redis caches, local silences and per-node Alloy positions can be lost. Check for duplicate or missing deliveries. Recover access using the original private inputs or an approved credential reset. |
+| API audit and Falco | The archive excludes the raw server log volume, audit drop-in, policy file and reader positions. Preserve the protected log volume separately. Git contains the policy and configuration. Losing the VM can destroy raw and Loki history together. |
 
 The [K3s restore instructions](https://docs.k3s.io/datastore/backup-restore)
 require the matching token. The K3s datastore reported Secret encryption
@@ -305,7 +306,13 @@ suspected. Never put staging material into a pull request.
   Restore `token` to `/var/lib/rancher/k3s/server/token` as root, mode 0600.
   Confirm aliases, node passwords and encryption state. Stage each node's
   password at its original path on the corresponding node as root 0600.
-  Pre-stage needed PV data before workloads can start. Start server before
+  Pre-stage needed PV data before workloads can start. For a snapshot
+  with the pilot, also restore the matching [audit policy and drop-in](security-events.md)
+  from the reviewed revision, the persistent server log mount and the
+  root-owned 0700 audit directory before starting K3s. A restored API
+  database may already contain the DaemonSets and manual Application.
+  Check their identity and socket access before returning nodes to service.
+  Start server before
   agents, check API readiness, node registration and the original Secret
   inventory. Do not run etcd restore commands. If bootstrap or identity
   fails stop, keep the failed replacement isolated and revert to preserved
@@ -342,7 +349,8 @@ suspected. Never put staging material into a pull request.
   Restore private files before generating anything. Bootstrap Argo CD,
   namespaces and RBAC, CRDs, key registries, issuer and leaf certificates
   in dependency order. Restore Grafana before resuming monitoring writes,
-  then logging and tracing. Preserve manual sync boundaries and review
+  then logging and tracing. Restore the [opt-in security components](security-events.md)
+  after a verified backup and separate approval. Preserve manual sync boundaries and review
   every Application. A clean rebuild can lose non-Git resources, access
   history and dynamic state.
 - **Repository loss.** Stop jobs, retain the damaged copy, recover all
@@ -369,9 +377,13 @@ make tracing-status
 make rbac-audit
 ```
 
-Expect three Ready nodes, four bound claims on the intended nodes, eight
-healthy synced Applications, correct SNI, working logins, 30 scrape
-targets and fresh logs and traces. Check `make monitoring-alerts` and
+Expect three Ready nodes, four bound claims on the intended nodes,
+correct SNI, working logins and fresh logs and traces. The pre-pilot
+baseline has eight healthy synced Applications and 30 scrape targets.
+If recovering the pilot require **nine Applications and 32 targets**.
+Verify `make security-status` and rerun the
+[private readiness review](security-basics.md#private-production-readiness-review).
+Check `make monitoring-alerts` and
 `make backup-status`, then capture and test a new point. Work from a
 dedicated terminal. Closing it restores the original shell selections.
 

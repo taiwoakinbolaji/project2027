@@ -140,5 +140,16 @@ no platform-lab/default monitoring create certificates.cert-manager.io
 review cert-manager/cert-manager cluster list secrets
 review cert-manager/cert-manager-cainjector cert-manager list secrets
 REVIEWS
+# Optional before pilot registration. A missing account after registration is a failure.
+pilot=$(lab_kubectl -n argocd get application security-events --ignore-not-found -o name)
+for account in logging/audit-reader logging/falco-pilot; do
+  if grep -Fxq "$account" <<<"$accounts"; then
+    check no "$account" logging list secrets
+    check no "$account" logging create pods
+    check no "$account" cluster get nodes --subresource=proxy
+  elif [[ -n $pilot ]]; then
+    die "Missing registered pilot account $account."
+  fi
+done
 ((failures == 0)) || die "$failures unexpected decisions. Investigate before changing any grants."
 log "Expected access decisions verified. Review sensitive grants separately."

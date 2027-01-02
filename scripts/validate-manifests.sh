@@ -29,8 +29,15 @@ check_nginx() {
     jq -e 'all(.[]; .metadata.namespace=="platform-lab" and .metadata.name=="nginx") and
       all(.[]; .metadata.annotations["argocd.argoproj.io/sync-options"]==null and
         .metadata.annotations["argocd.argoproj.io/hook"]==null) and
-      (map(.kind) | sort)==["Deployment","Ingress","Service"]' >/dev/null ||
-    die "Expected only the nginx Deployment, Service and Ingress without hooks or sync overrides."
+      (map(.kind) | sort)==["Deployment","Ingress","Service"] and
+      all(.[] | select(.kind=="Deployment") | .spec;
+        .replicas==2 and .strategy.type=="RollingUpdate" and
+        .strategy.rollingUpdate=={"maxSurge":1,"maxUnavailable":0} and
+        all(.template.spec.containers[];
+          .startupProbe and .readinessProbe and .livenessProbe and
+          .resources.requests.cpu and .resources.requests.memory and
+          .resources.limits.cpu and .resources.limits.memory))' >/dev/null ||
+    die "Review Nginx resource identities, hooks, two-replica rollout, probes and resource budget."
 }
 
 # The scanner owns this private scratch directory and its cleanup.
